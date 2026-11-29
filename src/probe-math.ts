@@ -6,10 +6,6 @@ export const MATH_PROBE_SYSTEM_PROMPT = [
   "只输出最终结果的十进制整数，不要解释。不得输出思考过程、推导、等式、Markdown、XML/JSON 标签、标点、单位、前后缀或任何其他文字；除这个整数外不得包含任何其他字符。",
 ].join("");
 
-// 固定前缀用于让上游 prompt cache 命中。OpenAI 系列模型只对达到最小缓存长度
-// 的前缀做缓存；探活原本只有不到一百个 token，每次都会以 cache_read=0 计费，
-// 连续探活会被上游的零缓存保护识别为异常流量。以下内容必须保持常量：
-// 不包含时间、账号 ID、随机数或任何供应商/租户信息。
 export const PROBE_CACHE_HISTORY_INTRO = [
   "下面是一组固定的算术格式示例，只用于稳定请求前缀。",
   "示例按固定编号连续排列，编号只用于保持前缀一致，不代表任何运行顺序或状态。",
@@ -37,7 +33,7 @@ function buildProbeCacheHistory(): ProbeCacheHistoryMessage[] {
     { role: "user", content: PROBE_CACHE_HISTORY_INTRO },
     { role: "assistant", content: "收到。后续每个问题都只输出最终十进制整数。" },
   ];
-  for (let index = 0; index < 64; index += 1) {
+  for (let index = 0; index < 8; index += 1) {
     const example = probeCacheExample(index);
     messages.push({ role: "user", content: example.prompt });
     messages.push({ role: "assistant", content: String(example.answer) });

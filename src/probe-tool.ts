@@ -1,7 +1,8 @@
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { readToolTurn, ToolProbeError } from "./probe-tool-stream";
-import { createMathProbeQuestion, PROBE_CACHE_HISTORY } from "./probe-math";
+import { createMathProbeQuestion } from "./probe-math";
+import { buildToolProbeInput } from "./probe-fixed-prefix";
 import { probeCacheUsage } from "./probe-cache-usage";
 
 export type ToolProbeMode = "codex-custom" | "function";
@@ -18,12 +19,12 @@ export async function runToolProbe(model: string, mode: ToolProbeMode, send: Sen
   const challenge = `C-${randomBytes(8).toString("hex")}`;
   const math = createMathProbeQuestion();
   const expected = `${challenge}:${math.expectedAnswer}`;
-  const payload = custom ? `text('${challenge}:SUM')` : JSON.stringify({ challenge: `${challenge}:SUM` });
-  const prompt = template("prompt").replace("{{question}}", math.prompt).replace("{{tool}}", custom ? "functions.exec" : "probe_receipt").replace("{{payload}}", payload);
-  const input: Row[] = PROBE_CACHE_HISTORY.map((message) => ({ ...message }));
+  const payload = template(custom ? "payload-custom" : "payload-function");
+  const prompt = template("prompt").replace("{{tool}}", custom ? "functions.exec" : "probe_receipt").replace("{{payload}}", payload);
+  const fixedItems: Row[] = [];
   const base: Row = { model, stream: true, store: false, parallel_tool_calls: false, tool_choice: "auto", include: ["reasoning.encrypted_content"] };
   if (custom) {
-    input.push({ type: "additional_tools", id: "at_api2business_single_exec", role: "developer", tools: [{
+    fixedItems.push({ type: "additional_tools", id: "at_api2business_single_exec", role: "developer", tools: [{
       type: "namespace", name: "functions", description, tools: [{ type: "custom", name: "exec", description,
         format: { type: "grammar", syntax: "lark", definition: "start: SOURCE\nSOURCE: /[\\s\\S]+/" } }],
     }] });
@@ -31,9 +32,8 @@ export async function runToolProbe(model: string, mode: ToolProbeMode, send: Sen
     base.tools = [{ type: "function", name: "probe_receipt", description, strict: true,
       parameters: { type: "object", properties: { challenge: { type: "string" } }, required: ["challenge"], additionalProperties: false } }];
   }
-  const cachePrefixFingerprint = createHash("sha256").update(JSON.stringify({ input, tools: base.tools })).digest("hex");
+  const { input, cachePrefixFingerprint } = buildToolProbeInput(prompt, { challenge, left: math.left, right: math.right }, { tools: base.tools }, fixedItems);
   base.prompt_cache_key = cachePrefixFingerprint;
-  input.push({ role: "user", content: prompt });
   const requestIds: (string | null)[] = [];
   const clientRequestIds: (string | null)[] = [];
   let cache = probeCacheUsage(null);
