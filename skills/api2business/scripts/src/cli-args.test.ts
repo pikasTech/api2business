@@ -138,6 +138,16 @@ test("operation help returns action-specific contracts without loading config", 
   expect(String(errorsList?.usage)).toContain("--start");
   expect(String(errorsList?.verification)).toContain("probeRowsExcluded");
 
+  const errorsInspect = operationHelp(["errors", "inspect", "--help"]);
+  expect(errorsInspect).toMatchObject({ ok: true, command: "errors inspect" });
+  expect(String(errorsInspect?.usage)).toContain("--request-id");
+  expect(String(errorsInspect?.behavior)).toContain("并行只读");
+
+  const errorsCommitStage = operationHelp(["errors", "commit-stage", "--help"]);
+  expect(errorsCommitStage).toMatchObject({ ok: true, command: "errors commit-stage" });
+  expect(String(errorsCommitStage?.usage)).toContain("--request-id");
+  expect(String(errorsCommitStage?.verification)).toContain("missingReason");
+
   const quotaSample = operationHelp(["upstreams", "quota-monitor", "sample", "--help"]);
   expect(quotaSample).toMatchObject({ ok: true, command: "upstreams quota-monitor sample" });
   expect(String(quotaSample?.usage)).toContain("--confirm");

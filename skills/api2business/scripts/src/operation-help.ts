@@ -519,6 +519,38 @@ export function errorsListHelp(): Record<string, unknown> {
   };
 }
 
+export function errorsInspectHelp(): Record<string, unknown> {
+  return {
+    ok: true,
+    command: "errors inspect",
+    usage: `${entry} --config <owning-YAML> errors inspect --request-id <request-id> --over-api <absolute-http(s)-URL> [--json]`,
+    options: {
+      "--config": configOption,
+      "--request-id": "必填；Sub2API 网关请求 ID",
+      "--over-api": overApiOption,
+      "--json": jsonOption,
+    },
+    behavior: "并行只读请求详情与错误诊断链；返回尝试、上下游状态码、恢复、切号和正文证据摘要，不读取或修改完整业务请求。",
+    verification: "核对 request.attempts、diagnosis.chains、finalSignature、recovered、failoverTriggered，以及 templateMatched 是否明确可证。",
+  };
+}
+
+export function errorsCommitStageHelp(): Record<string, unknown> {
+  return {
+    ok: true,
+    command: "errors commit-stage",
+    usage: `${entry} --config <owning-YAML> errors commit-stage --request-id <request-id> --over-api <absolute-http(s)-URL> [--json]`,
+    options: {
+      "--config": configOption,
+      "--request-id": "必填；Sub2API 网关请求 ID",
+      "--over-api": overApiOption,
+      "--json": jsonOption,
+    },
+    behavior: "只读投影系统日志中的响应提交与切号抑制标记，不读取或输出完整日志正文。无日志时返回 complete=false 和 missingReason，不推断为未抑制。",
+    verification: "核对 evidenceCount、complete、missingReason、上游或兜底响应是否已写出，以及 failoverSuppressedAfterSemanticOutput；缺失日志必须保留未知。",
+  };
+}
+
 export function operationHelp(args: string[]): Record<string, unknown> | null {
   const position = (first: string, second?: string): number => args.findIndex((item, index) => item === first && (second === undefined || args[index + 1] === second));
   const actionAfter = (start: number, actions: readonly string[]): string | undefined => args.slice(start + 1).find((item) => actions.includes(item));
@@ -548,11 +580,13 @@ export function operationHelp(args: string[]): Record<string, unknown> | null {
   }
   const scores = position("scores", "rank");
   if (scores >= 0) return scoreRankHelp();
-  for (const action of ["aggregate", "diagnose", "list"] as const) {
+  for (const action of ["aggregate", "diagnose", "list", "inspect", "commit-stage"] as const) {
     if (position("errors", action) >= 0) {
       if (action === "aggregate") return errorsAggregateHelp();
       if (action === "diagnose") return errorsDiagnoseHelp();
-      return errorsListHelp();
+      if (action === "list") return errorsListHelp();
+      if (action === "inspect") return errorsInspectHelp();
+      return errorsCommitStageHelp();
     }
   }
   const modelsSync = position("upstreams", "models");
