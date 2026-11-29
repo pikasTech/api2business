@@ -1,7 +1,8 @@
-import { createHash, randomBytes, randomInt } from "node:crypto";
+import { randomBytes, randomInt } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { probeCacheUsage } from "./probe-cache-usage";
-import { PROBE_CACHE_HISTORY, type MathProbeTransport } from "./probe-math";
+import { buildToolProbeInput } from "./probe-fixed-prefix";
+import type { MathProbeTransport } from "./probe-math";
 import { readProbeBody, readToolTurn, ToolProbeError } from "./probe-tool-stream";
 import { assessCalls, parseObject, receiptKey, type ProbeTool, type ToolIssue } from "./probe-combo-attribution";
 
@@ -21,19 +22,17 @@ async function runRound(model: string, mode: ComboMode | ProbeTool, transport: M
   const description = template("tool-probe-description");
   const question = `Q-${randomBytes(8).toString("hex")}`;
   const expected: ProbeTool[] = single ? [single] : ["submit_sum", mixed ? "exec" : "submit_product"];
-  const prompt = template(single ? "combo-probe-single" : "combo-probe-prompt").replace("{{id}}", question).replace("{{left}}", String(left)).replace("{{right}}", String(right))
+  const prompt = template(single ? "combo-probe-single" : "combo-probe-prompt")
     .replace(single ? "{{operation}}" : "{{product}}", template(single === "submit_sum" ? "combo-probe-sum" : mixed ? "combo-probe-custom" : "combo-probe-functions"))
     .replace("{{key}}", single ? receiptKey(single) : "");
   const functions = expected.filter((tool) => tool !== "exec").map((name) => ({ name, description, strict: true,
     parameters: { type: "object", properties: { id: { type: "string" }, value: { type: "integer" } }, required: ["id", "value"], additionalProperties: false } }));
   const tools: Row[] = functions.map((definition) => chat ? { type: "function", function: definition } : { type: "function", ...definition });
-  const input: Row[] = PROBE_CACHE_HISTORY.map((message) => ({ ...message }));
   if (expected.includes("exec")) {
     const custom = { name: "exec", description, format: { type: "text" } };
     tools.push(chat ? { type: "custom", custom } : { type: "custom", ...custom });
   }
-  const cachePrefixFingerprint = createHash("sha256").update(JSON.stringify({ transport, tools, input })).digest("hex");
-  input.push({ role: "user", content: prompt });
+  const { input, cachePrefixFingerprint } = buildToolProbeInput(prompt, { id: question, left, right }, { transport, tools });
   const base = { model, tools, parallel_tool_calls: !single, tool_choice: "auto" };
   const requestIds: (string | null)[] = [];
   const clientRequestIds: (string | null)[] = [];

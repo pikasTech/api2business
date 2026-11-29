@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { runComboProbe, runSingleToolProbe, type ComboMode } from "./probe-combo";
 import { PROBE_CACHE_HISTORY, type MathProbeTransport } from "./probe-math";
 import { probeCacheUsage } from "./probe-cache-usage";
@@ -11,6 +12,7 @@ function simulate(transport: MathProbeTransport, mode: ComboMode, fault: Fault, 
   const chat = transport === "chat_completions";
   let turns = 0;
   let firstTools = "";
+  let firstInput = "";
   return { count: () => turns, send: async (body: Row) => {
     const input = (body.messages ?? body.input) as Row[];
     expect<readonly unknown[]>(input.slice(0, PROBE_CACHE_HISTORY.length)).toEqual(PROBE_CACHE_HISTORY);
@@ -24,12 +26,13 @@ function simulate(transport: MathProbeTransport, mode: ComboMode, fault: Fault, 
     let items: Row[] = [], message: Row, usage: Row = { input_tokens_details: { cached_tokens: 999 } };
     if (first) {
       firstTools = JSON.stringify(tools);
+      firstInput = JSON.stringify(input);
       const prompt = String(input.at(-1)?.content);
-      expect(prompt).not.toMatch(/R-[0-9a-f]{32}/u);
-      const question = prompt.match(/Q-[0-9a-f]{16}/u)![0];
-      const operands = /operands are (\d+) and (\d+)/u.exec(prompt)!;
+      expect(prompt).toMatch(/^\{"id":"Q-[0-9a-f]{16}","left":\d{2},"right":\d{2}\}$/u);
+      const { id: question, left, right } = JSON.parse(prompt);
+      expect(input.at(-2)?.content).toContain("tool");
+      if (!chat) expect(body.prompt_cache_key).toBe(createHash("sha256").update(JSON.stringify({ transport, tools, input: input.slice(0, -1) })).digest("hex"));
       expect(body.parallel_tool_calls).toBe(!single);
-      const left = Number(operands[1]), right = Number(operands[2]);
       const custom = mode === "mixed" && (single || fault !== "wrong_type");
       const product = left * right + ((!single && fault === "wrong_product") || (single && soloFault === "invalid") ? 1 : 0);
       const sumArgs = JSON.stringify({ id: question, value: left + right });
@@ -46,6 +49,7 @@ function simulate(transport: MathProbeTransport, mode: ComboMode, fault: Fault, 
         : { id: item.call_id, type: "custom", custom: { name: item.name, input: item.input } }) };
     } else {
       expect(JSON.stringify(tools)).toBe(firstTools);
+      expect(JSON.stringify(input.slice(0, PROBE_CACHE_HISTORY.length + 2))).toBe(firstInput);
       if (chat) expect(input.at(single ? -2 : -3)?.reasoning_content).toBe("trace");
       const [product, sum] = input.slice(-2).map((item) => item.content ?? item.output);
       expect(product).not.toBe(sum);
@@ -73,11 +77,13 @@ for (const transport of ["responses", "chat_completions"] as const) {
   });
   for (const mode of ["mixed", "functions"] as const) {
     test(`${transport} ${mode}: only the scored turn's cache counts`, async () => {
+      const baseline = simulate(transport, mode, "none");
+      const { cachePrefixFingerprint } = await runComboProbe("test", mode, transport, baseline.send);
       for (const [fault, reason, turns] of [["none", "correct", 2], ["partial", "call_count", 1], ["wrong_product", "invalid_product", 1],
         ["same_id", "invalid_call_id", 1], ["swapped", "receipt_mismatch", 2], ["zero", "cache_miss", 2], ["unknown", "cache_unknown", 2], ["repeated_tool", "duplicate_tool", 1]] as const) {
         const fixture = simulate(transport, mode, fault);
         const result = await runComboProbe("test", mode, transport, fixture.send);
-        expect(result).toMatchObject({ qualityOk: fault === "none", reason });
+        expect(result).toMatchObject({ qualityOk: fault === "none", reason, cachePrefixFingerprint });
         const productTool = mode === "mixed" ? "exec" : "submit_product";
         const targets: ProbeTool[] = fault === "partial" ? ["submit_sum"] : fault === "wrong_product" ? [productTool] : ["swapped", "repeated_tool"].includes(fault) ? ["submit_sum", productTool] : [];
         expect(result.toolIssues.map(({ tool }) => tool)).toEqual(targets);

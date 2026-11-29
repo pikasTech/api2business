@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { runToolProbe, type ToolProbeMode } from "./probe-tool";
 import { PROBE_CACHE_HISTORY } from "./probe-math";
 import { readToolTurn } from "./probe-tool-stream";
@@ -11,21 +12,29 @@ function complete(output: Row[], usage: Row = {}) {
 function fixture(mode: ToolProbeMode, change: (call: Row) => Row[] = (call) => [call], answer?: string, cache: number | null = 256) {
   let turns = 0;
   let challenge = "";
+  let firstInput: Row[] = [];
+  let cacheKey: unknown;
   const send = async (body: Row) => {
     turns++;
     const input = body.input as Row[];
     expect<readonly unknown[]>(input.slice(0, PROBE_CACHE_HISTORY.length)).toEqual(PROBE_CACHE_HISTORY);
     if (turns === 1) {
+      firstInput = input.slice();
+      cacheKey = body.prompt_cache_key;
       const prompt = String(input.at(-1)?.content);
-      const operands = /Calculate (\d+) \+ (\d+)/u.exec(prompt)!;
-      challenge = `${prompt.match(/C-[a-f0-9]{16}/u)![0]}:${Number(operands[1]) + Number(operands[2])}`;
-      expect(prompt).not.toContain(challenge);
+      expect(prompt).toMatch(/^\{"challenge":"C-[a-f0-9]{16}","left":\d{2},"right":\d{2}\}$/u);
+      const values = JSON.parse(prompt);
+      challenge = `${values.challenge}:${values.left + values.right}`;
+      expect(input.at(-2)?.content).toContain("CHALLENGE:SUM");
+      expect(cacheKey).toBe(createHash("sha256").update(JSON.stringify({ tools: body.tools, input: input.slice(0, -1) })).digest("hex"));
       expect(JSON.stringify(input)).not.toMatch(/R-[0-9a-f]{32}/u);
       const tool = mode === "codex-custom"
         ? { type: "custom_tool_call", namespace: "functions", name: "exec", input: ` text( "${challenge}" );` }
         : { type: "function_call", name: "probe_receipt", arguments: JSON.stringify({ challenge }) };
       return complete(change({ ...tool, call_id: "call_probe" }), { cached_tokens: 8192 });
     }
+    expect(input.slice(0, firstInput.length)).toEqual(firstInput);
+    expect(body.prompt_cache_key).toBe(cacheKey);
     const receipt = input.at(-1)!;
     expect(receipt.type).toBe(mode === "codex-custom" ? "custom_tool_call_output" : "function_call_output");
     expect(receipt.call_id).toBe("call_probe");
@@ -38,8 +47,11 @@ function fixture(mode: ToolProbeMode, change: (call: Row) => Row[] = (call) => [
 for (const mode of ["codex-custom", "function"] as const) {
   test(`${mode}: one correct receipt is one passing result`, async () => {
     const run = fixture(mode);
-    expect(await runToolProbe("test", mode, run.send)).toMatchObject({ qualityOk: true, reason: "correct" });
+    const first = await runToolProbe("test", mode, run.send);
+    expect(first).toMatchObject({ qualityOk: true, reason: "correct" });
     expect(run.count()).toBe(2);
+    const later = fixture(mode);
+    expect(await runToolProbe("test", mode, later.send)).toMatchObject({ qualityOk: true, cachePrefixFingerprint: first.cachePrefixFingerprint });
   });
   test(`${mode}: zero and missing receipt usage do not fail; wrong sums stop at the first turn`, async () => {
     for (const [cache, cacheHit] of [[0, false], [null, null]] as const) {
