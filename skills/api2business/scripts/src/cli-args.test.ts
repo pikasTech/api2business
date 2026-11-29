@@ -99,8 +99,18 @@ test("operation help returns action-specific contracts without loading config", 
   expect(usage).toMatchObject({ ok: true, command: "upstreams usage" });
   expect(String(usage.usage)).toContain("--accounts");
   expect(String(usage.verification)).toContain("quotaWindowCoverage");
-  expect(JSON.stringify(usage)).toContain("workflow status");
+  expect(String(usage.behavior)).toContain("upstreams status --id");
   expect(operationHelp(["upstreams", "usage", "--help"])).toMatchObject({ command: "upstreams usage" });
+
+  const accountInspect = operationHelp(["accounts", "inspect", "--help"]);
+  expect(accountInspect).toMatchObject({ ok: true, command: "accounts inspect" });
+  expect(String(accountInspect?.usage)).toContain("--accounts");
+  expect(String(accountInspect?.behavior)).toContain("不返回 API Key");
+
+  const readsQuery = operationHelp(["reads", "query", "--help"]);
+  expect(readsQuery).toMatchObject({ ok: true, command: "reads query" });
+  expect(String(readsQuery?.usage)).toContain("--file");
+  expect(String(readsQuery?.behavior)).toContain("单连接 broker");
 
   const usageCache = operationHelp(["upstreams", "usage-cache", "--help"]);
   expect(usageCache).toMatchObject({ ok: true, command: "upstreams usage-cache" });

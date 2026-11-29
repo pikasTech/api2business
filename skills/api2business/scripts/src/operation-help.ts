@@ -71,8 +71,40 @@ export function upstreamsUsageHelp(): Record<string, unknown> {
       "--over-api": overApiOption,
       "--json": jsonOption,
     },
-    behavior: "提交异步上游额度探测作业，回执 state=submitted 不是终态；再执行 workflow status --id <workflow-id> 读取终态。额度低或探测失败只作巡检与调度证据，不触发暂停或事故。",
+    behavior: "提交异步上游额度探测作业，回执 state=submitted 不是终态；再执行 upstreams status --id <workflow-id> 读取终态。额度低或探测失败只作巡检与调度证据，不触发暂停或事故。",
     verification: "用同一绝对 --over-api 追原 workflow，核对 succeeded/failed、quotaWindowCoverage、quotaProviderCoverage 与 lowQuotaWarnings；缺失窗口写 unknown，不填零。",
+  };
+}
+
+export function accountInspectHelp(): Record<string, unknown> {
+  return {
+    ok: true,
+    command: "accounts inspect",
+    usage: `${entry} --config <owning-YAML> accounts inspect --accounts <id-or-range,...> --over-api <absolute-http(s)-URL> [--json]`,
+    options: {
+      "--config": configOption,
+      "--accounts": "必填；正整数账号 ID、逗号列表或闭区间范围",
+      "--over-api": overApiOption,
+      "--json": jsonOption,
+    },
+    behavior: "只读查询账号状态、平台、调度可用性、优先级、容量和分组摘要，不返回 API Key 或 Secret，不修改账号。",
+    verification: "核对 found、missingIds 与逐账号稳定 ID；摘要不能替代 credentials 或模板的原生回读。",
+  };
+}
+
+export function readsQueryHelp(): Record<string, unknown> {
+  return {
+    ok: true,
+    command: "reads query",
+    usage: `${entry} --config <owning-YAML> reads query --file <broker-read-request.json> --over-api <absolute-http(s)-URL> [--json]`,
+    options: {
+      "--config": configOption,
+      "--file": "必填；包含 key、kind、sql、parameters，可选 priority、cacheMode 与 setupStatements 的 JSON 请求文件",
+      "--over-api": overApiOption,
+      "--json": jsonOption,
+    },
+    behavior: "通过 Sub2API 单连接 broker 执行一条有界只读查询，不直连数据库、不写业务表；不得包含 Secret 或大范围全表扫描。",
+    verification: "核对 rows、queueDurationMs、queryDurationMs 与查询窗口；行摘要不能替代需要完整正文的结论。",
   };
 }
 
@@ -491,6 +523,8 @@ export function operationHelp(args: string[]): Record<string, unknown> | null {
   const position = (first: string, second?: string): number => args.findIndex((item, index) => item === first && (second === undefined || args[index + 1] === second));
   const actionAfter = (start: number, actions: readonly string[]): string | undefined => args.slice(start + 1).find((item) => actions.includes(item));
   const idleProbe = position("accounts", "idle-probe");
+  if (position("accounts", "inspect") >= 0) return accountInspectHelp();
+  if (position("reads", "query") >= 0) return readsQueryHelp();
   if (position('config','idle-probes') >= 0) return {ok:true, command:'config idle-probes', usage:'config idle-probes --file <scope-policy.json> [--confirm]', behavior:'只修改本地 owning YAML。输入为作用域到 {mode, enabled?} 的对象，默认预览；未列出的作用域保持原状。'};
   if (position("accounts", "combo-probe") >= 0) return {
     ok: true, command: "accounts combo-probe", usage: "accounts combo-probe --scope <configured-scope> --accounts <ids> [--mode mixed|functions] [--model <id>] [--json]",
