@@ -700,7 +700,7 @@ function buildPriorityProfile(
       target: config.monitor.target,
       writeMode: "backend-api-paced",
       batchSize: config.operations.priorityWrite.batchSize,
-      verification: "native-api-read-broker",
+      verification: "native-admin-api-read",
     },
   };
 }

@@ -686,6 +686,10 @@
   - 排队读取超时是查询失败，不是空的欠费或低余额名单。
 - 自动调整每轮有界超时，失败后跳过本轮并从结束时间计算下一轮。
 - 任何真实写操作先展示计划，再显式确认并回读验证。
+- 优先级写后终态以同一 Sub2API 目标的原生账号 GET 回读为准；写入 HTTP 成功或另一数据库
+  broker 的投影不能替代目标账号实际值。
+  - 每个批次只有在全部目标账号的 `id`、`priority` 和账号类型回读一致时才可标记成功。
+  - 写入接口返回成功但原生优先级未变化时，批次必须失败并保留期望值与实际不匹配项。
 - 单个请求的切号判定优先使用 `errors inspect --request-id <request-id> --over-api <absolute-http(s)-URL>`；该入口并行取得诊断链和请求详情。需要只看聚合诊断时才使用 `errors diagnose --request-id <request-id> --over-api <absolute-http(s)-URL>`，不要用大范围错误列表推断单请求是否命中模板。
 - 按模型排障使用 `errors diagnose --model <exact-model-id> --limit <N> --top <N> --over-api <absolute-http(s)-URL>`。返回的模型 × 账号 × 链矩阵与样本链均来自已持久化尝试；运行面未记录的候选排除原因必须标记为未知，不能反推。
 - `--top` 只返回排序后的有限样本链（默认 50，上限 100），不等于全窗链数；全窗核对必须按 `--model` 或 `--request-id` 拆分，或先读 `errors list` 再逐条 `errors inspect`，不能把 topN 当全窗。

@@ -87,13 +87,6 @@ import { quotaMemberships } from "../static/quota-grouping.js";
 
 export { normalizeUpstreamWallet, upstreamBalanceRateByWallet } from "./upstream-valuation";
 
-const prioritiesByIdSql = `
-SELECT id::text AS id, name AS account_name, priority::int AS priority,
-  type AS account_type, platform
-FROM accounts
-WHERE id = ANY(string_to_array($1, ',')::bigint[])
-`;
-
 function records(value: unknown): Array<Record<string, unknown>> {
   return Array.isArray(value)
     ? value.filter((row): row is Record<string, unknown> => typeof row === "object" && row !== null && !Array.isArray(row))
@@ -1429,32 +1422,22 @@ export class OperationsService {
     priorities: Record<string, number>,
     timeoutMs = this.config.operations.priorityVerificationTimeoutMs,
   ) {
+    if (!this.runtime) throw new Error("Api2Business Sub2API runtime mutation service 不可用");
     const expected = new Map(Object.entries(priorities).map(([id, priority]) => [id, Number(priority)]));
     const expectedIds = [...expected.keys()].map((id) => Number(id));
     if (expectedIds.some((id) => !Number.isInteger(id) || id < 1)) {
       throw new Error("priority verification requires stable numeric account IDs");
     }
-    const expectedIdsCsv = expectedIds.join(",");
     const startedAt = Date.now();
     const deadline = startedAt + Math.max(0, timeoutMs);
     let verifiedCount = 0;
     let unmatchedPriorities = { ...priorities };
     do {
-      const query = await this.reads.query<Record<string, unknown>>({
-        key: JSON.stringify(["priorities.verify", expectedIdsCsv]),
-        kind: "priorities.verify",
-        sql: prioritiesByIdSql,
-        parameters: [expectedIdsCsv],
-        priority: "manual",
-        cacheMode: "bypass-cache",
-      });
-      const actual = new Map(query.rows.map((row) => [
-        String(row.id),
-        Number(row.priority),
-      ]));
-      const oauthIds = query.rows
-        .filter((row) => String(row.account_type ?? "").trim().toLowerCase() === "oauth")
-        .map((row) => String(row.id));
+      const rows = await this.runtime.readAccountPriorities(expectedIds);
+      const actual = new Map(rows.map((row) => [String(row.accountId), row.priority]));
+      const oauthIds = rows
+        .filter((row) => String(row.accountType ?? "").trim().toLowerCase() === "oauth")
+        .map((row) => String(row.accountId));
       if (oauthIds.length > 0) {
         throw new Error(`priority verification rejected OAuth accounts: ${oauthIds.join(",")}`);
       }
@@ -1465,7 +1448,7 @@ export class OperationsService {
       if (verifiedCount === expected.size) {
         return {
           complete: true,
-          verification: "native-api-read-broker",
+          verification: "native-admin-api-read",
           verifiedCount,
           verificationDurationMs: Date.now() - startedAt,
           unmatchedPriorities: {},
@@ -1475,7 +1458,7 @@ export class OperationsService {
     } while (Date.now() < deadline);
     return {
       complete: false,
-      verification: "native-api-read-broker",
+      verification: "native-admin-api-read",
       verifiedCount,
       verificationDurationMs: Date.now() - startedAt,
       unmatchedPriorities,
@@ -1515,7 +1498,7 @@ export class OperationsService {
         attemptCount: 0,
         retryCount: 0,
         reconciled: true,
-        verification: "native-api-read-broker",
+        verification: "native-admin-api-read",
         verifiedCount: preflightVerifiedCount,
         preflightVerifiedCount,
         attempts,
@@ -1549,7 +1532,7 @@ export class OperationsService {
           attemptCount: attempt,
           retryCount: attempt - 1,
           reconciled,
-          verification: "native-api-read-broker",
+          verification: "native-admin-api-read",
           verifiedCount: verification.verifiedCount,
           preflightVerifiedCount,
           attempts,
@@ -1564,7 +1547,7 @@ export class OperationsService {
           attemptCount: attempt,
           retryCount: attempt - 1,
           reconciled,
-          verification: "native-api-read-broker",
+          verification: "native-admin-api-read",
           verifiedCount: verification.verifiedCount,
           preflightVerifiedCount,
           unmatchedCount: Object.keys(verification.unmatchedPriorities).length,
@@ -1589,7 +1572,7 @@ export class OperationsService {
           attemptCount: attempt,
           retryCount: attempt - 1,
           reconciled: true,
-          verification: "native-api-read-broker",
+          verification: "native-admin-api-read",
           verifiedCount: verification.verifiedCount,
           preflightVerifiedCount,
           attempts,
@@ -1657,7 +1640,7 @@ export class OperationsService {
             batchCount: batches.length,
             completedBatchCount,
             maximumRetries: this.config.operations.priorityWrite.maximumRetries,
-            verification: "native-api-read-broker",
+            verification: "native-admin-api-read",
             batches: batchResults,
           };
           const completion = await this.store.finishPlan(
@@ -1677,7 +1660,7 @@ export class OperationsService {
               batchCount: batches.length,
               completedBatchCount,
               failedBatchNumber: completedBatchCount + 1,
-              verification: "native-api-read-broker",
+              verification: "native-admin-api-read",
               nextAutomaticRunAt: completion.next_run_at,
             });
           throw new Error("优先级分轮写入重试耗尽，已停止后续轮次");
@@ -1696,7 +1679,7 @@ export class OperationsService {
       batchCount: batches.length,
       completedBatchCount: batches.length,
       maximumRetries: this.config.operations.priorityWrite.maximumRetries,
-      verification: "native-api-read-broker",
+      verification: "native-admin-api-read",
       verifiedCount: completedChangedCount,
       batches: batchResults,
     };
@@ -1715,7 +1698,7 @@ export class OperationsService {
         profiles,
         batchCount: batches.length,
         completedBatchCount: batches.length,
-        verification: "native-api-read-broker",
+        verification: "native-admin-api-read",
         verifiedCount: completedChangedCount,
       });
     return {
