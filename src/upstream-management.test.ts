@@ -700,6 +700,17 @@ test("keeps Codex and Claude templates as separate platform files", () => {
   expect(claude.rules.flatMap((rule) => rule.keywords)).toContain("api is at capacity");
   expect(claude.rules.find((rule) => rule.error_code === 520)?.duration_minutes).toBe(3);
   expect(claude.rules.flatMap((rule) => rule.keywords).some((keyword) => /gpt-/u.test(keyword))).toBe(false);
+  const deepseek = parsed.operations.upstreamManagement.failoverTemplates.deepseek;
+  expect(deepseek.platform).toBe("deepseek");
+  const deepseekInvalidRequestRule = deepseek.rules.find((rule) =>
+    rule.error_code === 400 && rule.keywords.includes("model_not_found"));
+  expect(deepseekInvalidRequestRule?.keywords).toEqual(expect.arrayContaining([
+    "model not found",
+    "model_not_found",
+    "invalid model",
+  ]));
+  expect(deepseekInvalidRequestRule?.keywords).not.toContain("invalid_request_error");
+  expect(deepseekInvalidRequestRule?.keywords).not.toContain("请求参数错误");
   const grok = parsed.operations.upstreamManagement.failoverTemplates.grok;
   expect(grok.platform).toBe("grok");
   expect(grok.rules.some((rule) => rule.error_code === 502 && rule.keywords.includes("Upstream service temporarily unavailable"))).toBe(true);

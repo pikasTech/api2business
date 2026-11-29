@@ -11,13 +11,11 @@ rules:
   description: DeepSeek 上游账号额度或信用不足时切号并冷却十分钟
 - errorCode: 400
   keywords:
-  - invalid_request_error
   - model not found
   - model_not_found
   - invalid model
-  - 请求参数错误
   durationMinutes: 3
-  description: DeepSeek 请求参数或模型能力不可用时短暂切号
+  description: DeepSeek 明确返回模型不存在或能力不可用时短暂切号
 - errorCode: 401
   keywords:
   - invalid api key
