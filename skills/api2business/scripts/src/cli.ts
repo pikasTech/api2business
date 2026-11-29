@@ -6,6 +6,7 @@ import { historicalBalanceHelp, nativeHelp, operationHelp, priorityHistoryHelp, 
 import { measureQuotaMonitor } from './quota-monitor-measure';
 import { sampleQuotaMonitor } from './quota-monitor-sample';
 import { readSnapshotAwaitingBackgroundRefresh } from "./snapshot-read";
+import { summarizeUpstreamSchedulingSnapshot } from "./upstream-scheduling-snapshot-summary";
 import { randomUUID } from "node:crypto";
 import { AdminHttpClient } from "../../../../src/admin-http-client";
 import { existsSync, readFileSync } from "node:fs";
@@ -49,6 +50,7 @@ interface Parsed {
   json: boolean;
   cacheOnly: boolean;
   refresh: boolean;
+  summary: boolean;
   id: string | null;
   requestId: string | null;
   component: NativeServiceId | "all" | null;
@@ -263,7 +265,7 @@ export function parseArgs(args: string[]): Parsed {
   const configPath = value(args, "--config");
   if (!configPath) throw new Error("--config is required; run from the Api2Business repository root (where config/api2business.yaml exists) or pass --config <owning-YAML>");
   const optionNames = new Set(["--over-api", "--config", "--target", "--id", "--request-id", "--limit", "--top", "--draws", "--component", "--tail", "--calls", "--days", "--account", "--accounts", "--group", "--start", "--end", "--since", "--until", "--day", "--period", "--cost-cny", "--unit-cost-cny", "--amount-cny", "--direction", "--category", "--description", "--plan-type", "--scope", "--selection", "--profile", "--session-ttl-seconds", "--burst-count", "--burst-interval", "--manifest", "--click-selector", "--selector", "--model", "--file", "--output", "--priority", "--capacity", "--rate-multiplier", "--groups", "--proxy-id", "--external-costs-json", "--base-url", "--mode", "--account-id", "--stage", "--suffix", "--rate", "--recharge-cny", "--remaining-usd", "--rounds", "--window-minutes", "--page", "--search", "--product", "--quantity", "--format", "--hub-id", "--state", "--before-id", "--idempotency-key", "--platform", "--pool-mode", "--upstream-model"]);
-  const flags = new Set(["--confirm", "--include-records", "--json", "--cache-only", "--refresh", "--affected-only", "--api-key-stdin", "--template-only", "--ticket-stdin", "--code-stdin", "--card-code-stdin", "--full-page"]);
+  const flags = new Set(["--confirm", "--include-records", "--json", "--cache-only", "--refresh", "--summary", "--affected-only", "--api-key-stdin", "--template-only", "--ticket-stdin", "--code-stdin", "--card-code-stdin", "--full-page"]);
   const command: string[] = [];
   flags.add('--no-build');
   for (let index = 0; index < args.length; index += 1) {
@@ -311,6 +313,7 @@ export function parseArgs(args: string[]): Parsed {
     json: args.includes("--json"),
     cacheOnly: args.includes("--cache-only"),
     refresh: args.includes("--refresh"),
+    summary: args.includes("--summary"),
     id: value(args, "--id"),
     requestId: value(args, "--request-id"),
     component,
@@ -383,7 +386,7 @@ function help(): Record<string, unknown> {
       "scores get|pool-quality-refresh|refresh|rank [--calls N] [--account <id-or-name>] [--group <id-or-exact-name>]|aggregate-smoke",
       "scores pool-quality [--scope <configured-scope>] [--platform <same scope>] --over-api <absolute-http(s)-URL> (default codex)",
       "upstream-scheduling-v2 scopes|plan [--scope <configured-scope>] --over-api <absolute-http(s)-URL> (read-only; Codex phase first)",
-      "upstream-scheduling-v2 snapshot [--scope <configured-scope>] [--refresh|--cache-only] --over-api <absolute-http(s)-URL> (read-only read-model query; default cache with background refresh)",
+      "upstream-scheduling-v2 snapshot [--scope <configured-scope>] [--refresh|--cache-only] [--summary] --over-api <absolute-http(s)-URL> (read-only read-model query; default cache with background refresh)",
       "upstream-scheduling-v2 priority-run --scope <configured-scope> [--confirm] --over-api <absolute-http(s)-URL> (manual priority adjustment)",
       "upstream-scheduling-v2 model-sync plan|run|history [--scope <configured-scope>] [--accounts id,...] [--confirm] --over-api <absolute-http(s)-URL>",
       "reads status --over-api <absolute-http(s)-URL>",
@@ -1464,12 +1467,15 @@ async function remote(parsed: Parsed, config: ReturnType<typeof loadConfig>, tar
   if (group === "upstream-scheduling-v2") {
     if (action === "scopes") return await client.upstreamSchedulingV2Scopes();
     if (action === "snapshot") {
+      let snapshot: Row;
       if (parsed.refresh || parsed.cacheOnly) {
-        return await client.upstreamSchedulingV2Snapshot(parsed.scope, parsed.refresh && !parsed.cacheOnly);
+        snapshot = await client.upstreamSchedulingV2Snapshot(parsed.scope, parsed.refresh && !parsed.cacheOnly);
+      } else {
+        snapshot = await readSnapshotAwaitingBackgroundRefresh({
+          read: () => client.upstreamSchedulingV2Snapshot(parsed.scope, false),
+        });
       }
-      return await readSnapshotAwaitingBackgroundRefresh({
-        read: () => client.upstreamSchedulingV2Snapshot(parsed.scope, false),
-      });
+      return parsed.summary ? summarizeUpstreamSchedulingSnapshot(snapshot) : snapshot;
     }
     if (action === "plan") return await client.upstreamSchedulingV2Plan(parsed.scope);
     if (action === "priority-run") {
@@ -1705,6 +1711,9 @@ export async function runCli(args: string[]): Promise<void> {
     if (parsed.cacheOnly && parsed.refresh) throw new Error("--refresh 与 --cache-only 不能同时使用");
     if ((parsed.cacheOnly || parsed.refresh) && !(parsed.command[0] === "upstream-scheduling-v2" && parsed.command[1] === "snapshot")) {
       throw new Error("--refresh/--cache-only 只适用于 upstream-scheduling-v2 snapshot");
+    }
+    if (parsed.summary && !(parsed.command[0] === "upstream-scheduling-v2" && parsed.command[1] === "snapshot")) {
+      throw new Error("--summary 只适用于 upstream-scheduling-v2 snapshot");
     }
     if (parsed.command.join(" ") === "observability configure") {
       if (!parsed.file) throw new Error("observability configure requires --file");

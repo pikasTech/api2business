@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { assertErrorsQueryBounds, assertObservationWindow, assertSchedulingRuntimeQuery, normalizeCliArgs, parseArgs, poolQualityScope, priorityHistoryDiagnostics, readSecretLine, selectPriorityHistory, summarizeWorkflowStatus } from "./cli";
 import { operationHelp, priorityHistoryHelp, rechargeCandidatesHelp, upstreamsUsageCacheHelp, upstreamsUsageHelp, upstreamWriteHelp } from "./operation-help";
+import { summarizeUpstreamSchedulingSnapshot } from "./upstream-scheduling-snapshot-summary";
 import { webProbeElementArgs } from "./web-screenshot";
 
 test("historical balance CLI accepts signed USD without consuming the next option", () => {
@@ -75,6 +76,8 @@ test("operation help returns action-specific contracts without loading config", 
   const snapshot = operationHelp(["upstream-scheduling-v2", "--scope", "codex", "snapshot", "--help"]);
   expect(snapshot).toMatchObject({ ok: true, command: "upstream-scheduling-v2 snapshot" });
   expect(String(snapshot?.usage)).toContain("--cache-only");
+  expect(String(snapshot?.usage)).toContain("--summary");
+  expect(String((snapshot?.options as Record<string, unknown>)["--summary"])).toContain("有界巡检摘要");
   expect(String(snapshot?.verification)).toContain("complete=true");
   expect(JSON.stringify(snapshot)).toContain("<configured-scope>");
   expect(JSON.stringify(snapshot)).not.toContain("codex|claude|grok");
@@ -168,6 +171,47 @@ test("operation help returns action-specific contracts without loading config", 
   expect(quotaSample).toMatchObject({ ok: true, command: "upstreams quota-monitor sample" });
   expect(String(quotaSample?.usage)).toContain("--confirm");
   expect(String(quotaSample?.verification)).toContain("sampledAt");
+});
+
+test("upstream scheduling snapshot summary keeps patrol facts and bounds histories", () => {
+  const accounts = Array.from({ length: 12 }, (_, index) => ({
+    accountId: index + 1,
+    grade: index < 6 ? "A" : "insufficient",
+    assessment: index === 0 ? "preferred" : "insufficient-evidence",
+    schedulable: index % 2 === 0,
+    currentlyAvailable: index < 3,
+  }));
+  const history = Array.from({ length: 25 }, (_, index) => ({ created_at: `2026-11-29T08:${String(index).padStart(2, "0")}:00Z`, status: "applied" }));
+  const summary = summarizeUpstreamSchedulingSnapshot({
+    target: "l1",
+    canonicalUrl: "https://api2business.hwpod.com",
+    ok: true,
+    version: "v2",
+    scope: "codex",
+    platform: "openai",
+    data: {
+      status: "ready",
+      complete: true,
+      refreshedAt: "2026-11-29T08:45:00Z",
+      accounts,
+      poolQuality: { score: 98.5, participation: accounts },
+      priorityHistory: history,
+      probeHistory: history,
+      modelSyncHistory: history,
+      errors: [],
+      quotaCoverage: { complete: true },
+    },
+    reconciliation: { status: "matched" },
+    cache: { state: "hit", complete: true, sections: { scores: { state: "fresh" } } },
+  });
+  expect(summary).toMatchObject({ scope: "codex", data: { accountCount: 12, schedulableCount: 6, currentlyAvailableCount: 3 } });
+  const data = summary.data as Record<string, unknown>;
+  expect(data.gradeCounts).toEqual({ A: 6, insufficient: 6 });
+  expect((data.poolQuality as Record<string, unknown>).participation).toHaveLength(10);
+  expect((data.poolQuality as Record<string, unknown>).participationOmittedCount).toBe(2);
+  expect((data.priorityHistory as Record<string, unknown>).count).toBe(25);
+  expect((data.priorityHistory as Record<string, unknown>).latest).toMatchObject({ status: "applied" });
+  expect(JSON.stringify(summary).length).toBeLessThan(4_000);
 });
 
 test("upstream operation help stays scoped instead of returning the root command table", () => {

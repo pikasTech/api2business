@@ -346,6 +346,7 @@ export function upstreamSchedulingV2Help(action?: string, subaction?: string): R
   if (selected === "snapshot") {
     options["--refresh"] = "同步等待一次读模型重建；不得与 --cache-only 同时使用";
     options["--cache-only"] = "只读取最近成功缓存，不触发刷新；用于刷新失败后的单次兜底";
+    options["--summary"] = "输出有界巡检摘要；保留状态、池分、账号计数、覆盖及最近历史，完整数据继续使用不带 --summary 的 --json";
   }
   if (selected === "priority-run") options["--confirm"] = "执行确认；省略时只返回预览并设置 mutation=false";
   if (selected === "model-sync") {
@@ -356,7 +357,7 @@ export function upstreamSchedulingV2Help(action?: string, subaction?: string): R
   const usage = selected === "priority-run"
     ? `${entry} --config <owning-YAML> upstream-scheduling-v2 priority-run --scope <configured-scope> [--confirm] --over-api <absolute-http(s)-URL> [--json]`
     : selected === "snapshot"
-      ? `${entry} --config <owning-YAML> upstream-scheduling-v2 snapshot [--scope <configured-scope>] [--refresh|--cache-only] --over-api <absolute-http(s)-URL> [--json]`
+      ? `${entry} --config <owning-YAML> upstream-scheduling-v2 snapshot [--scope <configured-scope>] [--refresh|--cache-only] [--summary] --over-api <absolute-http(s)-URL> [--json]`
       : selected === "model-sync"
         ? `${entry} --config <owning-YAML> upstream-scheduling-v2 model-sync ${modelSyncAction ?? "plan|run|history"} [--scope <configured-scope>] [--accounts <id-or-range,...>]${!modelSyncAction || modelSyncAction === "run" ? " [--confirm]" : ""}${!modelSyncAction || modelSyncAction === "history" ? " [--page N]" : ""} --over-api <absolute-http(s)-URL> [--json]`
         : `${entry} --config <owning-YAML> upstream-scheduling-v2 ${path} [--scope <configured-scope>] --over-api <absolute-http(s)-URL> [--json]`;
