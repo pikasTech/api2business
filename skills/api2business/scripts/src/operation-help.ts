@@ -374,13 +374,13 @@ export function upstreamTemplateHelp(): Record<string, unknown> {
     usage: `${entry} --config <owning-YAML> upstreams template [--accounts <id-or-range,...>] [--confirm] --over-api <absolute-http(s)-URL> [--json]`,
     options: {
       "--config": configOption,
-      "--accounts": "可选；正整数账号 ID、逗号列表或范围。单平台更新必须传该平台全部未删除 API-key 账号",
+      "--accounts": "可选；正整数账号 ID、逗号列表或范围，单次最多 100 个稳定 ID。单平台更新必须覆盖该平台全部未删除 API-key 账号；超过 100 个时按稳定 ID 顺序分批，每批分别预览、确认并核对终态",
       "--confirm": "执行确认；省略时只返回目标账号、平台与 mutation=false 计划",
       "--over-api": overApiOption,
       "--json": jsonOption,
     },
     behavior: "默认预览；--confirm 按账号所属平台应用切号模板，提交异步作业。未传 --accounts 时会覆盖全部已配置模板平台，不能用于单平台更新。",
-    verification: "用 upstreams status --id <workflow-id> 和同一绝对 URL 核对 targetCount、appliedCount、verifiedCount、failedCount、misalignedCount，再按平台无缓存回读规则和未改平台边界。",
+    verification: "用 upstreams status --id <workflow-id> 和同一绝对 URL 核对 targetCount、appliedCount、verifiedCount、failedCount、misalignedCount；分批时各批并集必须等于该平台完整目标集合，再按平台无缓存回读规则和未改平台边界。",
   };
 }
 

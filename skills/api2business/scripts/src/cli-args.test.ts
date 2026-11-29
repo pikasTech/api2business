@@ -143,7 +143,9 @@ test("upstream operation help stays scoped instead of returning the root command
 
   const template = operationHelp(["upstreams", "template", "-h"]);
   expect(template).toMatchObject({ ok: true, command: "upstreams template" });
+  expect(String((template?.options as Record<string, unknown>)["--accounts"])).toContain("最多 100");
   expect(String(template?.verification)).toContain("misalignedCount");
+  expect(String(template?.verification)).toContain("并集");
   expect(template?.commands).toBeUndefined();
 
   const list = operationHelp(["upstreams", "list", "--help"]);
