@@ -32,14 +32,12 @@ function probeCacheExample(index: number): { prompt: string; answer: number } {
   };
 }
 
-function buildProbeCacheHistory(exampleCount = 128): ProbeCacheHistoryMessage[] {
+function buildProbeCacheHistory(): ProbeCacheHistoryMessage[] {
   const messages: ProbeCacheHistoryMessage[] = [
     { role: "user", content: PROBE_CACHE_HISTORY_INTRO },
     { role: "assistant", content: "收到。后续每个问题都只输出最终十进制整数。" },
   ];
-  // 128 个示例让前缀保持在约 1K token，仍高于常见上游 1024 token 的最小缓存长度；
-  // 既保留可缓存前缀，又把每次探活的输入 token 降到原来的一半左右。
-  for (let index = 0; index < exampleCount; index += 1) {
+  for (let index = 0; index < 64; index += 1) {
     const example = probeCacheExample(index);
     messages.push({ role: "user", content: example.prompt });
     messages.push({ role: "assistant", content: String(example.answer) });
@@ -52,13 +50,6 @@ export const PROBE_CACHE_HISTORY: readonly ProbeCacheHistoryMessage[] = Object.f
 export const PROBE_CACHE_PREFIX_FINGERPRINT = createHash("sha256")
   .update(JSON.stringify({ system: MATH_PROBE_SYSTEM_PROMPT, history: PROBE_CACHE_HISTORY }))
   .digest("hex");
-
-// 探活前缀已整体缩短到约 1K token（128 个示例），仍高于常见上游 1024 token 的最小缓存长度。
-// 原先的“紧凑前缀”是完整前缀的一半；完整前缀本身缩短后两者内容一致，保留常量只为兼容
-// 已有的缓存模式证据字段，不再额外节省前缀长度。
-export const PROBE_COMPACT_CACHE_HISTORY: readonly ProbeCacheHistoryMessage[] = PROBE_CACHE_HISTORY;
-
-export const PROBE_COMPACT_CACHE_PREFIX_FINGERPRINT = PROBE_CACHE_PREFIX_FINGERPRINT;
 
 export type MathProbeCacheMode = "full" | "compact";
 
@@ -77,7 +68,6 @@ export interface MathProbeRequestInput {
   transport: MathProbeTransport;
   reasoningEffort?: "low" | "medium" | "high";
   maxOutputTokens?: number;
-  cacheMode?: MathProbeCacheMode;
 }
 
 export interface MathProbeRequestBody {
@@ -87,17 +77,14 @@ export interface MathProbeRequestBody {
 
 export function buildMathProbeRequestBody(input: MathProbeRequestInput): MathProbeRequestBody {
   const maxOutputTokens = input.maxOutputTokens ?? 256;
-  const compact = input.cacheMode === "compact";
-  const history = compact ? PROBE_COMPACT_CACHE_HISTORY : PROBE_CACHE_HISTORY;
-  const fingerprint = compact ? PROBE_COMPACT_CACHE_PREFIX_FINGERPRINT : PROBE_CACHE_PREFIX_FINGERPRINT;
   if (input.transport === "chat_completions") {
     return {
-      cachePrefixFingerprint: fingerprint,
+      cachePrefixFingerprint: PROBE_CACHE_PREFIX_FINGERPRINT,
       body: {
         model: input.model,
         messages: [
           { role: "system", content: MATH_PROBE_SYSTEM_PROMPT },
-          ...history,
+          ...PROBE_CACHE_HISTORY,
           { role: "user", content: input.question },
         ],
         max_tokens: maxOutputTokens,
@@ -106,12 +93,12 @@ export function buildMathProbeRequestBody(input: MathProbeRequestInput): MathPro
     };
   }
   return {
-    cachePrefixFingerprint: fingerprint,
+    cachePrefixFingerprint: PROBE_CACHE_PREFIX_FINGERPRINT,
     body: {
       model: input.model,
       instructions: MATH_PROBE_SYSTEM_PROMPT,
       input: [
-        ...history,
+        ...PROBE_CACHE_HISTORY,
         { role: "user", content: input.question },
       ],
       reasoning: { effort: input.reasoningEffort ?? "low" },

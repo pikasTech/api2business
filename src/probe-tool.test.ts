@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { runToolProbe, type ToolProbeMode } from "./probe-tool";
+import { PROBE_CACHE_HISTORY } from "./probe-math";
 import { readToolTurn } from "./probe-tool-stream";
 
 type Row = Record<string, unknown>;
@@ -13,6 +14,7 @@ function fixture(mode: ToolProbeMode, change: (call: Row) => Row[] = (call) => [
   const send = async (body: Row) => {
     turns++;
     const input = body.input as Row[];
+    expect<readonly unknown[]>(input.slice(0, PROBE_CACHE_HISTORY.length)).toEqual(PROBE_CACHE_HISTORY);
     if (turns === 1) {
       const prompt = String(input.at(-1)?.content);
       const operands = /Calculate (\d+) \+ (\d+)/u.exec(prompt)!;

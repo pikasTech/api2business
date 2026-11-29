@@ -8,7 +8,6 @@ import {
   parseMathProbeAnswer,
   probeTransport,
   PROBE_CACHE_PREFIX_FINGERPRINT,
-  PROBE_COMPACT_CACHE_PREFIX_FINGERPRINT,
   type MathProbeCacheMode,
   type MathProbeTransport,
 } from "./probe-math";
@@ -880,8 +879,7 @@ export class ProbeIsolationService {
         errorMarker: "isolation-not-ready",
         requestKind: "probe",
         cacheMode,
-        cachePrefixFingerprint: cacheMode === "compact"
-          ? PROBE_COMPACT_CACHE_PREFIX_FINGERPRINT : PROBE_CACHE_PREFIX_FINGERPRINT,
+        cachePrefixFingerprint: PROBE_CACHE_PREFIX_FINGERPRINT,
         inputTokens: null,
         outputTokens: null,
         cacheReadTokens: null,
@@ -901,7 +899,6 @@ export class ProbeIsolationService {
       transport,
       reasoningEffort,
       maxOutputTokens: 256,
-      cacheMode,
     });
     const requestEvidence = { accountId, groupId: ensured.binding.groupId, model,
       startedAt: new Date(startedAt).toISOString(), requestId,

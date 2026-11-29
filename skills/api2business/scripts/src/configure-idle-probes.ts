@@ -10,18 +10,29 @@ export function configureIdleProbes(path: string, changesFile: string, confirm: 
   if (!changes || typeof changes !== 'object' || Array.isArray(changes) || !Object.keys(changes).length) throw new Error('expected scope-to-policy map');
   const edits: { start: number; end: number; text: string }[] = [];
   for (const [scope, value] of Object.entries(changes)) {
-    const policy = value as {mode: string; enabled?: boolean};
-    if (!policy || !['math','codex-custom','submit_sum'].includes(policy.mode) || Object.keys(policy).some(key => !['mode','enabled'].includes(key))) throw new Error('invalid probe policy');
+    const policy = value as {mode?: string; enabled?: boolean; intervalSeconds?: number};
+    if (!policy || typeof policy !== 'object' || Array.isArray(policy) || !Object.keys(policy).length
+      || Object.keys(policy).some(key => !['mode','enabled','intervalSeconds'].includes(key))
+      || (policy.mode !== undefined && !['math','codex-custom','submit_sum'].includes(policy.mode))
+      || (policy.intervalSeconds !== undefined && (!Number.isInteger(policy.intervalSeconds) || policy.intervalSeconds < 10 || policy.intervalSeconds > 3600))) {
+      throw new Error('invalid probe policy');
+    }
     const base = ['operations','upstreamSchedulingV2','scopes',scope];
     const node = doc.getIn(base, true);
     if (!isMap(node) || !node.range) throw new Error(`unknown scope ${scope}`);
-    const selector = doc.getIn([...base,'idleProbeMode'], true);
-    if (isScalar(selector) && selector.range) edits.push({start:selector.range[0],end:selector.range[1],text:policy.mode});
-    else {
+    const missing: string[] = [];
+    for (const [key, next] of [['idleProbeMode', policy.mode], ['idleProbeIntervalSeconds', policy.intervalSeconds]] as const) {
+      if (next === undefined) continue;
+      const selector = doc.getIn([...base,key], true);
+      if (isScalar(selector) && selector.range) edits.push({start:selector.range[0],end:selector.range[1],text:String(next)});
+      else if (selector === undefined) missing.push(`${key}: ${next}`);
+      else throw new Error(`expected scalar ${key} for scope ${scope}`);
+    }
+    if (missing.length) {
       const start = node.range[0];
       const indent = source.slice(source.lastIndexOf('\n',start-1)+1,start);
       if (!/^ +$/u.test(indent)) throw new Error('expected block-style scope');
-      edits.push({start,end:start,text:`idleProbeMode: ${policy.mode}\n${indent}`});
+      edits.push({start,end:start,text:`${missing.join(`\n${indent}`)}\n${indent}`});
     }
     if (policy.enabled !== undefined) {
       const flag = doc.getIn([...base,'features','idleProbe'],true);

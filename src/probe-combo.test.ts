@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { runComboProbe, runSingleToolProbe, type ComboMode } from "./probe-combo";
-import { type MathProbeTransport } from "./probe-math";
+import { PROBE_CACHE_HISTORY, type MathProbeTransport } from "./probe-math";
 import { probeCacheUsage } from "./probe-cache-usage";
 import { runAutomaticToolProbe } from './automatic-tool-probe';
 import { assessCalls, type ProbeTool } from "./probe-combo-attribution";
@@ -13,6 +13,7 @@ function simulate(transport: MathProbeTransport, mode: ComboMode, fault: Fault, 
   let firstTools = "";
   return { count: () => turns, send: async (body: Row) => {
     const input = (body.messages ?? body.input) as Row[];
+    expect<readonly unknown[]>(input.slice(0, PROBE_CACHE_HISTORY.length)).toEqual(PROBE_CACHE_HISTORY);
     const tools = body.tools as Row[];
     const single = tools.length === 1;
     const first = input.at(-1)?.role === "user";
