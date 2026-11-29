@@ -444,6 +444,8 @@
   - 自动探活周期使用 `operations.upstreamSchedulingV2.scopes.<scope>.idleProbeIntervalSeconds`；
     未声明时回退到 `sub2api.idleProbe.intervalSeconds`。因此调整单一平台周期时，必须保留
     其他作用域的显式值，避免改变全局默认。
+    `config idle-probes --file <scope-policy.json> [--confirm]` 可只修改目标作用域的
+    `intervalSeconds`；写入后重启 worker，并从历史核对后续自动轮次的间隔。
   - `priorityAutomation` 是独立的周期优先级写入功能；它不等价于
     `planWrite`。周期写入仍须同时满足 `operations.writePolicy.enabled`，并按平台
     使用相应的写入开关。
@@ -505,8 +507,10 @@
   配置的 `idleProbe.isolation.userBalance`，再执行专用 Key 请求。不得仅依赖
   `.state/idle-probe/probe-keys.json` 的 `funded` 历史标记，也不得把余额修复当作
   业务成功；请求、普通用量、答案和轮次终态仍须全部成立。
-    - 固定前缀由探活 system message 和确定性 history 组成，长度必须明显超过上游
-      1024 token 的最小缓存长度；当前实现使用 256 个固定算术示例，约 3500 token。
+    - 所有作用域、数学探活和工具探活共享同一段确定性 history：64 组固定算术示例。
+      工具定义和最终判定不变。`full` / `compact` 仅保留原有证据标签，不再选不同正文。
+    - 缩短 history 后须从多个成功请求核对实际上游缓存读取；不要求逐次命中，
+      不以字符数或估算 token 代替命中回执。还要核对请求成功率及同账号、同模型单位成本。
     - 前缀必须是纯常量：时间戳、随机 nonce、账号 ID、分组、租户、请求 ID 和运行状态
       不得进入前缀；易变内容只能放在前缀之后的最终问题里。
     - 同一探活器在不同轮次、不同进程和重启后必须生成完全相同的
