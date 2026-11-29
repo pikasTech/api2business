@@ -118,6 +118,22 @@ test("operation help returns action-specific contracts without loading config", 
   expect(String(usageCache?.verification)).toContain("lastSuccessfulAt");
   expect(upstreamsUsageCacheHelp()).toMatchObject({ ok: true, command: "upstreams usage-cache" });
 
+  const benchmark = operationHelp(["upstreams", "benchmark", "--help"]);
+  expect(benchmark).toMatchObject({ ok: true, command: "upstreams benchmark" });
+  expect(String(benchmark?.usage)).toContain("--model");
+  expect(String(benchmark?.behavior)).toContain("专用探活 API Key");
+  expect(String(benchmark?.verification)).toContain("benchmark-status");
+
+  const benchmarkStatus = operationHelp(["upstreams", "benchmark-status", "--help"]);
+  expect(benchmarkStatus).toMatchObject({ ok: true, command: "upstreams benchmark-status" });
+  expect(String(benchmarkStatus?.usage)).toContain("<benchmark-run-id>");
+  expect(String(benchmarkStatus?.verification)).toContain("probes");
+
+  const benchmarkHistory = operationHelp(["upstreams", "benchmark-history", "--help"]);
+  expect(benchmarkHistory).toMatchObject({ ok: true, command: "upstreams benchmark-history" });
+  expect(String(benchmarkHistory?.usage)).toContain("--limit");
+  expect(String(benchmarkHistory?.behavior)).toContain("不触发评测");
+
   const rechargeCandidates = operationHelp(["upstreams", "recharge-candidates", "--help"]);
   expect(rechargeCandidates).toMatchObject({ ok: true, command: "upstreams recharge-candidates" });
   expect(String(rechargeCandidates?.verification)).toContain("recommendedCount");
