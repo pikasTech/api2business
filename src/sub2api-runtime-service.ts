@@ -51,6 +51,12 @@ interface BatchDeleteResult extends BulkUpdateResult {
   errors?: unknown;
 }
 
+export interface AccountPrioritySnapshot {
+  accountId: number;
+  priority: number | null;
+  accountType: string | null;
+}
+
 function record(value: unknown): Row | null {
   return value && typeof value === "object" && !Array.isArray(value) ? value as Row : null;
 }
@@ -813,6 +819,25 @@ export class Sub2ApiRuntimeService {
       bulkUpdateCount: bulkUpdates.length,
       bulkUpdates,
     };
+  }
+
+  async readAccountPriorities(accountIds: number[], timeoutMs?: number): Promise<AccountPrioritySnapshot[]> {
+    const ids = [...new Set(accountIds)].sort((left, right) => left - right);
+    if (ids.length === 0 || ids.some((id) => !Number.isSafeInteger(id) || id < 1)) {
+      throw new Error("priority verification requires stable positive account IDs");
+    }
+    return await Promise.all(ids.map(async (accountId) => {
+      const account = await this.client.getAccount(accountId, timeoutMs);
+      if (positiveInteger(account.id) !== accountId) {
+        throw new Error(`Sub2API account read returned a mismatched account for ${accountId}`);
+      }
+      const priority = Number(account.priority);
+      return {
+        accountId,
+        priority: Number.isFinite(priority) ? priority : null,
+        accountType: typeof account.type === "string" ? account.type : null,
+      };
+    }));
   }
 
   async testAccount(accountId: number, model: string, timeoutMs?: number): Promise<unknown> {

@@ -771,6 +771,35 @@ test("waits for every concurrent bulk write before reporting one failure", async
   expect(slowWriteFinished).toBe(true);
 });
 
+test("reads exact priority snapshots from the native Sub2API account endpoint", async () => {
+  const calls: Array<{ accountId: number; timeoutMs?: number }> = [];
+  const client = {
+    getAccount: async (accountId: number, timeoutMs?: number) => {
+      calls.push({ accountId, timeoutMs });
+      return { id: accountId, priority: accountId + 100, type: "apikey" };
+    },
+  } as unknown as Sub2ApiClient;
+  const runtime = new Sub2ApiRuntimeService(client);
+
+  expect(await runtime.readAccountPriorities([403, 402, 403], 30000)).toEqual([
+    { accountId: 402, priority: 502, accountType: "apikey" },
+    { accountId: 403, priority: 503, accountType: "apikey" },
+  ]);
+  expect(calls).toEqual([
+    { accountId: 402, timeoutMs: 30000 },
+    { accountId: 403, timeoutMs: 30000 },
+  ]);
+});
+
+test("rejects malformed native priority snapshots", async () => {
+  const client = {
+    getAccount: async () => ({ id: 999, priority: 100, type: "apikey" }),
+  } as unknown as Sub2ApiClient;
+  const runtime = new Sub2ApiRuntimeService(client);
+
+  await expect(runtime.readAccountPriorities([411])).rejects.toThrow("mismatched account for 411");
+});
+
 test("applies the OpenAI template with pool mode disabled", async () => {
   const calls: Array<{ body: Record<string, unknown> }> = [];
   const client = { mutate: async (_method: string, _path: string, body: Record<string, unknown>) => {

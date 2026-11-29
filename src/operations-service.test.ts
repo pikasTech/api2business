@@ -4,6 +4,7 @@ import { loadConfig, type AppConfig } from "./config";
 import { accountPriorityTransition, applyPlanTypeRefunds, filterAutomaticPriorityPlan, latestSuccessfulUsageByWallet, normalizeUpstreamWallet, OperationsService, upstreamBalanceRateByWallet } from "./operations-service";
 import type { OperationsStore } from "./operations-store";
 import type { Sub2ApiReadClient } from "./sub2api-read-executor";
+import type { Sub2ApiRuntimeService } from "./sub2api-runtime-service";
 
 const unusedReads = {} as Sub2ApiReadClient;
 
@@ -363,6 +364,105 @@ test("V2 automatic priority plans persist only the requested scope", async () =>
   expect(created[0]?.operator).toBe("v2-scheduler:codex");
   expect((created[0]?.result as Record<string, unknown>).profiles).toEqual({ codex: { changedCount: 0 } });
   expect(created[0]?.executionStartedAt).toBeString();
+});
+
+test("priority writes fail when the native account value remains unchanged", async () => {
+  const created: Array<Record<string, unknown>> = [];
+  const finished: Array<{ id: string; status: string; result: Record<string, unknown> }> = [];
+  const store = {
+    async withPriorityOptimizationQueue<T>(operation: (lease: Record<string, unknown>) => Promise<T>) {
+      return await operation({ queueName: "priority-optimization-global", queuedAt: "queued", acquiredAt: "acquired", waitMs: 0 });
+    },
+    async createPlan(input: Record<string, unknown>) {
+      created.push(input);
+      return { id: "unchanged-priority-plan", expiresAt: new Date(Date.now() + 60_000).toISOString() };
+    },
+    async getPlan() {
+      const input = created.at(-1)!;
+      return {
+        status: "pending",
+        expires_at: new Date(Date.now() + 60_000).toISOString(),
+        priorities: input.priorities,
+        result: input.result,
+      };
+    },
+    async finishPlan(id: string, status: string, result: Record<string, unknown>) {
+      finished.push({ id, status, result });
+      return { execution_started_at: new Date().toISOString(), completed_at: new Date().toISOString(), next_run_at: null };
+    },
+    async audit() {},
+  } as unknown as OperationsStore;
+  let writes = 0;
+  let reads = 0;
+  const runtime = {
+    async updatePriorities() { writes += 1; return { updated: 1 }; },
+    async readAccountPriorities() {
+      reads += 1;
+      return [{ accountId: 1, priority: 99, accountType: "apikey" }];
+    },
+  } as unknown as Sub2ApiRuntimeService;
+  const config = {
+    operations: {
+      writePolicy: { enabled: true, claudeEnabled: true },
+      upstreamSchedulingV2: {
+        enabled: true,
+        defaultScope: "codex",
+        automation: { intervalSeconds: 600, recentCallLimit: 1000 },
+        scopes: {
+          codex: {
+            enabled: true,
+            platform: "openai",
+            eligibleGroupIds: [2],
+            features: { scoreRead: true, planRead: true, planWrite: false, priorityAutomation: true, idleProbe: false, upstreamWrite: false },
+          },
+        },
+      },
+      planTtlMinutes: 15,
+      automationJitterPercent: 0.1,
+      automationSafety,
+      priorityWrite: {
+        batchSize: 3,
+        requestTimeoutMs: 30000,
+        interBatchMinimumDelayMs: 0,
+        interBatchMaximumDelayMs: 0,
+        maximumRetries: 0,
+        retryInitialDelayMs: 0,
+        retryJitterPercent: 0,
+      },
+      priorityVerificationTimeoutMs: 0,
+      priorityVerificationPollMs: 0,
+    },
+  } as unknown as AppConfig;
+  const service = new OperationsService(config, store, unusedReads, runtime);
+  service.v2PriorityState = async () => ({
+    queryDurationMs: 10,
+    refreshedAt: "2026-11-29T11:00:00.000Z",
+    eligibleCount: 1,
+    changedCount: 1,
+    priorities: { "1": 100 },
+    profiles: { codex: { changedCount: 1 } },
+    changes: [{ accountId: 1, profile: "codex", desiredPriority: 100, change: "update" }],
+  });
+
+  await expect(service.runV2AutomaticPriorityPlan("codex", 1000))
+    .rejects.toThrow("优先级分轮写入重试耗尽，已停止后续轮次");
+  expect(writes).toBe(1);
+  expect(reads).toBe(2);
+  expect(finished).toHaveLength(1);
+  expect(finished[0]).toMatchObject({
+    status: "failed",
+    result: {
+      completedChangedCount: 0,
+      verification: "native-admin-api-read",
+      batches: [{
+        ok: false,
+        verifiedCount: 0,
+        verification: "native-admin-api-read",
+        attempts: [{ verifiedCount: 0, complete: false }],
+      }],
+    },
+  });
+  expect(finished[0]?.result).not.toHaveProperty("verifiedCount");
 });
 
 test("探活记录按轮次分页，不展开普通请求明细", async () => {
