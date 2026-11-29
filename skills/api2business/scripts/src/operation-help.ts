@@ -76,6 +76,57 @@ export function upstreamsUsageHelp(): Record<string, unknown> {
   };
 }
 
+export function upstreamBenchmarkHelp(): Record<string, unknown> {
+  return {
+    ok: true,
+    command: "upstreams benchmark",
+    usage: `${entry} --config <owning-YAML> upstreams benchmark [--id <account-id> --model <model>] [--confirm] --over-api <absolute-http(s)-URL> [--json]`,
+    options: {
+      "--config": configOption,
+      "--id": "可选；正整数 Sub2API 账号 ID。省略时只读取可用评测配置；给出后针对该账号评测",
+      "--model": "可选；评测模型，省略时读取 owning YAML 的 operations.upstreamBenchmark.model",
+      "--confirm": "执行确认；省略时只返回评测计划并设置 mutation=false",
+      "--over-api": overApiOption,
+      "--json": jsonOption,
+    },
+    behavior: "默认只读取评测配置或返回单账号评测预览；--confirm 提交异步评测，不修改账号状态、调度、分组或凭据。评测依赖该账号已就绪的专用探活 API Key。",
+    verification: "用 workflow status --id <workflow-id> 追到终态，再以同一 URL 执行 upstreams benchmark-status --id <benchmark-run-id>；workflow 成功不等于评测通过，必须核对 run.state 与逐项 probes。",
+  };
+}
+
+export function upstreamBenchmarkStatusHelp(): Record<string, unknown> {
+  return {
+    ok: true,
+    command: "upstreams benchmark-status",
+    usage: `${entry} --config <owning-YAML> upstreams benchmark-status --id <benchmark-run-id> --over-api <absolute-http(s)-URL> [--json]`,
+    options: {
+      "--config": configOption,
+      "--id": "必填；评测运行 UUID，不是 Sub2API 账号 ID",
+      "--over-api": overApiOption,
+      "--json": jsonOption,
+    },
+    behavior: "只读读取一次评测运行的终态、事件和逐项探测结果；不重试、不修改账号或调度。",
+    verification: "核对 run.state、error、probes 与完成时间；failed 且 probes 为空时先区分专用探活 Key 未就绪和上游请求失败。",
+  };
+}
+
+export function upstreamBenchmarkHistoryHelp(): Record<string, unknown> {
+  return {
+    ok: true,
+    command: "upstreams benchmark-history",
+    usage: `${entry} --config <owning-YAML> upstreams benchmark-history --id <account-id> [--limit <N>] --over-api <absolute-http(s)-URL> [--json]`,
+    options: {
+      "--config": configOption,
+      "--id": "必填；正整数 Sub2API 账号 ID",
+      "--limit": "可选；正整数返回条数，省略时为 20",
+      "--over-api": overApiOption,
+      "--json": jsonOption,
+    },
+    behavior: "只读读取账号的历史评测记录，不触发评测、不恢复账号或修改调度。",
+    verification: "核对返回条数、运行状态、模型与探测结果；历史失败不能证明当前上游仍失败，需用本轮评测或真实流量复验。",
+  };
+}
+
 export function accountInspectHelp(): Record<string, unknown> {
   return {
     ok: true,
@@ -596,6 +647,9 @@ export function operationHelp(args: string[]): Record<string, unknown> | null {
   }
   const modelAlias = position("upstreams", "model-alias");
   if (modelAlias >= 0) return modelAliasHelp();
+  if (position("upstreams", "benchmark-status") >= 0) return upstreamBenchmarkStatusHelp();
+  if (position("upstreams", "benchmark-history") >= 0) return upstreamBenchmarkHistoryHelp();
+  if (position("upstreams", "benchmark") >= 0) return upstreamBenchmarkHelp();
   if (position("upstreams", "usage") >= 0) return upstreamsUsageHelp();
   const usageCache = position("upstreams", "usage-cache");
   if (usageCache >= 0 && args[usageCache + 2] !== "restore") return upstreamsUsageCacheHelp();
