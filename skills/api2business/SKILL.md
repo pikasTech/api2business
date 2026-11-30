@@ -258,6 +258,8 @@ bun skills/api2business/scripts/api2business-cli.ts --config config/api2business
 - 切号模板规则更新后必须覆盖同平台全部 API-key 上游，不得仅修报错账号或跨平台套用。
   - 全量选择、分平台执行和覆盖验收只见
     [切号模板同平台全量同步](references/upstream-scheduling.md#切号模板同平台全量同步)。
+  - 只读漂移检查使用 `upstreams template --check --over-api <absolute-http(s)-URL>`；
+    核对 `targetCount`、`verifiedCount`、`misalignedCount` 和 `skippedCount`，不提交写入作业。
   - 使用 `reads query --file <查询文件> --over-api <绝对 URL>` 取得同平台完整 ID 集合。
   - 使用 `upstreams template --accounts <完整ID集合> --over-api <绝对 URL>` 查看计划。
   - 追加 `--confirm` 提交，再用 `upstreams status --id <workflow-id>` 和相同 URL 查询终态。
