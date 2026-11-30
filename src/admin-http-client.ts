@@ -5,6 +5,16 @@ import type {
   Sub2ApiReadRequest,
   Sub2ApiReadResult,
 } from "./sub2api-read-executor";
+import { apiKeyTemplatePolicy } from "./converted-api-key-policy";
+
+function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
+  if (value && typeof value === "object") {
+    const row = value as Record<string, unknown>;
+    return `{${Object.keys(row).sort().map((key) => `${JSON.stringify(key)}:${canonicalJson(row[key])}`).join(",")}}`;
+  }
+  return JSON.stringify(value);
+}
 
 export class AdminHttpClient {
   private readonly token: string;
@@ -256,6 +266,83 @@ export class AdminHttpClient {
       headers: { "Idempotency-Key": operationId },
       body: JSON.stringify({ accountIds, operationId }),
     }, 30000);
+  }
+  async upstreamTemplateCheck(accountIds: number[]): Promise<Record<string, unknown>> {
+    const ids = [...new Set(accountIds)].sort((left, right) => left - right);
+    if (ids.some((id) => !Number.isSafeInteger(id) || id < 1)) throw new Error("upstream template check requires positive account IDs");
+    const query = await this.sub2ApiRead<Record<string, unknown>>({
+      key: `upstream-template-check:${ids.length ? ids.join(",") : "all"}`,
+      kind: "upstream-template-check",
+      priority: "manual",
+      cacheMode: "bypass-cache",
+      sql: `SELECT a.id, LOWER(a.platform) AS platform,
+          a.credentials->>'base_url' AS base_url,
+          COALESCE((a.credentials->>'pool_mode')::boolean, true) AS pool_mode,
+          COALESCE((a.credentials->>'temp_unschedulable_enabled')::boolean, false) AS temp_enabled,
+          COALESCE(a.credentials->'temp_unschedulable_rules', jsonb_build_array()) AS temp_rules
+        FROM accounts a
+        WHERE a.deleted_at IS NULL
+          AND LOWER(a.type) = 'apikey'
+          AND LOWER(a.platform) IN ('openai', 'anthropic', 'grok', 'deepseek', 'opencode_go', 'command_code', 'gemini')
+          AND NULLIF(a.credentials->>'base_url', '') IS NOT NULL
+          AND ($1::text = '' OR a.id = ANY(string_to_array($1::text, $2::text)::bigint[]))
+        ORDER BY a.id`,
+      parameters: [ids.join(","), ","],
+    });
+    const skipped: Array<{ accountId: number; platform: string; reason: string }> = [];
+    const verified: number[] = [];
+    const misaligned: Array<Record<string, unknown>> = [];
+    const management = this.config.operations.upstreamManagement;
+    for (const row of query.rows) {
+      const accountId = Number(row.id);
+      const platform = String(row.platform ?? "").toLowerCase();
+      const rules = (management.failoverRulesByPlatform as Record<string, Parameters<typeof apiKeyTemplatePolicy>[3]>)[platform] ?? [];
+      if (rules.length === 0) {
+        skipped.push({ accountId, platform, reason: "platform-has-no-failover-template" });
+        continue;
+      }
+      const expected = apiKeyTemplatePolicy(management.convertedApiKeyPolicy, platform, row.base_url, rules);
+      let actualRules: unknown = row.temp_rules;
+      if (typeof actualRules === "string") {
+        try { actualRules = JSON.parse(actualRules); } catch { actualRules = []; }
+      }
+      actualRules ??= [];
+      const rulesAligned = canonicalJson(actualRules) === canonicalJson(expected.rules);
+      const poolAligned = expected.poolMode === undefined || Boolean(row.pool_mode) === expected.poolMode;
+      const tempAligned = Boolean(row.temp_enabled) === expected.tempUnschedulableEnabled;
+      if (rulesAligned && poolAligned && tempAligned) {
+        verified.push(accountId);
+      } else {
+        misaligned.push({
+          accountId,
+          platform,
+          converted: expected.converted,
+          poolMode: row.pool_mode,
+          expectedPoolMode: expected.poolMode,
+          tempEnabled: row.temp_enabled,
+          expectedTempEnabled: expected.tempUnschedulableEnabled,
+          ruleCount: Array.isArray(actualRules) ? actualRules.length : null,
+          expectedRuleCount: expected.rules.length,
+          rulesAligned,
+        });
+      }
+    }
+    return {
+      ok: misaligned.length === 0,
+      mutation: false,
+      operation: "template-check",
+      requestedAccountIds: ids,
+      targetCount: query.rows.length,
+      verifiedCount: verified.length,
+      misalignedCount: misaligned.length,
+      skippedCount: skipped.length,
+      verified,
+      misaligned,
+      skipped,
+      queueDurationMs: query.queueDurationMs,
+      queryDurationMs: query.queryDurationMs,
+      valuesRedacted: true,
+    };
   }
   upstreamInitialize(accountIds: number[], operationId: string): Promise<Record<string, unknown>> {
     return this.request("/api/upstreams/initialize", {

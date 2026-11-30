@@ -44,6 +44,7 @@ interface Parsed {
   targetId: string | null;
   command: string[];
   confirm: boolean;
+  check: boolean;
   includeRecords: boolean;
   overApi: boolean;
   overApiUrl: string | null;
@@ -265,7 +266,7 @@ export function parseArgs(args: string[]): Parsed {
   const configPath = value(args, "--config");
   if (!configPath) throw new Error("--config is required; run from the Api2Business repository root (where config/api2business.yaml exists) or pass --config <owning-YAML>");
   const optionNames = new Set(["--over-api", "--config", "--target", "--id", "--request-id", "--limit", "--top", "--draws", "--component", "--tail", "--calls", "--days", "--account", "--accounts", "--group", "--start", "--end", "--since", "--until", "--day", "--period", "--cost-cny", "--unit-cost-cny", "--amount-cny", "--direction", "--category", "--description", "--plan-type", "--scope", "--selection", "--profile", "--session-ttl-seconds", "--burst-count", "--burst-interval", "--manifest", "--click-selector", "--selector", "--model", "--file", "--output", "--priority", "--capacity", "--rate-multiplier", "--groups", "--proxy-id", "--external-costs-json", "--base-url", "--mode", "--account-id", "--stage", "--suffix", "--rate", "--recharge-cny", "--remaining-usd", "--rounds", "--window-minutes", "--page", "--search", "--product", "--quantity", "--format", "--hub-id", "--state", "--before-id", "--idempotency-key", "--platform", "--pool-mode", "--upstream-model"]);
-  const flags = new Set(["--confirm", "--include-records", "--json", "--cache-only", "--refresh", "--summary", "--affected-only", "--api-key-stdin", "--template-only", "--ticket-stdin", "--code-stdin", "--card-code-stdin", "--full-page"]);
+  const flags = new Set(["--confirm", "--check", "--include-records", "--json", "--cache-only", "--refresh", "--summary", "--affected-only", "--api-key-stdin", "--template-only", "--ticket-stdin", "--code-stdin", "--card-code-stdin", "--full-page"]);
   const command: string[] = [];
   flags.add('--no-build');
   for (let index = 0; index < args.length; index += 1) {
@@ -307,6 +308,7 @@ export function parseArgs(args: string[]): Parsed {
     targetId: value(args, "--target"),
     command,
     confirm: args.includes("--confirm"),
+    check: args.includes("--check"),
     includeRecords: args.includes("--include-records"),
     overApi: args.includes("--over-api"),
     overApiUrl,
@@ -1111,6 +1113,10 @@ async function remote(parsed: Parsed, config: ReturnType<typeof loadConfig>, tar
   }
   if (group === "upstreams" && action === "template") {
     const accountIds = parsed.accounts ? parseAccountIdSelector(parsed.accounts) : [];
+    if (parsed.check) {
+      if (parsed.confirm) throw new Error("upstreams template --check cannot be combined with --confirm");
+      return await client.upstreamTemplateCheck(accountIds);
+    }
     if (!parsed.confirm) return {
       ok: true,
       mutation: false,

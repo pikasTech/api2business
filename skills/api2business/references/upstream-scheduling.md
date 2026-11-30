@@ -105,6 +105,8 @@
   - 本参考不按账号名、供应商历史或“CommandCode/OpenCode”名称另造规则。
 - 执行入口见[项目技能](../SKILL.md#领域操作)。
   - 通过排队 broker 按平台与账号类型取得完整 ID 集合，不依赖列表首页或 owning 分组过滤。
+  - 常规巡检先运行 `upstreams template --check --over-api <absolute-http(s)-URL>`；
+    该入口只读比较完整运行态与 owning YAML，不提交写入作业。
   - 用完整集合传入 `upstreams template --accounts`，先查看计划，再确认提交。
   - 单次 `--accounts` 最多接受 100 个稳定 ID；平台账号超过 100 个时，按稳定 ID 排序分批，
     每批分别预览、确认并追原 workflow 终态。各批目标并集必须等于该平台完整集合，
