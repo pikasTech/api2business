@@ -47,6 +47,11 @@ rules:
   - The origin web server did not return a complete response within the 120-second Proxy Read Timeout window.
   durationMinutes: 3
   description: Grok 上游 Cloudflare 524 读超时
+- errorCode: 499
+  keywords:
+  - The origin web server did not return a complete response within the 120-second Proxy Read Timeout window.
+  durationMinutes: 3
+  description: Grok 上游 524 被网关记录为 499 时的读超时
 - errorCode: 530
   keywords:
   - The host is configured as a Cloudflare Tunnel, but Cloudflare is currently unable to reach it.
