@@ -45,15 +45,15 @@ test("math probe strictly separates empty, invalid, wrong, and correct answers",
   expect(parseMathProbeAnswer("59", 59)).toMatchObject({ classification: "correct", parsedAnswer: 59 });
 });
 
-test("math probe keeps eight ordered example pairs in one deterministic history", () => {
+test("math probe keeps 48 ordered example pairs in one deterministic history", () => {
   const expected = createHash("sha256")
     .update(JSON.stringify({ system: MATH_PROBE_SYSTEM_PROMPT, history: PROBE_CACHE_HISTORY }))
     .digest("hex");
   expect(PROBE_CACHE_PREFIX_FINGERPRINT).toBe(expected);
-  expect(PROBE_CACHE_HISTORY).toHaveLength(8 * 2 + 2);
-  expect(Buffer.byteLength(JSON.stringify(PROBE_CACHE_HISTORY))).toBeLessThanOrEqual(1243);
+  expect(PROBE_CACHE_HISTORY).toHaveLength(48 * 2 + 2);
+  expect(Buffer.byteLength(JSON.stringify(PROBE_CACHE_HISTORY))).toBeLessThanOrEqual(4_800);
   expect(PROBE_CACHE_HISTORY.at(2)?.content).toStartWith("Example 001:");
-  expect(PROBE_CACHE_HISTORY.at(-2)?.content).toStartWith("Example 008:");
+  expect(PROBE_CACHE_HISTORY.at(-2)?.content).toStartWith("Example 048:");
 });
 
 test("math probe cache prefix contains no dynamic or sensitive markers", () => {

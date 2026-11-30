@@ -33,7 +33,7 @@ function buildProbeCacheHistory(): ProbeCacheHistoryMessage[] {
     { role: "user", content: PROBE_CACHE_HISTORY_INTRO },
     { role: "assistant", content: "收到。后续每个问题都只输出最终十进制整数。" },
   ];
-  for (let index = 0; index < 8; index += 1) {
+  for (let index = 0; index < 48; index += 1) {
     const example = probeCacheExample(index);
     messages.push({ role: "user", content: example.prompt });
     messages.push({ role: "assistant", content: String(example.answer) });
