@@ -385,13 +385,14 @@ export function scoreRankHelp(): Record<string, unknown> {
   return {
     ok: true,
     command: "scores rank",
-    usage: `${entry} --config <owning-YAML> scores rank [--calls N] [--account <id-or-name>] [--group <id-or-exact-name>] --over-api <absolute-http(s)-URL> [--json]`,
+    usage: `${entry} --config <owning-YAML> scores rank [--calls N] [--account <id-or-name>] [--group <id-or-exact-name>] [--summary] --over-api <absolute-http(s)-URL> [--json]`,
     options: {
       "--config": configOption,
       "--over-api": overApiOption,
       "--calls": "可选；必须是 owning YAML monitor.recentCallOptions 中的值（默认 100/500/1000/2000/5000），覆盖本窗口最近调用样本上限；省略时读取 monitor.recentCallLimit",
       "--account": "可选；只读取一个账号，接受正整数 ID 或精确账号名",
       "--group": "可选；只读取一个业务分组，接受正整数 ID 或精确分组名",
+      "--summary": "可选；只返回刷新时间、查询耗时、等级与可用性计数及少量高低分账号；自动巡检优先使用，完整明细继续省略该参数",
       "--json": jsonOption,
     },
     behavior: "读取当前账号评分与真实刷新结果；不会把已有旧缓存当成本次查询成功。",

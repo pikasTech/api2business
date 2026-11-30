@@ -95,6 +95,8 @@ test("operation help returns action-specific contracts without loading config", 
 
   const rank = operationHelp(["scores", "rank", "--help"]);
   expect(rank).toMatchObject({ ok: true, command: "scores rank" });
+  expect(String(rank?.usage)).toContain("--summary");
+  expect(String((rank?.options as Record<string, unknown>)["--summary"])).toContain("自动巡检");
   expect(String(rank?.verification)).toContain("refreshedAt");
   expect(operationHelp(["scores", "get", "--help"])).toBeNull();
 
@@ -330,6 +332,7 @@ test("scores rank rejects unsupported --scope instead of silently returning glob
   expect(() => parseArgs(["--config", "config/api2business.yaml", "scores", "rank", "--scope", "claude"]))
     .toThrow("scores rank 不支持 --scope");
   expect(parseArgs(["--config", "config/api2business.yaml", "scores", "rank", "--calls", "100"]).scope).toBeNull();
+  expect(parseArgs(["--config", "config/api2business.yaml", "scores", "rank", "--summary"]).summary).toBe(true);
 });
 
 test("upstreams model-alias help stays operation-scoped", () => {

@@ -7,6 +7,7 @@ import { measureQuotaMonitor } from './quota-monitor-measure';
 import { sampleQuotaMonitor } from './quota-monitor-sample';
 import { readSnapshotAwaitingBackgroundRefresh } from "./snapshot-read";
 import { summarizeUpstreamSchedulingSnapshot } from "./upstream-scheduling-snapshot-summary";
+import { summarizeScoreRanking } from "./score-ranking-summary";
 import { randomUUID } from "node:crypto";
 import { AdminHttpClient } from "../../../../src/admin-http-client";
 import { existsSync, readFileSync } from "node:fs";
@@ -740,9 +741,19 @@ function emitPriorityHistoryAccount(value: Record<string, unknown>): void {
   }
 }
 
-function emitScoreRanking(value: Record<string, unknown>, json: boolean): void {
+function emitScoreRanking(value: Record<string, unknown>, json: boolean, summary: boolean): void {
+  if (summary) value = summarizeScoreRanking(value);
   if (json) return emit(value, true);
   const accounts = Array.isArray(value.accounts) ? value.accounts.map(record).filter((row): row is Record<string, unknown> => row !== null) : [];
+  if (summary) {
+    const grades = accounts.length ? accounts.map((row) => String(row.grade ?? "unknown")).reduce<Record<string, number>>((counts, grade) => {
+      counts[grade] = (counts[grade] ?? 0) + 1;
+      return counts;
+    }, {}) : {};
+    console.log(`API2BUSINESS ACCOUNT SCORES SUMMARY refreshedAt=${String(value.refreshedAt ?? "-")} accounts=${accounts.length} schedulable=${String(value.schedulableCount ?? "-")} available=${String(value.currentlyAvailableCount ?? "-")} queryDurationMs=${String(value.queryDurationMs ?? "-")}`);
+    console.log(`grades=${JSON.stringify(grades)}`);
+    return;
+  }
   console.log(`API2BUSINESS ACCOUNT SCORES mode=${String(value.mode)} calls=${String(value.recentCallLimit)} accounts=${accounts.length} databaseQueries=${String(value.databaseQueries)} queryDurationMs=${String(value.queryDurationMs)} totalDurationMs=${String(value.totalDurationMs)}`);
   console.log("GRADE  SCORE  CONF    ATTEMPTS  FAIL%   BURST%  SWITCH%  EFFECTIVE%  TTFT_P95  PRIORITY  CURRENT      ACCOUNT  GROUPS");
   for (const row of accounts) {
@@ -1718,8 +1729,9 @@ export async function runCli(args: string[]): Promise<void> {
     if ((parsed.cacheOnly || parsed.refresh) && !(parsed.command[0] === "upstream-scheduling-v2" && parsed.command[1] === "snapshot")) {
       throw new Error("--refresh/--cache-only 只适用于 upstream-scheduling-v2 snapshot");
     }
-    if (parsed.summary && !(parsed.command[0] === "upstream-scheduling-v2" && parsed.command[1] === "snapshot")) {
-      throw new Error("--summary 只适用于 upstream-scheduling-v2 snapshot");
+    const summaryCommand = parsed.command.join(" ");
+    if (parsed.summary && !(parsed.command[0] === "upstream-scheduling-v2" && parsed.command[1] === "snapshot") && summaryCommand !== "scores rank") {
+      throw new Error("--summary 只适用于 upstream-scheduling-v2 snapshot 或 scores rank");
     }
     if (parsed.command.join(" ") === "observability configure") {
       if (!parsed.file) throw new Error("observability configure requires --file");
@@ -1803,7 +1815,7 @@ export async function runCli(args: string[]): Promise<void> {
     const routedResult = target.mode === "http" ? bindRuntimeCommands(result, target.baseUrl) : result;
     const output: Record<string, unknown> = { target: targetId, canonicalUrl: target.mode === "http" ? target.baseUrl : null, transport: target.mode === "embedded" ? "local-dispatcher" : "http", ...routedResult as Record<string, unknown> };
     if (parsed.command.join(' ') === 'accounts idle-probe verify' && !output.ok) process.exitCode = 1;
-    if (parsed.command.join(" ") === "scores rank") emitScoreRanking(output, parsed.json);
+    if (parsed.command.join(" ") === "scores rank") emitScoreRanking(output, parsed.json, parsed.summary);
     else if (parsed.command.join(' ') === 'accounts idle-probe verify' && !parsed.json) printProbeVerification(output);
     else if (parsed.command.join(" ") === "priority history") emitPriorityHistory(output, parsed.json, parsed.scope);
     else if (parsed.command.join(" ") === "scores pool-quality") emitPoolQuality(output, parsed.json);

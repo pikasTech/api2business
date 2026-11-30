@@ -190,8 +190,9 @@ bun skills/api2business/scripts/api2business-cli.ts --config config/api2business
 - 池级质量调查使用 `scores pool-quality [--scope <configured-scope>] --over-api <absolute-http(s)-URL>`。
   - 省略作用域只返回 Codex，回执里的 `platform` 必须与所问作用域一致。
   - `--platform` 接受同一组作用域名；与 `--scope` 冲突或写成供应商名时直接失败。
-  - 账号评分快照使用 `scores get`，
-  需要刷新时使用 `scores rank --calls <N> --over-api <absolute-http(s)-URL>`。
+  - 账号评分快照使用 `scores get`；需要刷新时使用
+    `scores rank --calls <N> [--summary] --over-api <absolute-http(s)-URL>`。
+    自动巡检使用 `--summary --json` 读取有界计数与高低分样本，单账号下钻仍用 `--account`。
   - `--calls` 只接受 owning YAML `monitor.recentCallOptions` 中的值（默认 100/500/1000/2000/5000）；
     其他整数返回 400，`GET /api/scores` 的 `availableCallOptions` 给出当前允许值。
   - 人类评分表同时给出窗口失败率、突发失败率和有效失败率。
