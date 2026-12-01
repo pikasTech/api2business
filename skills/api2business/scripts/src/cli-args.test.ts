@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { assertErrorsQueryBounds, assertObservationWindow, assertSchedulingRuntimeQuery, normalizeCliArgs, parseArgs, poolQualityScope, priorityHistoryDiagnostics, readSecretLine, selectPriorityHistory, summarizeWorkflowStatus } from "./cli";
+import { assertErrorsQueryBounds, assertObservationWindow, assertSchedulingRuntimeQuery, isRootHelpRequest, normalizeCliArgs, parseArgs, poolQualityScope, priorityHistoryDiagnostics, readSecretLine, selectPriorityHistory, summarizeWorkflowStatus } from "./cli";
 import { operationHelp, priorityHistoryHelp, rechargeCandidatesHelp, upstreamsUsageCacheHelp, upstreamsUsageHelp, upstreamWriteHelp } from "./operation-help";
 import { summarizeUpstreamSchedulingSnapshot } from "./upstream-scheduling-snapshot-summary";
 import { webProbeElementArgs } from "./web-screenshot";
@@ -36,6 +36,13 @@ test("CLI uses the repository config only when --config is omitted", () => {
   expect(normalizeCliArgs(["scores", "rank"], null)).toEqual(["scores", "rank"]);
   expect(() => parseArgs(normalizeCliArgs(["scores", "rank"], null)))
     .toThrow("run from the Api2Business repository root");
+});
+
+test("root help accepts option-only invocations but not operation names", () => {
+  expect(isRootHelpRequest(["--help"])).toBe(true);
+  expect(isRootHelpRequest(["--json", "-h"])).toBe(true);
+  expect(isRootHelpRequest(["--config", "config/api2business.yaml", "--help"])).toBe(true);
+  expect(isRootHelpRequest(["scores", "--help"])).toBe(false);
 });
 
 test("errors CLI rejects out-of-range limit and top before the API call", () => {

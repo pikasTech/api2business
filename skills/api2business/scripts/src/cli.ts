@@ -477,6 +477,16 @@ function help(): Record<string, unknown> {
   };
 }
 
+export function isRootHelpRequest(args: string[]): boolean {
+  for (let index = 0; index < args.length; index += 1) {
+    const item = args[index];
+    if (item === "--help" || item === "-h" || item === "--json") continue;
+    if (item === "--config" || args[index - 1] === "--config") continue;
+    if (!item?.startsWith("-")) return false;
+  }
+  return true;
+}
+
 async function bugTeamCommand(parsed: Parsed, config: ReturnType<typeof loadConfig>): Promise<Record<string, unknown>> {
   if (parsed.command[0] === "bugteam" && parsed.command[1] === "public-recovery") {
     const action = parsed.command[2];
@@ -1715,6 +1725,7 @@ export async function runCli(args: string[]): Promise<void> {
       behavior: "默认预览；--confirm 提交异步作业，再用 workflow status 查询终态。--json 展开分组。",
     }, wantsJson);
     if (wantsHelp && args.includes("observability")) return emit(observabilityHelp,wantsJson);
+    if (wantsHelp && isRootHelpRequest(args)) return emit(help(), wantsJson);
     if (wantsHelp) {
       const requested = args.filter((item) => item !== "--help" && item !== "-h").join(" ");
       emit({ ok: false, error: "operation_help_not_found", command: requested,
