@@ -54,7 +54,7 @@ bun skills/api2business/scripts/api2business-cli.ts --config config/api2business
   - JSON 始终提供稳定投影：`walletRecords`、`walletSummary`、`cost.accountRecords`、
     `cost.accountSummary`。自动任务不得再根据七日/短窗口返回数组或对象的不同形态写分支。
   - `walletSummary.total/omitted` 与 `cost.accountSummary.total/omitted` 表示完整集合和当前投影省略数；
-    `--full` 只展开记录，不改字段身份。
+    `--include-records` 只展开记录，不改字段身份。
   - `recent24Hours` 精确读取结束时刻之前 24 小时，含成本覆盖与实际覆盖秒数。
     - 不把今天截至当前的日历桶当作最近 24 小时。
   - 同金额倍率的重复采样压缩为变化点，保留历史时序，不用当前倍率倒填历史。
