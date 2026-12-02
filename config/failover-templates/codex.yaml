@@ -78,6 +78,7 @@ rules:
   - unknown provider for model gpt-6.1-sol
   - no tool output found for custom tool call
   - no tool call found for function call output
+  - This input item type is not supported
   - stream_required
   - 'Non-streaming requests are disabled. Set stream=true; Gemini clients must use streamGenerateContent.'
   - 'streaming is required: this endpoint only accepts "stream": true'

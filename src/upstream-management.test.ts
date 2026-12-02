@@ -224,6 +224,10 @@ test("failover template uses the Sub2API native error_code schema", async () => 
       && rule.keywords.includes("bad_response_status_code")
       && rule.keywords.includes("openai_error"),
   );
+  const unsupportedInputTypeRule = parsed.operations.upstreamManagement.failoverRules.find(
+    (rule) => rule.error_code === 400
+      && rule.keywords.includes("This input item type is not supported"),
+  );
   const openAIErrorRules = parsed.operations.upstreamManagement.failoverRules.filter(
     (rule) => rule.keywords.includes("openai_error"),
   );
@@ -237,6 +241,7 @@ test("failover template uses the Sub2API native error_code schema", async () => 
   expect(laneLockRule?.keywords).toContain("our free model is holding this lane shut locally");
   expect(laneLockRule?.duration_minutes).toBe(30);
   expect(badResponseRule?.duration_minutes).toBe(3);
+  expect(unsupportedInputTypeRule?.duration_minutes).toBe(3);
   expect(openAIErrorRules.map((rule) => rule.error_code)).toEqual([400]);
   const nonstreamUnavailableRule = parsed.operations.upstreamManagement.failoverRulesByPlatform.openai.find(
     (rule) => rule.error_code === 400 && rule.keywords.includes("当前分组无支持非流请求账号，请切换为流式请求。"),
