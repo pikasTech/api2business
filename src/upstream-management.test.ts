@@ -229,6 +229,7 @@ test("failover template uses the Sub2API native error_code schema", async () => 
   );
   expect(codexTemplate).toContain("errorCode: 502");
   expect(codexTemplate).toContain("Upstream HTTP/2 stream failed");
+  expect(codexTemplate).toContain("Upstream connection or response failed");
   expect(codexTemplate).toContain("errorCode: 524");
   const laneLockRule = parsed.operations.upstreamManagement.failoverRules.find(
     (rule) => rule.error_code === 429 && rule.keywords.includes("Free usage limit reached"),

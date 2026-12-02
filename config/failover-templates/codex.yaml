@@ -152,6 +152,7 @@ rules:
   keywords:
   - Upstream HTTP/2 stream failed
   - upstream service temporarily unavailable
+  - Upstream connection or response failed
   - upstream response stream was interrupted
   - upstream_unavailable
   - upstream_error
