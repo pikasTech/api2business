@@ -605,10 +605,110 @@ export function errorsCommitStageHelp(): Record<string, unknown> {
   };
 }
 
+export function observabilityActionHelp(action: string): Record<string, unknown> {
+  const common = {
+    "--config": configOption,
+    "--over-api": overApiOption,
+    "--json": jsonOption,
+  };
+  if (action === "report") return {
+    ok: true,
+    command: "observability report",
+    usage: `${entry} --config <owning-YAML> observability report [--start ISO --end ISO] --over-api <absolute-http(s)-URL> [--include-records] [--json]`,
+    options: {
+      ...common,
+      "--start": "可选；与 --end 同时提供，使用同一半开窗口；省略时读取最近两小时",
+      "--end": "可选；不晚于当前时间，且必须晚于 --start",
+      "--include-records": "可选；展开完整钱包与成本明细；省略时各保留前 10 条并披露总数",
+    },
+    behavior: "只读生成冻结的两系统 SLO 报告；不会刷新评分、探活、余额或调度。",
+    verification: "核对 window、Sub2API 与 Api2Business 独立 SLO、sourceCoverage、businessLimitBreakdown 和 ttftBreakdown；缺失样本不能判达标。",
+  };
+  if (action === "consumption-stalls") return {
+    ok: true,
+    command: "observability consumption-stalls",
+    usage: `${entry} --config <owning-YAML> observability consumption-stalls [--start ISO --end ISO] --over-api <absolute-http(s)-URL> [--json]`,
+    options: {
+      ...common,
+      "--start": "可选；与 --end 同时提供；当前与上一窗口使用相同长度",
+      "--end": "可选；不晚于当前时间，且必须晚于 --start",
+    },
+    behavior: "只读两窗消耗停滞读模型；强触发、watch 与 demand-insufficient 分别保留，不修改供给或调度。",
+    verification: "核对 summary、alerts、逐账号 classification/reasonCodes、余额新鲜度、两窗真实成本和平台流量降幅。",
+  };
+  if (action === "costs") return {
+    ok: true,
+    command: "observability costs",
+    usage: `${entry} --config <owning-YAML> observability costs [--start ISO --end ISO] --over-api <absolute-http(s)-URL> [--include-records] [--json]`,
+    options: {
+      ...common,
+      "--start": "可选；与 --end 同时提供；省略时读取过去七天",
+      "--end": "可选；不晚于当前时间，且必须晚于 --start",
+      "--include-records": "可选；展开全部钱包与账号成本明细",
+    },
+    behavior: "只读逐日实际成本、共享钱包余额和记录覆盖；不使用余额差推算成本。",
+    verification: "核对 walletSummary、cost.accountSummary、滚动 24 小时成本、余额来源时间和缺失原因；部分覆盖不能写成完整成本。",
+  };
+  if (action === "probe-costs") return {
+    ok: true,
+    command: "observability probe-costs",
+    usage: `${entry} --config <owning-YAML> observability probe-costs [--days 1..90] [--end ISO] --over-api <absolute-http(s)-URL> [--json]`,
+    options: {
+      ...common,
+      "--days": "可选；1 到 90 个自然日，省略时为 7",
+      "--end": "可选；统计截止时间，不晚于当前时间",
+    },
+    behavior: "只读按配置时区统计探活请求、token、已知成本、覆盖率与账号/分组/平台/模型分布；不修改探活频率或路由。",
+    verification: "核对 today、近七日完整日、覆盖率、缺失原因与最近完整日预算/趋势判定；部分日不能与全日预算直接比较。",
+  };
+  if (action === "get") return {
+    ok: true,
+    command: "observability get",
+    usage: `${entry} --config <owning-YAML> observability get --id <UUID> --over-api <absolute-http(s)-URL> [--include-records] [--json]`,
+    options: { ...common, "--id": "必填；已冻结报告 UUID", "--include-records": "可选；展开完整钱包与成本明细" },
+    behavior: "只读原冻结报告，不重新计算，也不套用当前目标或倍率。",
+    verification: "核对报告 ID、原始窗口、目标、比较符、来源与覆盖；当前配置不能改写历史标签。",
+  };
+  if (action === "check") return {
+    ok: true,
+    command: "observability check",
+    usage: `${entry} --config <owning-YAML> observability check [--rounds 1..10] --over-api <absolute-http(s)-URL> [--json]`,
+    options: { ...common, "--rounds": "可选；1 到 10 轮，省略时为 3" },
+    behavior: "只读逐轮采样 broker、额度和充值候选，单轮失败不终止后续采样。",
+    verification: "逐轮核对 endpoint、时间、耗时和错误，不只读取最后成功项。",
+  };
+  if (action === "verify") return {
+    ok: true,
+    command: "observability verify",
+    usage: `${entry} --config <owning-YAML> observability verify --over-api <absolute-http(s)-URL> [--json]`,
+    options: common,
+    behavior: "通过正式 broker 执行只读 SQL CTE 夹具，不读取业务记录或写表。",
+    verification: "核对全部夹具通过；夹具成功不替代真实窗口的服务质量与成本证据。",
+  };
+  if (action === "configure") return {
+    ok: true,
+    command: "observability configure",
+    usage: `${entry} --config <owning-YAML> observability configure --file <settings.json> [--confirm] [--json]`,
+    options: {
+      "--config": "必填；要修改的 owning YAML",
+      "--file": "必填；JSON 对象，合并 observability 字段",
+      "--confirm": "执行确认；省略时只预览，不写文件或重启服务",
+      "--json": jsonOption,
+    },
+    behavior: "只写本地 owning YAML；确认后需要按项目 CLI 重启 API 才生效。",
+    verification: "核对 settings、changes、restartRequired 和实际配置回读；预览不能当作已应用。",
+  };
+  throw new Error(`unknown observability operation ${action}; run observability --help to choose a supported operation`);
+}
+
 export function operationHelp(args: string[]): Record<string, unknown> | null {
   const position = (first: string, second?: string): number => args.findIndex((item, index) => item === first && (second === undefined || args[index + 1] === second));
   const actionAfter = (start: number, actions: readonly string[]): string | undefined => args.slice(start + 1).find((item) => actions.includes(item));
   const idleProbe = position("accounts", "idle-probe");
+  const observability = args.indexOf("observability");
+  if (observability >= 0 && args[observability + 1] && !args[observability + 1]!.startsWith("-")) {
+    return observabilityActionHelp(args[observability + 1]!);
+  }
   if (position("accounts", "inspect") >= 0) return accountInspectHelp();
   if (position("reads", "query") >= 0) return readsQueryHelp();
   if (position('config','idle-probes') >= 0) return {ok:true, command:'config idle-probes', usage:'config idle-probes --file <scope-policy.json> [--confirm]', behavior:'只修改本地 owning YAML。输入为作用域到 {mode?, enabled?, intervalSeconds?} 的对象，默认预览；未列出的字段和作用域保持原状。周期修改后重启 worker，并核对自动调度间隔。'};

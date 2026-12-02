@@ -80,6 +80,19 @@ test("operation help returns action-specific contracts without loading config", 
   expect(JSON.stringify(coverage)).toContain("<configured-scope>");
   expect(JSON.stringify(coverage)).not.toContain("codex|claude|grok");
 
+  const report = operationHelp(["observability", "report", "--help"]);
+  expect(report).toMatchObject({ ok: true, command: "observability report" });
+  expect(String(report?.usage)).toContain("--include-records");
+  expect(String(report?.verification)).toContain("sourceCoverage");
+
+  const probeCosts = operationHelp(["observability", "probe-costs", "--help"]);
+  expect(probeCosts).toMatchObject({ ok: true, command: "observability probe-costs" });
+  expect(String(probeCosts?.usage)).toContain("--days 1..90");
+  expect(String(probeCosts?.verification)).toContain("最近完整日");
+
+  expect(() => operationHelp(["observability", "not-an-action", "--help"]))
+    .toThrow("unknown observability operation");
+
   const snapshot = operationHelp(["upstream-scheduling-v2", "--scope", "codex", "snapshot", "--help"]);
   expect(snapshot).toMatchObject({ ok: true, command: "upstream-scheduling-v2 snapshot" });
   expect(String(snapshot?.usage)).toContain("--cache-only");
