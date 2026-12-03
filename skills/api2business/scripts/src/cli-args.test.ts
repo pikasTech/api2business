@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { assertErrorsQueryBounds, assertObservationWindow, assertSchedulingRuntimeQuery, isRootHelpRequest, normalizeCliArgs, parseArgs, poolQualityScope, priorityHistoryDiagnostics, readSecretLine, selectPriorityHistory, summarizeWorkflowStatus } from "./cli";
+import { assertErrorsQueryBounds, assertObservabilityWindowPair, assertObservationWindow, assertSchedulingRuntimeQuery, isRootHelpRequest, normalizeCliArgs, parseArgs, poolQualityScope, priorityHistoryDiagnostics, readSecretLine, selectPriorityHistory, summarizeWorkflowStatus } from "./cli";
 import { operationHelp, priorityHistoryHelp, rechargeCandidatesHelp, upstreamsUsageCacheHelp, upstreamsUsageHelp, upstreamWriteHelp } from "./operation-help";
 import { summarizeUpstreamSchedulingSnapshot } from "./upstream-scheduling-snapshot-summary";
 import { webProbeElementArgs } from "./web-screenshot";
@@ -63,6 +63,15 @@ test("errors CLI rejects invalid or future observation windows locally", () => {
     .toThrow("errors --start 必须早于 --end");
   expect(() => assertObservationWindow("not-a-time", null, now))
     .toThrow("errors --start 必须是可解析的 ISO 时间");
+});
+
+test("observability cost windows require both boundaries locally", () => {
+  expect(() => assertObservabilityWindowPair(null, null)).not.toThrow();
+  expect(() => assertObservabilityWindowPair("2026-12-03T16:39:09Z", "2026-12-03T18:39:09Z")).not.toThrow();
+  expect(() => assertObservabilityWindowPair(null, "2026-12-03T18:39:09Z"))
+    .toThrow("observability --start and --end must be supplied together");
+  expect(() => assertObservabilityWindowPair("2026-12-03T16:39:09Z", null))
+    .toThrow("observability --start and --end must be supplied together");
 });
 
 test("operation help returns action-specific contracts without loading config", () => {

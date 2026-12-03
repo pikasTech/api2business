@@ -186,6 +186,12 @@ export function assertObservationWindow(start: string | null | undefined, end: s
   }
 }
 
+export function assertObservabilityWindowPair(start: string | null | undefined, end: string | null | undefined): void {
+  if (Boolean(start) !== Boolean(end)) {
+    throw new Error("observability --start and --end must be supplied together");
+  }
+}
+
 export function retirementSelectionMode(selection: string | null, scope: string, planType: string): "database-dead" | "database-all" {
   const selected = selection ?? "dead";
   if (selected !== "dead" && selected !== "all") throw new Error("--selection must be dead or all");
@@ -972,6 +978,9 @@ async function embedded(parsed: Parsed, config: ReturnType<typeof loadConfig>, t
 async function remote(parsed: Parsed, config: ReturnType<typeof loadConfig>, target: HttpCliTarget): Promise<unknown> {
   const client = new AdminHttpClient(config, target);
   if (parsed.command[0] === "observability") {
+    if (["report", "consumption-stalls", "costs"].includes(parsed.command[1] ?? "")) {
+      assertObservabilityWindowPair(parsed.start, parsed.end);
+    }
     if (parsed.command[1] === "verify") return await verifyObservationWindow(client, config);
     if (parsed.command[1] === "report") return compactObservation(await client.observationReport(parsed.start,parsed.end),parsed.includeRecords);
     if (parsed.command[1] === "consumption-stalls") return await client.observationConsumptionStalls(parsed.start,parsed.end);
