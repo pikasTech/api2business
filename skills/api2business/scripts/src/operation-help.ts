@@ -159,6 +159,23 @@ export function readsQueryHelp(): Record<string, unknown> {
   };
 }
 
+export function readsRuntimeHelp(): Record<string, unknown> {
+  return {
+    ok: true,
+    command: "reads runtime",
+    usage: `${entry} --config <owning-YAML> reads runtime --group <positive-id> --platform openai|anthropic|grok|deepseek|opencode_go|command_code|gemini --over-api <absolute-http(s)-URL> [--json]`,
+    options: {
+      "--config": configOption,
+      "--group": "必填；正整数 Sub2API 业务分组 ID",
+      "--platform": "必填；分组对应的原生平台标识",
+      "--over-api": overApiOption,
+      "--json": jsonOption,
+    },
+    behavior: "只读实时读取所选分组的原生账号可用性、并发队列和 Sub2API 版本，不提供历史排队或单次选路结论。",
+    verification: "核对 groupId、platform、availability、concurrency 与 nativeVersion；版本查询失败单独保留 unknown，不丢弃已取得的容量证据。",
+  };
+}
+
 export function upstreamsUsageCacheHelp(): Record<string, unknown> {
   return {
     ok: true,
@@ -710,6 +727,7 @@ export function operationHelp(args: string[]): Record<string, unknown> | null {
     return observabilityActionHelp(args[observability + 1]!);
   }
   if (position("accounts", "inspect") >= 0) return accountInspectHelp();
+  if (position("reads", "runtime") >= 0) return readsRuntimeHelp();
   if (position("reads", "query") >= 0) return readsQueryHelp();
   if (position('config','idle-probes') >= 0) return {ok:true, command:'config idle-probes', usage:'config idle-probes --file <scope-policy.json> [--confirm]', behavior:'只修改本地 owning YAML。输入为作用域到 {mode?, enabled?, intervalSeconds?} 的对象，默认预览；未列出的字段和作用域保持原状。周期修改后重启 worker，并核对自动调度间隔。'};
   if (position("accounts", "combo-probe") >= 0) return {

@@ -146,6 +146,12 @@ test("operation help returns action-specific contracts without loading config", 
   expect(String(readsQuery?.usage)).toContain("--file");
   expect(String(readsQuery?.behavior)).toContain("单连接 broker");
 
+  const readsRuntime = operationHelp(["reads", "runtime", "--help"]);
+  expect(readsRuntime).toMatchObject({ ok: true, command: "reads runtime" });
+  expect(String(readsRuntime?.usage)).toContain("--group");
+  expect(String(readsRuntime?.usage)).toContain("--platform");
+  expect(String(readsRuntime?.verification)).toContain("nativeVersion");
+
   const usageCache = operationHelp(["upstreams", "usage-cache", "--help"]);
   expect(usageCache).toMatchObject({ ok: true, command: "upstreams usage-cache" });
   expect(String(usageCache?.usage)).toContain("--accounts");
