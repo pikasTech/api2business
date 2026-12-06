@@ -40,6 +40,9 @@ bun skills/api2business/scripts/api2business-cli.ts --config config/api2business
 - `report` 保存观测结果；`get` 不重新计算历史报告。
   - 改目标后用新报告验收，不覆盖旧报告，也不使用当前规则改写旧标签。
   - 严格比较在舍入前完成；页面只负责显示报告已保存的目标与比较符。
+  - `api2business.httpFailures` 保留最多 100 条管理 API 5xx 的完成时间、模板路径、状态码、
+    耗时和实例身份；`httpFailureSummary` 给出总数、返回数和省略数。该字段只用于定位聚合缺口，
+    不保存请求正文、用户身份或凭据。
 - `consumption-stalls` 独立读取当前与上一同口径窗口，只返回真实用户请求和实际成本口径下的停滞读模型。
   - 报告同时包含 `consumptionStalls`；强触发按钱包和平台聚合为稳定 `alertId`/`fingerprint`。
   - 逐账号保留 `healthy`、`consumption-stalled`、`watch`、`demand-insufficient` 和排除原因，不把低优先级回填解释为健康。

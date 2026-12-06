@@ -652,10 +652,14 @@ export class OperationsStore {
       FROM api2business_http_observations
       WHERE completed_at>=${start} AND completed_at<${end}
       GROUP BY path ORDER BY latency_p95_ms DESC,path`);
+    const httpFailures = await this.readQuery(() => this.sql`SELECT completed_at,path,status,duration_ms,instance_id
+      FROM api2business_http_observations
+      WHERE completed_at>=${start} AND completed_at<${end} AND status>=500
+      ORDER BY completed_at,path LIMIT 100`);
     const instances = await this.readQuery(() => this.sql`SELECT instance_id,started_at,last_seen_at,failed_writes,failed_write_times
       FROM api2business_observer_instances WHERE started_at<${end} AND last_seen_at>=${start}
       ORDER BY started_at`);
-    return { ...row, pathBreakdown: Array.from(pathBreakdown), instances: Array.from(instances) };
+    return { ...row, pathBreakdown: Array.from(pathBreakdown), httpFailures: Array.from(httpFailures), instances: Array.from(instances) };
   }
 
   async getSnapshot(key: string) {

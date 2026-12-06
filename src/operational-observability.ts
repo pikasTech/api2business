@@ -54,6 +54,11 @@ export function slo(value: number | null, target: number | undefined, direction:
   return { value, target: target ?? null, comparison, status: !sufficient ? "insufficient_data" : met ? "met" : "missed" };
 }
 
+export function httpFailureSummary(failed: unknown, failures: unknown[]) {
+  const total = finite(failed) ?? 0;
+  return { total, returned: failures.length, omitted: Math.max(0, total - failures.length) };
+}
+
 export function walletGovernance(accounts: Row[], cache: Row[], config: AppConfig, capturedAt: string) {
   const byId = new Map(cache.map(item => [Number(item.account_id), item]));
   const wallets = new Map<string, Row>();
@@ -351,7 +356,8 @@ export class OperationalObservability {
         sourceCoverage,
         successSlo:slo(total ? Number(facts.succeeded)/total*100 : null,settings.sub2apiSuccessPercent,"above",Number(facts.missingRequestIdRecords)===0 && sourceCoverage.complete),
         ttftSlo:slo(finite(facts.ttftP95Ms),settings.sub2apiTtftP95Ms,"max",Number(facts.ttftKnown)===Number(facts.streaming) && sourceCoverage.complete) },
-      api2business:{ ...http,coverage,layer:"application; public edge reachability is measured separately",
+      api2business:{ ...http,coverage,httpFailureSummary:httpFailureSummary(http.failed,http.httpFailures ?? []),
+        layer:"application; public edge reachability is measured separately",
         non5xxSlo:slo(http.requests ? (http.requests-http.failed)/http.requests*100 : null,settings.api2businessNon5xxPercent,"min",coverage.complete),
         latencySlo:slo(finite(http.latency_p95_ms),settings.api2businessLatencyP95Ms,"max",coverage.complete) },
       wallets:walletGovernance(facts.accounts ?? [],cache,this.config,capturedAt),

@@ -1,5 +1,5 @@
 import { expect,test } from 'bun:test';
-import { observationWindow,observationPath,slo,walletGovernance,costGovernance,observerCoverage } from './operational-observability';
+import { observationWindow,observationPath,slo,walletGovernance,costGovernance,observerCoverage,httpFailureSummary } from './operational-observability';
 import { parseObservabilityConfig } from './observability-config';
 import { authoritativeUsageBalance } from './operations-store';
 import { compactObservation,checkObservability } from '../skills/api2business/scripts/src/observability';
@@ -96,6 +96,11 @@ test('observer failures are scoped to the half-open window without erasing legac
   .toMatchObject({unlocatedFailedWrites:3,complete:false});
  expect(observerCoverage([base],start,end))
   .toMatchObject({unlocatedFailedWrites:3,complete:false});
+});
+test('management HTTP failures are bounded while retaining total and omission counts',()=>{
+ expect(httpFailureSummary(0,[])).toEqual({total:0,returned:0,omitted:0});
+ expect(httpFailureSummary(1,[{status:500}])).toEqual({total:1,returned:1,omitted:0});
+ expect(httpFailureSummary(103,Array.from({length:100},()=>({})))).toEqual({total:103,returned:100,omitted:3});
 });
 test('shared wallets count once, preserve source and distinguish missing from zero',()=>{
  const result=walletGovernance([account(525),account(1500,'https://alias.example'),account(3,'https://missing.example'),account(4,'https://zero.example')],[cache(525,10),cache(1500,0),cache(3,null),cache(4,0)],config,at);
