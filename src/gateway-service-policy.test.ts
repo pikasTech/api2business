@@ -4,7 +4,8 @@ import type { Sub2ApiClient } from "./sub2api-client";
 import type { Sub2ApiReadClient } from "./sub2api-read-executor";
 import { reconcileGatewayServicePolicy } from "./gateway-service-policy";
 
-const config = { sub2api: { gatewayServicePolicy: { denyAudio: true, requiredModelsByPlatform: { openai: ["gpt-6.1-sol"] } } } } as unknown as AppConfig;
+const policy = { denyAudio: true, requiredModelsByPlatform: { openai: ["gpt-6.1-sol"] }, excludedGroupIds: [] };
+const config = { sub2api: { gatewayServicePolicy: policy } } as unknown as AppConfig;
 function fixture(mismatch = false) {
   const groups: Record<string, any>[] = [
     { id: 2, platform: "openai", allow_live: true, rate_multiplier: 3, model_allowlist: { enabled: false, models: ["gpt-image-2", "gpt-4o-audio-preview"] } },
@@ -36,4 +37,19 @@ test("service policy previews safely, repairs every group, and converges without
 test("a native update that is not persisted cannot report policy success", async () => {
   const f = fixture(true);
   await expect(reconcileGatewayServicePolicy(f.client, f.reads, config, true)).rejects.toThrow("readback mismatch");
+});
+
+test("exact group exclusions preserve their admission settings and all other writes", async () => {
+  const baseline = fixture();
+  const excluded = fixture();
+  const excludedGroup = structuredClone(excluded.groups[0]);
+  const scopedConfig = { sub2api: { gatewayServicePolicy: { ...policy, excludedGroupIds: [2] } } } as unknown as AppConfig;
+  const preview = await reconcileGatewayServicePolicy(excluded.client, excluded.reads, scopedConfig, false);
+  expect(preview).toMatchObject({ excludedGroupIds: [2], groupCount: 2, changedCount: 2 });
+  expect(excluded.calls).toHaveLength(0);
+  await reconcileGatewayServicePolicy(baseline.client, baseline.reads, config, true);
+  const applied = await reconcileGatewayServicePolicy(excluded.client, excluded.reads, scopedConfig, true);
+  expect(applied.updated).toBe(2);
+  expect(excluded.groups[0]).toEqual(excludedGroup);
+  expect(excluded.calls).toEqual(baseline.calls.slice(1));
 });

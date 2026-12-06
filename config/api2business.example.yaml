@@ -142,6 +142,7 @@ webProbe:
 sub2api:
   gatewayServicePolicy:
     denyAudio: true
+    excludedGroupIds: []
     requiredModelsByPlatform:
       openai: [gpt-6.1-sol]
       deepseek: [deepseek-flash]
