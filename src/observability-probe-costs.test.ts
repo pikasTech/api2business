@@ -47,6 +47,8 @@ test('probe costs resolve rates through bounded intervals instead of per-row res
 
 test('daily costs resolve rates through bounded intervals instead of per-row rescans',()=>{
   expect(dailyCostSql).toContain("usage AS MATERIALIZED");
+  expect(dailyCostSql).toContain("u.created_at >= LEAST($1::timestamptz,$2::timestamptz - INTERVAL '24 hours')");
+  expect(dailyCostSql).toContain("AS in_window");
   expect(dailyCostSql).toContain("rate_intervals AS MATERIALIZED");
   expect(dailyCostSql).toContain("LEAD(at) OVER (PARTITION BY account_id ORDER BY at,rate_cny)");
   expect(dailyCostSql).toContain("AND (rate.next_at IS NULL OR u.created_at<rate.next_at)");

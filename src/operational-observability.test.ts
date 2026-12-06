@@ -24,12 +24,13 @@ test('consumption-stall account facts preserve wallet association and balance fr
 test('daily wallet costs retain usable partial evidence without inventing complete totals',()=>{
  const wallets=walletGovernance([account(1),account(2,'https://alias.example')],[cache(1,5)],config,at).wallets;
  const result=dailyWalletCosts([
-  {accountId:1,walletKey:'https://wallet.example',day:'2026-10-06',recent24Hours:false,records:10,knownRecords:8,missingRecords:2,knownCostCny:20},
-  {accountId:2,walletKey:'https://wallet.example',day:'2026-10-06',recent24Hours:true,records:2,knownRecords:2,missingRecords:0,knownCostCny:3},
-  {accountId:1,walletKey:'https://wallet.example',day:'2026-10-07',recent24Hours:true,records:1,knownRecords:1,missingRecords:0,knownCostCny:0},
+  {accountId:1,walletKey:'https://wallet.example',day:'2026-10-06',inWindow:true,recent24Hours:false,records:10,knownRecords:8,missingRecords:2,knownCostCny:20},
+  {accountId:2,walletKey:'https://wallet.example',day:'2026-10-06',inWindow:true,recent24Hours:true,records:2,knownRecords:2,missingRecords:0,knownCostCny:3},
+  {accountId:1,walletKey:'https://wallet.example',day:'2026-10-07',inWindow:true,recent24Hours:true,records:1,knownRecords:1,missingRecords:0,knownCostCny:0},
+  {accountId:1,walletKey:'https://wallet.example',day:'2026-10-05',inWindow:false,recent24Hours:true,records:4,knownRecords:4,missingRecords:0,knownCostCny:7},
  ],[account(1),account(2)],wallets);
  expect(result).toHaveLength(1);
- expect(result[0]?.recent24Hours).toEqual({records:3,knownRecords:3,missingRecords:0,knownCostCny:3,complete:true,totalCostCny:3});
+ expect(result[0]?.recent24Hours).toEqual({records:7,knownRecords:7,missingRecords:0,knownCostCny:10,complete:true,totalCostCny:10});
  expect(result[0]?.daily).toEqual([
   {day:'2026-10-06',records:12,knownRecords:10,missingRecords:2,knownCostCny:23,complete:false,totalCostCny:null},
   {day:'2026-10-07',records:1,knownRecords:1,missingRecords:0,knownCostCny:0,complete:true,totalCostCny:0},
@@ -138,6 +139,15 @@ test('actual cost uses evidenced supplier and currency rates; historical gaps ne
  const historical=costGovernance(facts,[cache(1,10)],config,'2025-12-31',{defaultCnyPerApiUsd:1,walletCnyPerApiUsd:{}},'2026-01-01');
  expect(historical.knownRecords).toBe(0);
  expect(historical.accounts[0]?.reason).toBe('historical_provider_rate_missing');
+});
+test('rolling 24-hour evidence does not expand the selected report window totals',()=>{
+ const facts={accounts:[account(1)],costAccounts:[
+  {account_id:1,in_window:true,recent_24h:true,records:1,valid_records:0,historical_records:1,historical_cost_cny:1,first_at:'2026-10-07T02:00:00.000Z'},
+  {account_id:1,in_window:false,recent_24h:true,records:5,valid_records:0,historical_records:5,historical_cost_cny:5,first_at:'2026-10-06T10:00:00.000Z'},
+ ]};
+ const result=costGovernance(facts,[],config,'2026-10-07T04:00:00Z',{defaultCnyPerApiUsd:1,walletCnyPerApiUsd:{}},'2026-01-01T00:00:00Z');
+ expect(result).toMatchObject({records:1,knownRecords:1,knownCostCny:1,totalCostCny:1,complete:true});
+ expect(result.accounts.map((item:{inWindow:boolean})=>item.inWindow)).toEqual([true,false]);
 });
 test('non API-key usage is explicitly out of scope instead of missing reconciliation',()=>{
  const facts={accounts:[{...account(1521),type:'oauth',platform:'antigravity'}],costAccounts:[{account_id:1521,records:1405,valid_records:1405,normalized_cost:17.70914985,first_at:'2026-10-07T02:00:00.000Z'}]};

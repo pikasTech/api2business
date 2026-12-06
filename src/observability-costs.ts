@@ -9,10 +9,12 @@ export const dailyCostSql = `WITH ${observedRateEventsSql}, probe_keys AS (
 ), usage AS MATERIALIZED (
   SELECT u.account_id,u.created_at,u.actual_cost,u.rate_multiplier,
     (u.created_at AT TIME ZONE $4)::date::text AS day,
+    u.created_at >= $1::timestamptz AND u.created_at < $2::timestamptz AS in_window,
     u.created_at >= $2::timestamptz - INTERVAL '24 hours' AS recent_24h
   FROM usage_logs u LEFT JOIN probe_keys p ON p.id=u.api_key_id
   LEFT JOIN groups g ON g.id=u.group_id
-  WHERE u.created_at >= $1::timestamptz AND u.created_at < $2::timestamptz
+  WHERE u.created_at >= LEAST($1::timestamptz,$2::timestamptz - INTERVAL '24 hours')
+    AND u.created_at < $2::timestamptz
     AND p.id IS NULL AND LOWER(COALESCE(g.name,'')) NOT LIKE 'api2business-probe-%'
 ), rate_intervals AS MATERIALIZED (
   -- Resolve rate history as bounded intervals instead of a per-row LATERAL.
@@ -30,7 +32,7 @@ export const dailyCostSql = `WITH ${observedRateEventsSql}, probe_keys AS (
   SELECT u.*,COALESCE(rate.rate_cny,u.rate_multiplier*rate.wallet_rate_cny) AS rate_cny,rate.at AS rate_at
   FROM rate_intervals rate
   JOIN LATERAL (
-    SELECT u.account_id,u.created_at,u.actual_cost,u.rate_multiplier,u.day,u.recent_24h
+    SELECT u.account_id,u.created_at,u.actual_cost,u.rate_multiplier,u.day,u.in_window,u.recent_24h
     FROM usage u
     WHERE u.account_id=rate.account_id
       AND u.created_at>=rate.at
@@ -45,13 +47,13 @@ export const dailyCostSql = `WITH ${observedRateEventsSql}, probe_keys AS (
 ), cost_usage AS (
   SELECT * FROM matched_usage UNION ALL SELECT * FROM unmatched_usage
 ), costs AS (
-  SELECT day,account_id,recent_24h,COUNT(*)::int AS records,
+  SELECT day,account_id,in_window,recent_24h,COUNT(*)::int AS records,
     COUNT(*) FILTER (WHERE actual_cost>=0 AND rate_multiplier>0 AND rate_cny IS NULL)::int AS valid_records,
     COUNT(*) FILTER (WHERE actual_cost>=0 AND rate_multiplier>0 AND rate_cny>0)::int AS historical_records,
     SUM(actual_cost / NULLIF(rate_multiplier,0)*rate_cny) FILTER (WHERE actual_cost>=0 AND rate_multiplier>0 AND rate_cny>0)::float8 AS historical_cost_cny,
     SUM(actual_cost / NULLIF(rate_multiplier,0)) FILTER (WHERE actual_cost>=0 AND rate_multiplier>0 AND rate_cny IS NULL)::float8 AS normalized_cost,
     MIN(created_at) AS first_at,MIN(rate_at) AS first_rate_at,MAX(rate_at) AS last_rate_at
-  FROM cost_usage GROUP BY day,account_id,recent_24h
+  FROM cost_usage GROUP BY day,account_id,in_window,recent_24h
 ), account_rows AS (
   -- An OR over the account filter makes the planner give up on the accounts
   -- indexes and fall back to a full scan joined to every cost row. Split it
@@ -76,7 +78,7 @@ export function dailyWalletCosts(costAccounts: Row[], accountFacts: Row[], walle
   return walletFacts.map(wallet => {
     const days = new Map<string, Row>();
     const matched = costAccounts.filter(a => a.walletKey === wallet.walletKey);
-    for (const account of matched) {
+    for (const account of matched.filter(a => a.inWindow !== false)) {
       const day = String(account.day);
       const item = days.get(day) ?? { day,records:0,knownRecords:0,missingRecords:0,knownCostCny:0 };
       item.records += account.records; item.knownRecords += account.knownRecords;

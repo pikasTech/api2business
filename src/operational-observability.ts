@@ -142,10 +142,13 @@ export function costGovernance(facts: Row, cache: Row[], config: AppConfig, end:
     const known=valid ? Number(cost.historical_cost_cny ?? 0)+(fallback ? Number(cost.normalized_cost)*rate!*currencyRate : 0) : null;
     if (inScope && valid===Number(cost.records)) reason=null;
     const rowRecords = Number(cost.records);
-    records += rowRecords;
-    if (inScope) { inScopeRecords += rowRecords; knownRecords += valid; knownCostCny += known ?? 0; }
-    else outOfScopeRecords += rowRecords;
-    return { accountId: Number(cost.account_id), accountType, inScope, accountingStatus: inScope ? (valid === rowRecords ? "reconciled" : "incomplete") : "not_applicable", day: cost.day ?? null, recent24Hours:cost.recent_24h === true, walletKey: walletKey || null, records: rowRecords, knownRecords: valid,
+    const inWindow = cost.in_window !== false;
+    if (inWindow) {
+      records += rowRecords;
+      if (inScope) { inScopeRecords += rowRecords; knownRecords += valid; knownCostCny += known ?? 0; }
+      else outOfScopeRecords += rowRecords;
+    }
+    return { accountId: Number(cost.account_id), accountType, inScope, inWindow, accountingStatus: inScope ? (valid === rowRecords ? "reconciled" : "incomplete") : "not_applicable", day: cost.day ?? null, recent24Hours:cost.recent_24h === true, walletKey: walletKey || null, records: rowRecords, knownRecords: valid,
       missingRecords: inScope ? rowRecords-valid : 0, outOfScopeRecords: inScope ? 0 : rowRecords, knownCostCny: known, reason: inScope ? (reason ?? (valid < rowRecords ? "billing_fields_missing" : null)) : reason,
       historicalRecords: historical,firstHistoricalRateAt:cost.first_rate_at ?? null,lastHistoricalRateAt:cost.last_rate_at ?? null,
       providerRate: rate, providerRateObservedAt: observedAt, currencyRate, currencyPolicyObservedAt: valuationAt };
@@ -240,7 +243,7 @@ export class OperationalObservability {
     const balances=walletGovernance(facts.accounts ?? [],cache,this.config,capturedAt);
     const wallets=dailyWalletCosts(cost.accounts,facts.accounts ?? [],balances.wallets).map(wallet=>{
       const currencyRate=valuation.walletCnyPerApiUsd[wallet.walletKey] ?? valuation.defaultCnyPerApiUsd;
-      return {...wallet,recent24Hours:{...wallet.recent24Hours,coveredSeconds:Math.min(window.seconds,86400)},remainingCny:wallet.remainingUsd===null?null:wallet.remainingUsd*currencyRate,
+      return {...wallet,recent24Hours:{...wallet.recent24Hours,coveredSeconds:86400},remainingCny:wallet.remainingUsd===null?null:wallet.remainingUsd*currencyRate,
         currencyRate,currencySource:"owning valuation policy"};
     });
     const id=crypto.randomUUID();
