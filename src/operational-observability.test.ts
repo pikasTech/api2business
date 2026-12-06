@@ -1,5 +1,5 @@
 import { expect,test } from 'bun:test';
-import { observationWindow,observationPath,slo,walletGovernance,costGovernance,observerCoverage,httpFailureSummary } from './operational-observability';
+import { observationWindow,observationPath,slo,walletGovernance,costGovernance,observerCoverage,httpFailureSummary,costEvidenceStart } from './operational-observability';
 import { parseObservabilityConfig } from './observability-config';
 import { authoritativeUsageBalance } from './operations-store';
 import { compactObservation,checkObservability } from '../skills/api2business/scripts/src/observability';
@@ -44,6 +44,10 @@ test('fixed window is half-open and never silently accepts a partial or future w
 test('rejected windows explain whether the range is invalid or the end is in the future',()=>{
  expect(()=>observationWindow('2026-10-07T04:00:00Z','2026-10-07T03:00:00Z',Date.parse(at))).toThrow(/start must be before end/u);
  expect(()=>observationWindow('2026-10-07T03:00:00Z','2026-10-07T05:00:00Z',Date.parse(at))).toThrow(/end 2026-10-07T05:00:00\.000Z is in the future/u);
+});
+test('cost rate evidence covers a full rolling day without narrowing a longer report window',()=>{
+ expect(costEvidenceStart('2026-10-07T03:00:00Z','2026-10-07T04:00:00Z')).toBe('2026-10-06T04:00:00.000Z');
+ expect(costEvidenceStart('2026-10-01T04:00:00Z','2026-10-07T04:00:00Z')).toBe('2026-10-01T04:00:00.000Z');
 });
 test('30-second TTFT target and incomplete or empty evidence remain distinct',()=>{
  expect(parseObservabilityConfig(settings)?.sub2apiTtftP95Ms).toBe(30000);

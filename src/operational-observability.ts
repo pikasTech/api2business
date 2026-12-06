@@ -38,6 +38,10 @@ export function observationWindow(start?: string | null, end?: string | null, no
   return { start: new Date(since).toISOString(), end: new Date(until).toISOString(), boundary: "[start,end)", seconds: (until - since) / 1000 };
 }
 
+export function costEvidenceStart(start: string, end: string): string {
+  return new Date(Math.min(Date.parse(start), Date.parse(end) - 86_400_000)).toISOString();
+}
+
 export function observationPath(path: string): string | null {
   if (!path.startsWith("/api/") || /^\/api\/(?:internal|observability|login|logout)(?:\/|$)/u.test(path)
     || path === "/api/admin/read-status") return null;
@@ -230,7 +234,7 @@ export class OperationalObservability {
     const until=end ?? new Date().toISOString();
     const since=start ?? (end ? null : new Date(Date.parse(until)-168*3_600_000).toISOString());
     const window=observationWindow(since,until);
-    const rates=await this.store.observedCostRates(window.start,window.end);
+    const rates=await this.store.observedCostRates(costEvidenceStart(window.start,window.end),window.end);
     const query=await this.reads.query<Row>({key:`observability.costs:${window.start}:${window.end}`,
       kind:"observability.costs",sql:dailyCostSql,
       parameters:[window.start,window.end,JSON.stringify(rates.map((r:Row)=>({...r,at:iso(r.at)}))),this.config.monitor.timezone],
