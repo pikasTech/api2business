@@ -282,13 +282,14 @@ test("failover template uses the Sub2API native error_code schema", async () => 
   expect(expectedModelRule?.duration_minutes).toBe(3);
   expect(badResponseRule?.keywords).toContain("unknown provider for model gpt-6.1-sol");
   expect(badResponseRule?.keywords).toContain("Model gpt-5.4-mini has not been priced by the administrator yet.");
+  expect(badResponseRule?.keywords).toContain("Only stream_options.include_usage is supported by this channel.");
   expect(codexTemplate).not.toContain("statusCode:");
   expect(codexTemplate).not.toMatch(/errorCode: 503[\s\S]*model_not_found/u);
   const serviceUnavailableRule = parsed.operations.upstreamManagement.failoverRules.find(
     (rule) => rule.error_code === 503 && rule.keywords.includes("service temporarily unavailable"),
   );
   expect(serviceUnavailableRule?.duration_minutes).toBe(3);
-  expect(codexTemplate).toContain("description: 上游明确返回 gpt-5.6-terra、gpt-5.6-sol 或 gpt-6.1-sol 的 Provider 不支持、非流能力不可用、模型尚未定价、模型容量、工具调用上下文缺失、临时过载、包装层故障或供应商上下文空间故障；仅匹配完整非流禁用稳定正文");
+  expect(codexTemplate).toContain("description: 上游明确返回模型能力或 Provider 不支持、非流能力不可用、模型尚未定价、模型容量、工具调用上下文缺失、临时过载、包装层故障或供应商上下文空间故障；仅匹配完整稳定正文");
 });
 
 test("usage target discovery uses one queued database read", async () => {

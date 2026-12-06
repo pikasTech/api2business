@@ -65,6 +65,7 @@ rules:
   - please try again later
   - upstream request failed
   - invalid_encrypted_content
+  - Only stream_options.include_usage is supported by this channel.
   - too many pending requests
   - concurrency limit exceeded for account
   - concurrency limit exceeded
