@@ -1572,5 +1572,8 @@ function readGatewayServicePolicy(value: unknown): GatewayServicePolicy {
     }
     requiredModelsByPlatform[platform] = models;
   }
-  return { denyAudio: booleanValue(policy, "denyAudio", path), requiredModelsByPlatform };
+  const excludedGroupIds = policy.excludedGroupIds === undefined
+    || (Array.isArray(policy.excludedGroupIds) && policy.excludedGroupIds.length === 0)
+    ? [] : integers(policy, "excludedGroupIds", path, 1, Number.MAX_SAFE_INTEGER);
+  return { denyAudio: booleanValue(policy, "denyAudio", path), requiredModelsByPlatform, excludedGroupIds };
 }

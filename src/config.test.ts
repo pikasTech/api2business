@@ -14,6 +14,7 @@ test('automatic tool selectors are scoped and math remains the default', () => {
 });
 
 type ExampleConfig = {
+  sub2api: { gatewayServicePolicy: Record<string, unknown> };
   operations: {
     upstreamSchedulingV2: {
       modelSyncPolicy?: Record<string, unknown>;
@@ -33,6 +34,18 @@ function loadExampleWithMutation(mutator: (raw: ExampleConfig) => void) {
     rmSync(path, { force: true });
   }
 }
+
+test("gateway service policy accepts only unique positive integer group IDs", () => {
+  const withExclusions = (excludedGroupIds: unknown) => loadExampleWithMutation(raw => {
+    raw.sub2api.gatewayServicePolicy.excludedGroupIds = excludedGroupIds;
+  });
+  expect(withExclusions([723]).sub2api.gatewayServicePolicy?.excludedGroupIds).toEqual([723]);
+  expect(withExclusions(undefined).sub2api.gatewayServicePolicy?.excludedGroupIds).toEqual([]);
+  expect(withExclusions([]).sub2api.gatewayServicePolicy?.excludedGroupIds).toEqual([]);
+  for (const invalid of [[0], [-1], [1.5], ["723"], [723, 723], "723", null]) {
+    expect(() => withExclusions(invalid)).toThrow("excludedGroupIds");
+  }
+});
 
 function loadExampleWithOpencode(platform: string) {
   return loadExampleWithMutation((raw) => {

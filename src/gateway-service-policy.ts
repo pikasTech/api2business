@@ -7,6 +7,7 @@ type Row = Record<string, unknown>;
 export interface GatewayServicePolicy {
   denyAudio: boolean;
   requiredModelsByPlatform: Record<string, string[]>;
+  excludedGroupIds: number[];
 }
 
 function strings(value: unknown): string[] {
@@ -47,7 +48,8 @@ export async function reconcileGatewayServicePolicy(
     const platform = String(group.platform);
     byPlatform.set(platform, [...(byPlatform.get(platform) ?? []), ...strings(record(group.model_allowlist).models)]);
   }
-  const plan = groups.map((group) => {
+  const excludedGroupIds = new Set(policy.excludedGroupIds);
+  const plan = groups.filter((group) => !excludedGroupIds.has(Number(group.id))).map((group) => {
     const before = record(group.model_allowlist);
     const models = allowedModels([...(byPlatform.get(String(group.platform)) ?? []), ...(policy.requiredModelsByPlatform[String(group.platform)] ?? [])]);
     if (!models.length) throw new Error(`group ${group.id} has no evidenced non-audio model catalog`);
@@ -63,6 +65,6 @@ export async function reconcileGatewayServicePolicy(
       || JSON.stringify(strings(actual.models).slice().sort()) !== JSON.stringify(item.models)) throw new Error(`group ${item.groupId} service policy readback mismatch`);
     updated += 1;
   }
-  return { ok: true, mutation: confirm, denyAudio: true, groupCount: plan.length, changedCount: plan.filter((item) => item.changed).length,
+  return { ok: true, mutation: confirm, denyAudio: true, excludedGroupIds: [...excludedGroupIds], groupCount: plan.length, changedCount: plan.filter((item) => item.changed).length,
     updated, groups: plan.map((item) => ({ groupId: item.groupId, platform: item.platform, modelCount: item.models.length, changed: item.changed })), valuesPrinted: false };
 }

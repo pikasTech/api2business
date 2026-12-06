@@ -1188,6 +1188,8 @@
 - Api2Business owning YAML 的 `sub2api.gatewayServicePolicy` 声明模型准入策略。
   - `denyAudio: true` 开启非语音白名单收敛。
   - `requiredModelsByPlatform` 声明预期提供的精确模型名。
+  - `excludedGroupIds` 按精确分组 ID 声明由自身维护准入设置的分组。
+    这些分组不进入写入计划；保持同平台目录来源和其他组规则不变。
   - 策略只控制准入，不表示该模型在每个上游都能调用成功。
 - CLI 使用 `gateway service-policy --over-api <absolute-http(s)-URL>` 预览。
   - 加 `--confirm` 提交异步作业，再用 `workflow status --id <workflow-id>` 查询。
