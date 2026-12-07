@@ -572,6 +572,26 @@ export function errorsDiagnoseHelp(): Record<string, unknown> {
   };
 }
 
+export function errorsCooldownsHelp(): Record<string, unknown> {
+  return {
+    ok: true,
+    command: "errors cooldowns",
+    usage: `${entry} --config <owning-YAML> errors cooldowns [--since ISO] [--until ISO] [--limit N] [--account <id-or-name>] [--model <exact-id>] --over-api <absolute-http(s)-URL> [--json]`,
+    options: {
+      "--config": configOption,
+      "--over-api": overApiOption,
+      "--since": "可选；本次诊断窗口起点，使用带时区 ISO 时间",
+      "--until": "可选；本次诊断窗口终点，使用带时区 ISO 时间且必须晚于 --since",
+      "--limit": "可选；限制参与诊断的冷却事件数",
+      "--account": "可选；按正整数账号 ID 或精确账号名过滤",
+      "--model": "可选；按精确模型 ID 过滤",
+      "--json": jsonOption,
+    },
+    behavior: "只读关联冷却事件、请求错误与后续切号证据，不修改账号或调度状态。",
+    verification: "核对 summary、events 与 currentlyActiveEvents；suspect_client_or_routing_error 只是复核候选，不能直接证明误触发。",
+  };
+}
+
 export function errorsListHelp(): Record<string, unknown> {
   return {
     ok: true,
@@ -752,10 +772,11 @@ export function operationHelp(args: string[]): Record<string, unknown> | null {
   }
   const scores = position("scores", "rank");
   if (scores >= 0) return scoreRankHelp();
-  for (const action of ["aggregate", "diagnose", "list", "inspect", "commit-stage"] as const) {
+  for (const action of ["aggregate", "diagnose", "cooldowns", "list", "inspect", "commit-stage"] as const) {
     if (position("errors", action) >= 0) {
       if (action === "aggregate") return errorsAggregateHelp();
       if (action === "diagnose") return errorsDiagnoseHelp();
+      if (action === "cooldowns") return errorsCooldownsHelp();
       if (action === "list") return errorsListHelp();
       if (action === "inspect") return errorsInspectHelp();
       return errorsCommitStageHelp();

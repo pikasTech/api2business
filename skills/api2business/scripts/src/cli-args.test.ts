@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { assertErrorsQueryBounds, assertObservabilityWindowPair, assertObservationWindow, assertSchedulingRuntimeQuery, isRootHelpRequest, normalizeCliArgs, parseArgs, poolQualityScope, priorityHistoryDiagnostics, readSecretLine, selectPriorityHistory, summarizeWorkflowStatus } from "./cli";
-import { operationHelp, priorityHistoryHelp, rechargeCandidatesHelp, upstreamsUsageCacheHelp, upstreamsUsageHelp, upstreamWriteHelp } from "./operation-help";
+import { errorsCooldownsHelp, operationHelp, priorityHistoryHelp, rechargeCandidatesHelp, upstreamsUsageCacheHelp, upstreamsUsageHelp, upstreamWriteHelp } from "./operation-help";
 import { summarizeUpstreamSchedulingSnapshot } from "./upstream-scheduling-snapshot-summary";
 import { webProbeElementArgs } from "./web-screenshot";
 
@@ -188,6 +188,12 @@ test("operation help returns action-specific contracts without loading config", 
   expect(errorsDiagnose).toMatchObject({ ok: true, command: "errors diagnose" });
   expect(String(errorsDiagnose?.usage)).toContain("--request-id");
   expect(String(errorsDiagnose?.verification)).toContain("topN");
+
+  const errorsCooldowns = operationHelp(["errors", "cooldowns", "--account", "1624", "--help"]);
+  expect(errorsCooldowns).toMatchObject({ ok: true, command: "errors cooldowns" });
+  expect(String(errorsCooldowns?.usage)).toContain("--since");
+  expect(String(errorsCooldowns?.verification)).toContain("currentlyActiveEvents");
+  expect(errorsCooldownsHelp()).toMatchObject({ ok: true, command: "errors cooldowns" });
 
   const errorsList = operationHelp(["errors", "list", "--help"]);
   expect(errorsList).toMatchObject({ ok: true, command: "errors list" });
