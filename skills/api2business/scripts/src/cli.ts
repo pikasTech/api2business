@@ -17,7 +17,7 @@ import { loadConfig, type EmbeddedCliTarget, type HttpCliTarget, type NativeServ
 import type { AppCommand } from "../../../../src/contracts";
 import { usesWorkflow } from "../../../../src/contracts";
 import { ApplicationDispatcher } from "../../../../src/dispatcher";
-import { nativeAll, nativeLogs, nativeStart, nativeStatus, nativeStop } from "../../../../src/native-services";
+import { boundedNativeLogs, nativeAll, nativeLogs, nativeStart, nativeStatus, nativeStop } from "../../../../src/native-services";
 import { TemporalGateway } from "../../../../src/temporal-client";
 import { emitUserImpact } from "./user-impact-output";
 import { emitErrorAggregate } from "./error-aggregate-output";
@@ -1794,7 +1794,7 @@ export async function runCli(args: string[]): Promise<void> {
         : action === "stop" ? nativeStop(config, parsed.component)
         : action === "status" ? nativeStatus(config, parsed.component)
         : nativeLogs(config, parsed.component, parsed.tail ?? 40);
-      return emit(result, parsed.json);
+      return emit(action === "logs" && !parsed.json ? boundedNativeLogs(result) : result, parsed.json);
     }
     const nativeReadCommand = (
       parsed.command[0] === "gateway" ||

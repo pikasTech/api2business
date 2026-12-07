@@ -171,6 +171,26 @@ export function nativeLogs(config: AppConfig, component: NativeServiceId, tail: 
   return { ok: true, component, logFile: target.log, lines, lineCount: lines.length, mutation: false, valuesPrinted: false };
 }
 
+export function boundedNativeLogs(value: Record<string, unknown>, previewLines = 12): Record<string, unknown> {
+  const lines = Array.isArray(value.lines)
+    ? value.lines.map(String)
+    : typeof value.output === "string"
+      ? value.output.split(/\r?\n/u).filter(Boolean)
+      : [];
+  const preview = lines.slice(-previewLines).map((line) => line.length <= 240 ? line : `${line.slice(0, 239)}…`);
+  const { lines: _lines, output: _output, ...metadata } = value;
+  return {
+    ...metadata,
+    preview,
+    previewLineCount: preview.length,
+    lineCount: typeof value.lineCount === "number" ? value.lineCount : lines.length,
+    outputBytes: Buffer.byteLength(lines.join("\n"), "utf8"),
+    omittedLines: Math.max(0, lines.length - preview.length),
+    disclosure: "Human log output is bounded; use --json or the log file for complete raw lines.",
+    ...(typeof value.logFile === "string" ? { next: `sed -n '$(( $(wc -l < ${value.logFile}) - ${previewLines} + 1 )),$p' ${value.logFile}` } : {}),
+  };
+}
+
 export function nativeAll(
   config: AppConfig,
   action: "start" | "stop" | "status" | "logs",

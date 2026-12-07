@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { loadConfig } from "./config";
-import { COMPOSE_READ_TIMEOUT_MS, COMPOSE_UP_TIMEOUT_MS, nativeComponentRequiresTemporalAddress } from "./native-services";
+import { boundedNativeLogs, COMPOSE_READ_TIMEOUT_MS, COMPOSE_UP_TIMEOUT_MS, nativeComponentRequiresTemporalAddress } from "./native-services";
 import { readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -38,4 +38,36 @@ test("native state root is pinned instead of falling back to the Compose default
   } finally {
     unlinkSync(withoutStateRoot);
   }
+});
+
+test("bounds native log output while retaining metadata and a raw drill-down", () => {
+  const result = boundedNativeLogs({
+    ok: true,
+    component: "worker",
+    logFile: "/tmp/api2business-worker.log",
+    lines: Array.from({ length: 40 }, (_, index) => `line-${index + 1}`),
+    lineCount: 40,
+    mutation: false,
+  });
+  expect(result.preview).toHaveLength(12);
+  expect(result.preview).toContain("line-40");
+  expect((result.preview as string[]).every((line) => line.length <= 240)).toBe(true);
+  expect(result.lineCount).toBe(40);
+  expect(result.omittedLines).toBe(28);
+  expect(result.outputBytes).toBeGreaterThan(100);
+  expect(result.next).toContain("/tmp/api2business-worker.log");
+  expect(result).not.toHaveProperty("lines");
+});
+
+test("bounds compose log output without dropping status metadata", () => {
+  const result = boundedNativeLogs({
+    ok: true,
+    component: "all",
+    action: "logs",
+    output: Array.from({ length: 30 }, (_, index) => `compose-${index + 1}`).join("\n"),
+  });
+  expect(result.action).toBe("logs");
+  expect(result.preview).toHaveLength(12);
+  expect(result.lineCount).toBe(30);
+  expect(result).not.toHaveProperty("output");
 });
