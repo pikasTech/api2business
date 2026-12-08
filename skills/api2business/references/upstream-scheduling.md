@@ -906,7 +906,10 @@
 
 - 最新样本停滞且多个作用域持续出现自动调整失败时，按同一链路归因，不按平台分别猜配置：
   1. 读取 `scores rank --summary --json --over-api <absolute-http-URL>`，记录 `refreshedAt`、
-     `queryDurationMs` 和账号数；需要具体账号时用 `--account` 下钻，不先拉取整组明细。
+     `queryDurationMs` 和账号数；完整明细读取 `--json` 的 `accounts`，摘要则读取
+     `gradeCounts`、`assessmentCounts`、`currentlyAvailableCount`、`schedulableCount` 与
+     `highestScores`/`lowestScores`，不存在顶层 `scopes`。需要具体账号时用 `--account` 下钻，
+     不先拉取整组明细。
   2. 对 Codex、Claude、Grok、DeepSeek、Gemini 分别读取 `upstream-scheduling-v2 snapshot`、
      `plan` 和 `priority history --scope <scope>`。
   3. 若历史出现 `score-query-slow-or-unknown`、`score-query-failed` 或查询耗时接近
