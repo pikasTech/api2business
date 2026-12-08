@@ -90,6 +90,42 @@ test("adds a missing alias key when the same upstream model is already mapped", 
   }));
 });
 
+test("repairs an alias that still points to an obsolete upstream name", async () => {
+  let mapping: Record<string, string> = {
+    "deepseek-v4.1-flash": "deepseek-v4-flash",
+    "deepseek-v4-pro": "deepseek-v4-pro",
+  };
+  const client = {
+    getAccount: async () => ({ credentials: { model_mapping: { ...mapping } } }),
+    mutate: async (_method: string, _path: string, body?: Record<string, unknown>) => {
+      mapping = ((body?.credentials as Record<string, unknown>).model_mapping ?? {}) as Record<string, string>;
+      return { success: 1, failed: 0, success_ids: [1554] };
+    },
+  } as unknown as Sub2ApiClient;
+  const output = await new Sub2ApiRuntimeService(client).updateModelAlias(
+    1554, "deepseek-v4.1-flash", "deepseek-v4.1-flash", 120000,
+  );
+  expect(mapping["deepseek-v4.1-flash"]).toBe("deepseek-v4.1-flash");
+  expect(output).toEqual(expect.objectContaining({
+    ok: true, previousTarget: "deepseek-v4-flash", target: "deepseek-v4.1-flash", persisted: true,
+  }));
+});
+
+test("rejects a same-key alias only after confirming the persisted value is unchanged", async () => {
+  let reads = 0;
+  const client = {
+    getAccount: async () => {
+      reads += 1;
+      return { credentials: { model_mapping: { "deepseek-v4.1-flash": "deepseek-v4.1-flash" } } };
+    },
+    mutate: async () => ({ success: 1, failed: 0, success_ids: [1554] }),
+  } as unknown as Sub2ApiClient;
+  await expect(new Sub2ApiRuntimeService(client).updateModelAlias(
+    1554, "deepseek-v4.1-flash", "deepseek-v4.1-flash", 120000,
+  )).rejects.toThrow("already maps to itself");
+  expect(reads).toBe(1);
+});
+
 test("refuses to invent an alias for an upstream model the account never mapped", async () => {
   let mapping: Record<string, string> = { "gpt-6.1-sol": "gpt-6.1-sol" };
   const client = {

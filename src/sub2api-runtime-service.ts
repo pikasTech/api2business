@@ -297,11 +297,13 @@ export class Sub2ApiRuntimeService {
     const key = model.trim();
     const value = target.trim();
     if (!key || !value) throw new Error("model alias update requires non-empty --model and --target");
-    if (key === value) throw new Error(`model alias ${key} already maps to itself; refusing a no-op write`);
     const before = await this.client.getAccount(accountId, timeoutMs);
     const beforeCredentials = record(before?.credentials) ?? {};
     const beforeMapping = record(beforeCredentials.model_mapping) ?? {};
     const hadPreviousKey = Object.prototype.hasOwnProperty.call(beforeMapping, key);
+    if (hadPreviousKey && beforeMapping[key] === value) {
+      throw new Error(`model alias ${key} already maps to itself; refusing a no-op write`);
+    }
     if (!hadPreviousKey && Object.values(beforeMapping).includes(value) === false) {
       throw new Error(`account ${accountId} has no model mapping key ${key} and no existing alias points to ${value}`);
     }
