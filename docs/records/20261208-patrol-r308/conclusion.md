@@ -1,0 +1,23 @@
+# r308 两小时巡检结论
+
+- 固定窗口：北京时间 `2026-12-09 00:39–02:39`，UTC `2026-12-08T16:39:00Z–18:39:00Z`。
+- Sub2API（排除 Luna）：3,002 请求、2,878 成功、124 失败、95.8694%；TTFT P95 9,738.5ms；两项 SLO 达标。
+- Api2Business：548 请求、0 个 5xx，P95 3,588.5ms；覆盖 7,192.8/7,200 秒，严格保留 insufficient_data，不写完整达标。
+- 客户可见错误：`deepseek-v4-flash` 路由 404 共 40；`deepseek-v4.1-flash` 客户可见上游失败 40，分别由 1582/1554/1624 承接 35/4/1；另有 8 个由 1554 切号恢复。
+- 修复：对 1582、1539、1536、1543、1554 原生合并 `deepseek-v4-flash → deepseek-v4.1-flash`，均 `persisted=true`；1626 因缺少同族目标映射被完整性校验拒绝。
+- 10 分钟复验 `18:50–19:00Z`：296/4/98.6486%，TTFT P95 6,851.8ms；旧名无近期错误（409 selector resolved no recent errors），208 次成功承流进入 `deepseek-v4.1-flash`。
+- 复验残余 4 个客户可见路由 429，均为 `openai.account_select_failed`、单次尝试、无账号归因；模型名兼容已生效，供给不足仍需后续关注。
+- Api2Business 复验：39 请求、0 个 5xx、P95 2,666.4ms，覆盖 600/600 秒，non5xx 与 latency SLO 达标。
+- 1554 已由上轮事故隔离，当前 active/不可调度；同组健康可调度供给为 1582、1536、1539、1543、1626，本轮不恢复持续 503 的 1554。
+- 四作用域：Codex 99.7/A、Claude 98.3/A、Grok 98/A、DeepSeek 96.7/A；快照 complete、failedSections 空、reconciliation matched。
+- 今日用户用量：北京时间截至约 02:54，6 活跃用户、583 请求、10,999,224 token、标准用量 52.77 USD。
+- 余额：82 钱包，30 unknown、19 stale、0 冲突；新鲜低余额重点 laaai.cc 1.96、api.mmcapi.cn 2.88、flow-node.com 7.85、api.laoliimage2.win 7.85、api.tryai.chat 0.48。
+- 充值预算按七日完整日、日均、峰值、recent24Hours 最大值加 25%：laaai.cc 65.41、api.mmcapi.cn 81.93、flow-node.com 4.63、api.laoliimage2.win 19.48、qianfan 622.14。
+- 七日真实成本：312,608 条已知、6 条缺失、覆盖 99.9981%、已知 3,645.4977 元；未将部分已知写成完整成本。
+- 探活成本：68,795 请求、25.848649 元、覆盖 100%；评估日 3.849892 元，预算 5 元、趋势阈值 9.137313 元，`within`；今日部分日 1,322 请求、0.440968 元。
+- 消耗停滞：216 账号，healthy 5、consumptionStalled 34、watch 165、demandInsufficient 10、excluded 2、alerts 27；只作巡检观察，不升级独立事故。
+- OpenCode/CommandCode：216 账户批量额度作业成功 122、失败 94；OpenCode 12 个月额度 0%，属供给证据；CommandCode 可补充供给，尚未证明无缝替代。
+- QQ：北京时间同窗宽关键词 any 检索作业完成，matched=0、coverage complete=true；只证明本窗零命中。
+- 邮件：`email_d411b8d8eff44d2d84a1c2990ff75c41`，succeeded、SMTP 250、sentVerified=true、mimeVerified=true、receiveVerified=true；Message-ID `<179675650305.1766360.4623814317805647757@qq.com>`。
+- 报告：完整窗口 `da527861-d401-484b-893f-50dec95c00a1`；复验窗口 `813566bd-c184-495e-a170-d16b6894eb00`。
+- 未充值、未修改用户账务、未暂停新账号；只对已有兼容漂移做受控 runtime 映射修复。
