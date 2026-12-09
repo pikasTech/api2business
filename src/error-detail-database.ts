@@ -89,6 +89,7 @@ function enrichmentSelectSql(source: string): string {
     o.*,
     a.name AS account_name,
     u.email AS user_email,
+    u.role AS user_role,
     k.name AS api_key_name,
     k.deleted_at IS NOT NULL AS api_key_deleted,
     g.name AS group_name,
@@ -121,6 +122,7 @@ const projectionColumnsSql = `
   request_id,
   user_id,
   user_email,
+  user_role,
   api_key_name,
   api_key_deleted,
   COALESCE(api_key_prefix, attempted_key_prefix) AS api_key_prefix,
@@ -244,6 +246,7 @@ WITH ${candidateErrorsSql}, selected_errors AS MATERIALIZED (
     o.*,
     a.name AS account_name,
     owner.email AS user_email,
+    owner.role AS user_role,
     k.name AS api_key_name,
     k.deleted_at IS NOT NULL AS api_key_deleted,
     request_group.name AS group_name,
@@ -357,8 +360,13 @@ export function projectErrorDetailRow(row: Row, timezone: string): Row {
     recovered: row.recovered === true,
     failoverObserved: row.failover_observed === true,
     probe: row.probe === true,
+    internalIdentity:
+      row.probe === true
+      || String(row.user_role ?? "").toLowerCase() === "admin",
     customerVisible:
-      row.probe !== true && (
+      row.probe !== true
+      && String(row.user_role ?? "").toLowerCase() !== "admin"
+      && (
         (integer(row.recorded_status_code) ?? 0) >= 400 ||
         (integer(row.upstream_status_code) ?? 0) >= 400 ||
         String(row.error_type ?? "").toLowerCase() === "cyber_policy"

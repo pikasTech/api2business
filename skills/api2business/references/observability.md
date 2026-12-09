@@ -140,6 +140,7 @@ bun skills/api2business/scripts/api2business-cli.ts --config config/api2business
 - `errors list` 默认剔除探活流量，并返回 `probeRowsExcluded`。
   - 探活身份：`api2business-probe-*` Key、monitor-user 邮箱或 probe 分组。
   - 探活行仍带 `probe=true`，且 `customerVisible=false`；探活 403 不是客户可见错误。
+  - 管理员请求保留在错误列表并标记 `internalIdentity=true`，但不计入客户可见错误。
   - 需要核对探活失败时用 `errors diagnose` 的独立口径，不从错误主列表推断事故。
 
 ## HTTP 慢请求

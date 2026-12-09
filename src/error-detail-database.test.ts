@@ -171,9 +171,26 @@ test("probe key rows are flagged and not customer visible", () => {
   expect(realRow.customerVisible).toBeTrue();
 });
 
+test("administrator failure rows are internal and not customer visible", () => {
+  const adminRow = projectErrorDetailRow({
+    id: 9,
+    request_id: "admin-1",
+    user_email: "admin@example.com",
+    user_role: "admin",
+    api_key_name: "unidesk-ofm-admin-test",
+    group_name: "OFM 免费模型管理员测试",
+    probe: false,
+    recorded_status_code: 429,
+  }, "Asia/Shanghai");
+  expect(adminRow.internalIdentity).toBeTrue();
+  expect(adminRow.customerVisible).toBeFalse();
+});
+
 test("error list projection exposes probe detection for downstream filtering", () => {
   expect(errorListQuery).toContain("AS probe");
   expect(errorListQuery).toContain("api2business-probe-%");
+  expect(errorListQuery).toContain("owner.role AS user_role");
+  expect(errorListQuery).toContain("user_role");
 });
 
 test("error list accepts a bounded observation window", () => {
