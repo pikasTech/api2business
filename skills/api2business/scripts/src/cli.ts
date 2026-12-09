@@ -822,6 +822,35 @@ function emit(value: Record<string, unknown>, json: boolean): void {
   }
 }
 
+function renderUsageCacheRow(row: Record<string, unknown>): string {
+  const quota = row.quota && typeof row.quota === "object" ? row.quota as Record<string, unknown> : {};
+  const remaining = quota.remaining === null || quota.remaining === undefined ? "unknown" : String(quota.remaining);
+  const total = quota.limit === null || quota.limit === undefined ? "unknown" : String(quota.limit);
+  const error = typeof row.error === "string" ? row.error.replace(/\s+/gu, " ") : "";
+  return [
+    `account=${String(row.accountId ?? "unknown")}`,
+    `ok=${String(row.ok)}`,
+    `provider=${String(row.provider ?? "unknown")}`,
+    `schedulable=${String(row.schedulable ?? "unknown")}`,
+    `quota=${remaining}/${total}`,
+    `cachedAt=${String(row.queriedAt ?? "unknown")}`,
+    `error=${error.length > 180 ? `${error.slice(0, 177)}...` : error}`,
+  ].join(" ");
+}
+
+export function emitUsageCache(value: Record<string, unknown>): void {
+  const rows = (Array.isArray(value.results) ? value.results : []).filter((row): row is Record<string, unknown> => row !== null && typeof row === "object");
+  const cachedAt = Array.isArray(value.cachedAt) ? value.cachedAt : [];
+  const successfulAt = Array.isArray(value.lastSuccessfulAt) ? value.lastSuccessfulAt.filter((item) => item !== null) : [];
+  console.log("API2BUSINESS USAGE CACHE");
+  console.log(`ok=${String(value.ok)} rows=${rows.length} cachedAt=${cachedAt.length ? String(cachedAt[0]) : "unknown"} lastSuccessfulAt=${successfulAt.length ? String(successfulAt[0]) : "unknown"}`);
+  const failed = rows.filter((row) => row.ok === false).length;
+  const low = rows.filter((row) => Array.isArray(row.lowQuotaWarnings) && row.lowQuotaWarnings.length > 0).length;
+  console.log(`failed=${failed} lowQuota=${low}`);
+  for (const row of rows.slice(0, 12)) console.log(renderUsageCacheRow(row));
+  if (rows.length > 12) console.log(`omittedRows=${rows.length - 12}`);
+}
+
 export function summarizeWorkflowStatus(value: Record<string, unknown>): Record<string, unknown> {
   const result = record(value.result);
   const summary: Record<string, unknown> = {
@@ -1885,6 +1914,7 @@ export async function runCli(args: string[]): Promise<void> {
     else if (parsed.command.join(" ") === "accounts oauth-economics") emitOAuthEconomics(output, parsed.json);
     else if (parsed.command.join(" ") === "profit daily") emitDailyProfit(output, parsed.json);
     else if (parsed.command.join(" ") === "upstreams recharge-candidates") emitRechargeCandidates(output, parsed.json);
+    else if (parsed.command.join(" ") === "upstreams usage-cache" && !parsed.json) emitUsageCache(output);
     else if (parsed.command[0] === "accounts" && parsed.command[1] === "lifecycle" && !parsed.json) emit(bindRuntimeCommands(summarizeLifecycleResponse(output), target.mode === "http" ? target.baseUrl : "") as Record<string, unknown>, false);
     else if (parsed.command.join(" ") === "reads query" && !parsed.json) emitReadQuery(output);
     else if (parsed.command.join(" ") === "gateway service-policy" && !parsed.json) {

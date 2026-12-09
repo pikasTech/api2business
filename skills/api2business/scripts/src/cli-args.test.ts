@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { assertErrorsQueryBounds, assertObservabilityWindowPair, assertObservationWindow, assertSchedulingRuntimeQuery, isRootHelpRequest, normalizeCliArgs, parseArgs, poolQualityScope, priorityHistoryDiagnostics, readSecretLine, selectPriorityHistory, summarizeWorkflowStatus } from "./cli";
+import { assertErrorsQueryBounds, assertObservabilityWindowPair, assertObservationWindow, assertSchedulingRuntimeQuery, emitUsageCache, isRootHelpRequest, normalizeCliArgs, parseArgs, poolQualityScope, priorityHistoryDiagnostics, readSecretLine, selectPriorityHistory, summarizeWorkflowStatus } from "./cli";
 import { errorsCooldownsHelp, operationHelp, priorityHistoryHelp, rechargeCandidatesHelp, upstreamsUsageCacheHelp, upstreamsUsageHelp, upstreamWriteHelp } from "./operation-help";
 import { summarizeUpstreamSchedulingSnapshot } from "./upstream-scheduling-snapshot-summary";
 import { webProbeElementArgs } from "./web-screenshot";
@@ -26,6 +26,41 @@ test("historical balance CLI accepts signed USD without consuming the next optio
     "--selector", "#v2-history-table",
   ]);
   expect(() => parseArgs(["--config", "config/api2business.yaml", "web", "screenshot", "--selector"])).toThrow("--selector requires a value");
+});
+
+test("usage cache human output is bounded and keeps row evidence", () => {
+  const original = console.log;
+  const lines: string[] = [];
+  console.log = (...args: unknown[]) => lines.push(args.map(String).join(" "));
+  try {
+    emitUsageCache({
+      ok: true,
+      cachedAt: ["2026-11-26T10:00:00Z"],
+      lastSuccessfulAt: [null],
+      results: Array.from({ length: 15 }, (_, index) => ({
+        accountId: index + 1,
+        ok: index < 14,
+        provider: "command-code",
+        schedulable: true,
+        queriedAt: "2026-11-26T09:59:00Z",
+        quota: { remaining: 5, limit: 10 },
+        lowQuotaWarnings: index === 0 ? ["low"] : [],
+        error: index < 14 ? "" : "probe failed",
+      })),
+    });
+  } finally {
+    console.log = original;
+  }
+  expect(lines[0]).toBe("API2BUSINESS USAGE CACHE");
+  expect(lines[1]).toContain("rows=15");
+  expect(lines[1]).toContain("cachedAt=2026-11-26T10:00:00Z");
+  expect(lines[2]).toContain("failed=1");
+  expect(lines[2]).toContain("lowQuota=1");
+  expect(lines[2]).not.toContain("displayLimit");
+  expect(lines[3]).toContain("account=1");
+  expect(lines).toHaveLength(16);
+  expect(lines[15]).toContain("omittedRows=3");
+  expect(lines.join("\n")).not.toContain('{"accountId"');
 });
 
 test("CLI uses the repository config only when --config is omitted", () => {
