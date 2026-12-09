@@ -1,6 +1,7 @@
 import { verifyObservationWindow } from "./observability-fixture";
 import { observabilityHelp, configureObservability, compactObservation, checkObservability } from "./observability";
 import { configureIdleProbes } from './configure-idle-probes';
+import { configureRankingInternalUsers } from './configure-ranking-internal-users';
 import { runWebScreenshot, webScreenshotHelp } from "./web-screenshot";
 import { historicalBalanceHelp, nativeHelp, operationHelp, priorityHistoryHelp, upstreamsUsageHelp } from "./operation-help";
 import { measureQuotaMonitor } from './quota-monitor-measure';
@@ -390,7 +391,7 @@ function help(): Record<string, unknown> {
     ok: true,
     usage: "bun skills/api2business/scripts/api2business-cli.ts --config config/api2business.example.yaml [--over-api <absolute-http(s)-URL>] <command>",
     commands: [
-      "config validate | config idle-probes --file <scope-policy.json> [--confirm]",
+      "config validate | config idle-probes --file <scope-policy.json> [--confirm] | config ranking-internal-users --file <identities.json> [--confirm]",
       "backend check",
       "scores get|pool-quality-refresh|refresh|rank [--calls N] [--account <id-or-name>] [--group <id-or-exact-name>]|aggregate-smoke",
       "scores pool-quality [--scope <configured-scope>] [--platform <same scope>] --over-api <absolute-http(s)-URL> (default codex)",
@@ -1792,6 +1793,10 @@ export async function runCli(args: string[]): Promise<void> {
     if (parsed.command.join(' ') === 'config idle-probes') {
       if (!parsed.file || parsed.overApi) throw new Error('config idle-probes requires --file and targets the local owning YAML');
       return emit(configureIdleProbes(parsed.configPath,parsed.file,parsed.confirm),parsed.json);
+    }
+    if (parsed.command.join(' ') === 'config ranking-internal-users') {
+      if (!parsed.file || parsed.overApi) throw new Error('config ranking-internal-users requires --file and targets the local owning YAML');
+      return emit(configureRankingInternalUsers(parsed.configPath, parsed.file, parsed.confirm), parsed.json);
     }
     if (parsed.command.join(" ") === "config validate") return emit({
       ok: true, configPath: config.configPath, kind: config.kind, service: config.metadata.name,

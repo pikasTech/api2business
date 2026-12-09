@@ -565,6 +565,7 @@ lottery:
     notes: Api2Business CLI 管理员充值链路测试
 
 ranking:
+  internalIdentities: [test_user]
   timezone: Asia/Shanghai
   windowDays: 1
   sourceLimit: 100

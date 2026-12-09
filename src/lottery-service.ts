@@ -6,6 +6,7 @@ import { Sub2ApiClient } from "./sub2api-client";
 import type { DrawRecord, PublicDrawRecord, PublicRankingRow, Sub2ApiUser } from "./types";
 import type { Sub2ApiReadClient } from "./sub2api-read-executor";
 import { collectUserRanking } from "./user-ranking-database";
+import { collectUserUsageTrend } from "./user-usage-trend";
 
 class Mutex {
   private tail = Promise.resolve();
@@ -77,7 +78,11 @@ export class LotteryService {
     });
   }
 
-  async ranking(now = new Date()): Promise<{ rows: PublicRankingRow[]; activeUsers: number; pageSize: number; totals: { actualCost: number; requests: number; tokens: number; balanceUsd: number; rechargeCny: number }; startDate: string; endDate: string; queryCompletedAt?: string; databaseQueries?: number }> {
+  async ranking(now = new Date(), options: { trendDays?: 7 | 30; excludeInternal?: boolean } = {}) {
+    const excludeInternal = options.excludeInternal !== false;
+    const internal = new Set(this.config.ranking.internalIdentities.map(normalized));
+    const excluded = (user: Sub2ApiUser) => this.excluded(user) || (excludeInternal
+      && identityValues(user, ["username", "email", "emailLocalPart"]).some((value) => internal.has(value)));
     const local = DateTime.fromJSDate(now, { zone: this.config.ranking.timezone });
     const startDate = local.minus({ days: this.config.ranking.windowDays - 1 }).toISODate();
     const endDate = local.toISODate();
@@ -94,12 +99,16 @@ export class LotteryService {
         },
         actualCost: Number(row.actual_cost ?? 0), requests: Number(row.requests ?? 0),
         tokens: Number(row.tokens ?? 0), rechargeCny: Number(row.recharge_cny ?? 0),
-      })).filter(({ user }) => !this.excluded(user));
+      })).filter(({ user }) => !excluded(user));
       const rows = sourceRows.map((row, index) => ({
         rank: index + 1, displayName: rankingDisplayName(row.user), actualCost: row.actualCost,
         requests: row.requests, tokens: row.tokens, balanceUsd: row.user.balance, rechargeCny: row.rechargeCny,
       }));
+      const trend = options.trendDays === undefined ? undefined : await collectUserUsageTrend(
+        this.reads, now, this.config.ranking.timezone, options.trendDays, excluded,
+      );
       return {
+        excludeInternal, trend,
         rows, activeUsers: rows.length, pageSize: this.config.ranking.displayLimit,
         totals: sourceRows.reduce((totals, row) => ({
           actualCost: totals.actualCost + row.actualCost,
@@ -108,14 +117,16 @@ export class LotteryService {
           balanceUsd: totals.balanceUsd + Math.max(0, row.user.balance),
           rechargeCny: totals.rechargeCny + row.rechargeCny,
         }), { actualCost: 0, requests: 0, tokens: 0, balanceUsd: 0, rechargeCny: 0 }),
-        startDate, endDate, queryCompletedAt: query.queryCompletedAt, databaseQueries: query.cached ? 0 : 1,
+        startDate, endDate, queryCompletedAt: trend?.queryCompletedAt ?? query.queryCompletedAt,
+        databaseQueries: (query.cached ? 0 : 1) + (trend?.databaseQueries ?? 0),
       };
     }
+    if (options.trendDays !== undefined) throw new Error("每日用量曲线需要配置排队读取通道");
     const [source, users] = await Promise.all([this.sub2api.getUsageRanking(startDate, endDate), this.sub2api.listUsers()]);
     const userMap = new Map(users.map((user) => [user.id, user]));
     const filtered = source.ranking
       .map((row) => ({ row, user: userMap.get(row.user_id) }))
-      .filter((item): item is { row: typeof item.row; user: Sub2ApiUser } => Boolean(item.user) && !this.excluded(item.user!));
+      .filter((item): item is { row: typeof item.row; user: Sub2ApiUser } => Boolean(item.user) && !excluded(item.user!));
     const rows = filtered
       .map(({ row, user }, index) => ({
         rank: index + 1,
@@ -127,6 +138,7 @@ export class LotteryService {
         rechargeCny: 0,
       }));
     return {
+      excludeInternal, trend: undefined,
       rows, activeUsers: rows.length, pageSize: this.config.ranking.displayLimit,
       totals: filtered.reduce((totals, { row, user }) => ({
         actualCost: totals.actualCost + row.actual_cost,

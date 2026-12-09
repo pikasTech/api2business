@@ -54,3 +54,22 @@ test("active user totals and ranking include every eligible user beyond source a
   expect(result.totals).toEqual({ actualCost: 210, requests: 420, tokens: 1050, balanceUsd: 315, rechargeCny: 105 });
   expect(result.startDate).toBe("2026-10-18");
 });
+
+test("configured internal test identities leave every user ranking aggregate by default", async () => {
+  const config = loadConfig("config/api2business.example.yaml");
+  config.ranking.internalIdentities = [" test_user "];
+  const reads = { query: async () => ({ rows: [
+    { user_id: 1, username: "normal", email: "normal@example.test", role: "user", status: "active", balance: 2, actual_cost: 5, requests: 3, tokens: 30, recharge_cny: 4 },
+    { user_id: 2, username: "TEST_USER", email: "test@example.test", role: "user", status: "active", balance: 90, actual_cost: 90, requests: 90, tokens: 900, recharge_cny: 90 },
+  ] }) };
+  const service = new LotteryService(config, {} as LotteryStore, {} as Sub2ApiClient, reads as unknown as Sub2ApiReadClient);
+  const filtered = await service.ranking(new Date("2026-10-18T11:00:00Z"));
+  const all = await service.ranking(new Date("2026-10-18T11:00:00Z"), { excludeInternal: false });
+  expect(filtered.activeUsers).toBe(1);
+  expect(filtered.totals.actualCost).toBe(5);
+  expect(filtered.rows.map((row) => row.rank)).toEqual([1]);
+  expect(filtered.excludeInternal).toBe(true);
+  expect(all.activeUsers).toBe(2);
+  expect(all.totals.actualCost).toBe(95);
+  expect(all.excludeInternal).toBe(false);
+});
