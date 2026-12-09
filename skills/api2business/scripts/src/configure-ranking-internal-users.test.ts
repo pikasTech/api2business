@@ -1,10 +1,11 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { parse } from "yaml";
 import { configureRankingInternalUsers } from "./configure-ranking-internal-users";
 
 test("ranking internal identities are validated, previewed privately, and confirmed through YAML", () => {
+  mkdirSync(resolve(".state"), { recursive: true });
   const directory = mkdtempSync(resolve(".state", "ranking-identities-test-"));
   try {
     const config = resolve("config", `${basename(directory)}.yaml`);

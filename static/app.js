@@ -266,13 +266,23 @@ function renderRanking(data) {
   renderRankingRows()
 }
 
+let rankingTrendResizeObserver = null
+
 function renderRankingTrend(ranking) {
   const { trend } = ranking
   const points = trend.points.map((point) => ({ ...point, sampledAt: `${point.date}T12:00:00Z` }))
   const chart = $('#ranking-trend-chart')
+  const chartWidth = Math.max(300, chart.parentElement.clientWidth)
+  chart.setAttribute('viewBox', `0 0 ${chartWidth} 260`)
+  if (!rankingTrendResizeObserver) {
+    rankingTrendResizeObserver = new ResizeObserver(() => {
+      if (rankingSnapshot?.trend) renderRankingTrend(rankingSnapshot)
+    })
+    rankingTrendResizeObserver.observe(chart.parentElement)
+  }
   chart.innerHTML = historyChartMarkup(points, {
     series: [{ key: 'actualCost', className: 'chart-total', label: '标准 API 用量' }],
-    unit: 'USD / 天', yMin: 0, chartHeight: 260,
+    unit: 'USD / 天', yMin: 0, chartHeight: 260, chartWidth, plotLeft: 100, plotRight: chartWidth - 16,
     ariaLabel: `最近 ${trend.days} 天每日标准 API 用量`,
     valueFormatter: (value) => number(value, 3),
     timeFormatter: (date) => date.toISOString().slice(5, 10),

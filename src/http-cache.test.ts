@@ -1,7 +1,42 @@
 import { expect, test } from "bun:test";
-import { apiCacheRefreshRequested, frontendStaticCacheHeaders, isApiResponseCacheable, readApiCache, refreshThenReadApiCache } from "./http";
+import { apiCacheRefreshRequested, createHandler, frontendStaticCacheHeaders, isApiResponseCacheable, readApiCache, refreshThenReadApiCache } from "./http";
 
 const get = (pathname: string) => new Request(`https://api2business.example${pathname}`);
+
+test("ranking validates ordinary cached reads and refreshes after authentication", async () => {
+  type Dependencies = Parameters<typeof createHandler>;
+  let cacheReads = 0;
+  let dispatches = 0;
+  const handler = createHandler(
+    { dispatch: async () => { dispatches++; return {}; } } as unknown as Dependencies[0],
+    { webAuth: { cookieName: "test_session" } } as Dependencies[1],
+    { password: "password", apiKey: "test-key", sessionSecret: "test-secret" },
+    "legacy-token", false,
+    { getApiCache: async () => { cacheReads++; return null; } } as unknown as Dependencies[5],
+    {} as Dependencies[6], {} as Dependencies[7], {} as Dependencies[8],
+    {} as Dependencies[9], {} as Dependencies[10], {} as Dependencies[11],
+  );
+  for (const query of ["days=8", "days=", "excludeInternal=bad", "excludeInternal="]) {
+    for (const refresh of [false, true]) {
+      const headers = { authorization: "Bearer test-key", ...(refresh ? { "x-api2business-refresh": "1" } : {}) };
+      const response = await handler(new Request(`https://api2business.example/api/ranking?${query}`, { headers }));
+      expect(response.status).toBe(400);
+      expect(await response.json()).toMatchObject({ ok: false, error: expect.stringContaining("days must be") });
+    }
+    expect((await handler(get(`/api/ranking?${query}`))).status).toBe(401);
+  }
+  expect(cacheReads).toBe(0);
+  expect(dispatches).toBe(0);
+  for (const query of ["", "?days=7&excludeInternal=true", "?days=30&excludeInternal=false"]) {
+    const response = await handler(new Request(`https://api2business.example/api/ranking${query}`, {
+      headers: { authorization: "Bearer test-key" },
+    }));
+    expect(response.status).toBe(200);
+    expect(response.headers.get("x-api2business-cache")).toBe("miss");
+  }
+  expect(cacheReads).toBe(3);
+  expect(dispatches).toBe(0);
+});
 
 test("frontend static resources are never stored across deployments", () => {
   expect(frontendStaticCacheHeaders()).toMatchObject({
