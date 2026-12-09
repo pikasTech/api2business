@@ -3,9 +3,9 @@ import { runInNewContext } from "node:vm";
 
 async function renderer(page = 1) {
   const source = await Bun.file(new URL("./app.js", import.meta.url)).text();
-  const nodes = new Map<string, { textContent: string; innerHTML: string; disabled: boolean }>();
+  const nodes = new Map<string, { textContent: string; innerHTML: string; disabled: boolean; parentElement: { clientWidth: number }; setAttribute: (name: string, value: string) => void }>();
   const node = (selector: string) => {
-    if (!nodes.has(selector)) nodes.set(selector, { textContent: "", innerHTML: "", disabled: false });
+    if (!nodes.has(selector)) nodes.set(selector, { textContent: "", innerHTML: "", disabled: false, parentElement: { clientWidth: 360 }, setAttribute: () => {} });
     return nodes.get(selector)!;
   };
   const context: any = {
@@ -14,6 +14,7 @@ async function renderer(page = 1) {
     history: { replaceState: () => {} },
     number: String, compact: String, usd: String, cny: String, time: String, escapeHtml: String,
     historyChartMarkup: () => '<polyline />', bindHistoryChartTooltip: () => {},
+    ResizeObserver: class { observe() {} },
   };
   const ranking = source.slice(source.indexOf("const rankingRefreshIntervals"), source.indexOf("let quotaMonitorRows"));
   const pager = source.slice(source.indexOf("export function renderPager"), source.indexOf("\nfunction signed"));

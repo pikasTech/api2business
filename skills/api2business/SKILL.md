@@ -158,6 +158,9 @@ bun skills/api2business/scripts/api2business-cli.ts --config config/api2business
 
 - 用户用量的活跃人数、完整集合和分页口径见
   [用户用量规格](../../docs/specs/user-usage.md)。
+  - 截图用 `web screenshot --profile ranking --full-page`，保证手机折下曲线入镜。
+    切到 30 天用 `--click-selector '#ranking-days-30:not(:disabled)'`；
+    每次采集后立即另存证据，避免后续采集覆盖稳定文件名。
   - 内部测试账号名单只由 owning YAML `ranking.internalIdentities` 管理。
   - 使用 `config ranking-internal-users --file <identities.json> [--confirm]`
     受控修改，身份不在回执中输出。

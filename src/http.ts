@@ -38,6 +38,13 @@ import {
 
 const staticRoot = resolve(import.meta.dir, "../static");
 
+function rankingQuery(url: URL): { trendDays: 7 | 30; excludeInternal: boolean } | null {
+  const days = url.searchParams.get("days") ?? "7";
+  const excludeInternal = url.searchParams.get("excludeInternal") ?? "true";
+  if ((days !== "7" && days !== "30") || (excludeInternal !== "true" && excludeInternal !== "false")) return null;
+  return { trendDays: days === "7" ? 7 : 30, excludeInternal: excludeInternal === "true" };
+}
+
 const persistentSnapshotApiPaths = [
   /^\/api\/admin\/gateway\/service-policy$/u,
   /^\/api\/admin\/read-status$/u,
@@ -986,13 +993,12 @@ export function createHandler(
         return json(await dispatcher.submit({ kind: "account.idle-probe.reconcile", accountIds, scope }), 202);
       }
       if (request.method === "GET" && url.pathname === "/api/ranking") {
-        const days = url.searchParams.get("days") ?? "7";
-        const excludeInternal = url.searchParams.get("excludeInternal") ?? "true";
-        if (!["7", "30"].includes(days) || !["true", "false"].includes(excludeInternal)) {
+        const query = rankingQuery(url);
+        if (!query) {
           return json({ ok: false, error: "days must be 7 or 30; excludeInternal must be true or false" }, 400);
         }
         return json({ ok: true, ranking: await dispatcher.dispatch({
-          kind: "ranking.get", trendDays: Number(days) as 7 | 30, excludeInternal: excludeInternal === "true",
+          kind: "ranking.get", ...query,
         }) });
       }
       if (request.method === "GET" && url.pathname === "/api/lottery") return json(await dispatcher.dispatch({ kind: "lottery.publicState" }));
@@ -1393,6 +1399,8 @@ export function createHandler(
       || apiKeyAuthorized(request, auth)
       || request.headers.get("authorization") === `Bearer ${legacyAdminToken}`;
     if (!authorized) return await handle(request);
+    const url = new URL(request.url);
+    if (url.pathname === "/api/ranking" && !rankingQuery(url)) return await handle(request);
     const key = cacheKey(request);
     try {
       if (!apiCacheRefreshRequested(request)) {
