@@ -369,6 +369,66 @@ test("workflow summary exposes partial initialization and an in-flight probe", (
   expect(summary.nextAction).toContain("upstreams initialize");
 });
 
+test("usage workflow summary keeps coverage and groups failures without expanding results", () => {
+  const results = Array.from({ length: 30 }, (_, index) => ({
+    accountId: index + 1,
+    provider: index < 20 ? "unknown" : "sub2api",
+    ok: false,
+    error: index < 20 ? "usage endpoint unavailable" : "quota parse failed",
+  }));
+  const summary = summarizeWorkflowStatus({
+    ok: true,
+    workflowId: "wf-usage",
+    state: "completed",
+    terminal: true,
+    result: {
+      ok: true,
+      operation: "usage",
+      status: "ready",
+      targetCount: 30,
+      succeeded: 0,
+      failed: 30,
+      providers: { sub2api: 10, newApi: 0, unknown: 20 },
+      quotaWindowCoverage: [{ provider: "opencode-go", windows: [{ window: "five_hour", observed: 12, unknown: 17 }] }],
+      quotaProviderCoverage: [{ provider: "command-code", accountCount: 6, succeeded: 2, failed: 4 }],
+      lowQuotaWarnings: Array.from({ length: 25 }, (_, index) => ({ accountId: index + 1, window: "monthly", remainingPercent: 0 })),
+      results,
+    },
+  });
+  expect(summary).toMatchObject({ workflowId: "wf-usage", targetCount: 30, succeeded: 0, failed: 30,
+    lowQuotaWarningCount: 25, failedResultGroupCount: 2 });
+  expect((summary.lowQuotaWarnings as unknown[]).length).toBe(20);
+  expect(summary.failedResultGroups).toEqual([
+    { provider: "unknown", error: "usage endpoint unavailable", errorTruncated: false, count: 20, accountIds: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], omittedAccountIds: 10 },
+    { provider: "sub2api", error: "quota parse failed", errorTruncated: false, count: 10, accountIds: [21, 22, 23, 24, 25, 26, 27, 28, 29, 30], omittedAccountIds: 0 },
+  ]);
+  expect(summary).not.toHaveProperty("results");
+  expect(summary.disclosure).toContain("without --summary");
+});
+
+test("usage workflow summary bounds long failure text", () => {
+  const summary = summarizeWorkflowStatus({
+    ok: true,
+    state: "completed",
+    terminal: true,
+    result: {
+      ok: true,
+      operation: "usage",
+      targetCount: 2,
+      succeeded: 0,
+      failed: 2,
+      results: [
+        { accountId: 1, provider: "unknown", ok: false, error: "x".repeat(500) },
+        { accountId: 2, provider: "unknown", ok: false, error: "x".repeat(500) },
+      ],
+    },
+  });
+  const groups = summary.failedResultGroups as Array<Record<string, unknown>>;
+  expect(groups).toHaveLength(1);
+  expect(String(groups[0]?.error).length).toBe(241);
+  expect(groups[0]).toMatchObject({ errorTruncated: true, count: 2 });
+});
+
 test("scores rank rejects unsupported --scope instead of silently returning global ranking", () => {
   expect(() => parseArgs(["--config", "config/api2business.yaml", "scores", "rank", "--scope", "claude"]))
     .toThrow("scores rank 不支持 --scope");
@@ -392,6 +452,7 @@ test("upstream write and status help keep full operation contracts", () => {
   const status = operationHelp(["upstreams", "status", "--help"]);
   expect(status).toMatchObject({ ok: true, command: "upstreams status" });
   expect(String(status?.usage)).toContain("upstreams status --id");
+  expect(String(status?.usage)).toContain("--summary");
   expect(String(status?.behavior)).toContain("只读");
 
   const update = operationHelp(["upstreams", "update", "--help"]);

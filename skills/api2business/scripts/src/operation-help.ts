@@ -232,12 +232,13 @@ export function upstreamWriteHelp(action: UpstreamWriteAction): Record<string, u
   };
   if (action === "status") return {
     ...common,
-    usage: `${entry} --config <owning-YAML> upstreams status --id <workflow-id> --over-api <absolute-http(s)-URL> [--json]`,
+    usage: `${entry} --config <owning-YAML> upstreams status --id <workflow-id> [--summary] --over-api <absolute-http(s)-URL> [--json]`,
     options: {
       ...common.options,
       "--id": "必填；异步 upstream 作业返回的 workflow ID",
+      "--summary": "可选；输出有界终态摘要，保留额度窗口覆盖、低额度告警和失败原因分组；完整结果使用不带 --summary 的 --json",
     },
-    behavior: "只读查询原 workflow，不提交新作业、不恢复账号、不修改调度；省略 --json 时只显示有界终态摘要。",
+    behavior: "只读查询原 workflow，不提交新作业、不恢复账号、不修改调度；省略 --json 或追加 --summary 时显示有界终态摘要。",
     verification: "核对 state、terminal、result.ok、result.status 和各类计数；还在运行时继续查询同一 workflow，不用重新提交或账号成功状态替代。",
   };
   if (action === "update") return {

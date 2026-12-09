@@ -843,6 +843,37 @@ export function summarizeWorkflowStatus(value: Record<string, unknown>): Record<
     for (const key of ["targetCount", "appliedCount", "verifiedCount", "failedCount", "misalignedCount", "skippedCount"]) {
       if (key in result) summary[key] = result[key];
     }
+    if (result.operation === "usage") {
+      for (const key of ["succeeded", "failed", "providers", "quotaWindowCoverage", "quotaProviderCoverage"]) {
+        if (key in result) summary[key] = result[key];
+      }
+      const warnings = Array.isArray(result.lowQuotaWarnings)
+        ? result.lowQuotaWarnings.map(record).filter((row): row is Record<string, unknown> => row !== null)
+        : [];
+      summary.lowQuotaWarningCount = warnings.length;
+      summary.lowQuotaWarnings = warnings.slice(0, 20);
+      const failedGroups = new Map<string, { provider: string; error: string; errorTruncated: boolean; count: number; accountIds: Array<number> }>();
+      for (const raw of Array.isArray(result.results) ? result.results : []) {
+        const row = record(raw);
+        if (!row || row.ok === true) continue;
+        const provider = String(row.provider ?? "unknown");
+        const rawError = String(row.error ?? "unknown failure");
+        const error = rawError.length > 240 ? `${rawError.slice(0, 240)}…` : rawError;
+        const errorTruncated = error !== rawError;
+        const key = `${provider}\u0000${error}`;
+        const group = failedGroups.get(key) ?? { provider, error, errorTruncated, count: 0, accountIds: [] };
+        group.count += 1;
+        const accountId = Number(row.accountId);
+        if (Number.isSafeInteger(accountId) && accountId > 0 && group.accountIds.length < 10) group.accountIds.push(accountId);
+        failedGroups.set(key, group);
+      }
+      const groups = [...failedGroups.values()].sort((left, right) => right.count - left.count || left.provider.localeCompare(right.provider) || left.error.localeCompare(right.error));
+      summary.failedResultGroupCount = groups.length;
+      summary.failedResultGroups = groups.slice(0, 20).map((group) => ({
+        ...group,
+        omittedAccountIds: Math.max(0, group.count - group.accountIds.length),
+      }));
+    }
     const onboarding = record(result.onboarding) ?? (result.operation === "initialize" ? result : null);
     if (onboarding) {
       summary.onboardingStatus = onboarding.status;
@@ -858,7 +889,7 @@ export function summarizeWorkflowStatus(value: Record<string, unknown>): Record<
       if (onboarding.status === "partial") summary.nextAction = "配置或探活未全部完成；查看 --json，并对原账号执行 upstreams initialize，不要重复创建";
     }
     summary.resultFieldCount = Object.keys(result).length;
-    summary.disclosure = "add --json for the complete workflow result";
+    summary.disclosure = "use --json without --summary for the complete workflow result";
   } else if (value.result !== null && value.result !== undefined) {
     summary.resultType = Array.isArray(value.result) ? "array" : typeof value.result;
     summary.disclosure = "add --json for the complete workflow result";
@@ -1750,8 +1781,8 @@ export async function runCli(args: string[]): Promise<void> {
       throw new Error("--refresh/--cache-only 只适用于 upstream-scheduling-v2 snapshot");
     }
     const summaryCommand = parsed.command.join(" ");
-    if (parsed.summary && !(parsed.command[0] === "upstream-scheduling-v2" && parsed.command[1] === "snapshot") && summaryCommand !== "scores rank") {
-      throw new Error("--summary 只适用于 upstream-scheduling-v2 snapshot 或 scores rank");
+    if (parsed.summary && !(parsed.command[0] === "upstream-scheduling-v2" && parsed.command[1] === "snapshot") && summaryCommand !== "scores rank" && summaryCommand !== "upstreams status") {
+      throw new Error("--summary 只适用于 upstream-scheduling-v2 snapshot、scores rank 或 upstreams status");
     }
     if (parsed.command.join(" ") === "observability configure") {
       if (!parsed.file) throw new Error("observability configure requires --file");
@@ -1858,7 +1889,7 @@ export async function runCli(args: string[]): Promise<void> {
         changed: groups.filter((row) => row.platform === platform && row.changed).length,
       })) }, false);
     }
-    else emit(["workflow status", "upstreams status"].includes(parsed.command.join(" ")) && !parsed.json ? summarizeWorkflowStatus(output) : output, parsed.json);
+    else emit(["workflow status", "upstreams status"].includes(parsed.command.join(" ")) && (parsed.summary || !parsed.json) ? summarizeWorkflowStatus(output) : output, parsed.json);
   } catch (error) {
     emit({ ok: false, error: error instanceof Error ? error.message : String(error), valuesPrinted: false }, wantsJson);
     process.exitCode = 1;
