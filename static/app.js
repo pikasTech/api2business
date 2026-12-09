@@ -225,6 +225,8 @@ let rankingRefreshCountdownTimer = null
 let rankingRefreshDueAt = null
 let rankingLoading = false
 let rankingSnapshot = null
+let rankingTrendDays = 7
+let rankingExcludeInternal = true
 let rankingPageNumber = Math.max(1, Math.trunc(Number(new URLSearchParams(location.search).get('page')) || 1))
 
 function renderRankingRows() {
@@ -260,7 +262,47 @@ function renderRanking(data) {
   $('#ranking-requests').textContent = compact(ranking.totals.requests)
   $('#ranking-tokens').textContent = compact(ranking.totals.tokens)
   $('#ranking-state').textContent = `${ranking.queryCompletedAt ? `更新 ${time(ranking.queryCompletedAt)}` : '已更新'} · DB 查询 ${number(ranking.databaseQueries ?? 0)} 次`
+  if (ranking.trend) renderRankingTrend(ranking)
   renderRankingRows()
+}
+
+function renderRankingTrend(ranking) {
+  const { trend } = ranking
+  const points = trend.points.map((point) => ({ ...point, sampledAt: `${point.date}T12:00:00Z` }))
+  const chart = $('#ranking-trend-chart')
+  chart.innerHTML = historyChartMarkup(points, {
+    series: [{ key: 'actualCost', className: 'chart-total', label: '标准 API 用量' }],
+    unit: 'USD / 天', yMin: 0, chartHeight: 260,
+    ariaLabel: `最近 ${trend.days} 天每日标准 API 用量`,
+    valueFormatter: (value) => number(value, 3),
+    timeFormatter: (date) => date.toISOString().slice(5, 10),
+    pointDetails: (point) => `${point.date}\n请求：${number(point.requests)}\nToken：${compact(point.tokens)}`,
+  })
+  bindHistoryChartTooltip(chart)
+  $('#ranking-trend-state').textContent = `最近 ${trend.days} 天 · ${trend.startDate} 至 ${trend.endDate} · ${trend.timezone} · 今日尚未结束 · ${ranking.excludeInternal ? '已排除内部测试账号' : '包含内部测试账号'}`
+}
+
+function syncRankingFilters() {
+  $('#ranking-exclude-internal').checked = rankingExcludeInternal
+  for (const days of [7, 30]) $('#ranking-days-' + days).setAttribute('aria-pressed', String(days === rankingTrendDays))
+}
+
+async function changeRankingFilters(days, excludeInternal) {
+  if (rankingLoading) return
+  const previous = { days: rankingTrendDays, excludeInternal: rankingExcludeInternal }
+  rankingTrendDays = days
+  rankingExcludeInternal = excludeInternal
+  syncRankingFilters()
+  try {
+    await loadRanking(false, true)
+    rankingPageNumber = 1
+    renderRankingRows()
+  } catch {
+    rankingTrendDays = previous.days
+    rankingExcludeInternal = previous.excludeInternal
+    syncRankingFilters()
+  }
+  scheduleRankingRefresh()
 }
 
 function renderRankingRefreshCountdown() {
@@ -289,7 +331,7 @@ function scheduleRankingRefresh() {
   renderRankingRefreshCountdown()
   rankingRefreshCountdownTimer = setInterval(renderRankingRefreshCountdown, 1000)
   rankingRefreshTimer = setTimeout(async () => {
-    await loadRanking(true, true).catch(() => null)
+    try { await loadRanking(true, true) } catch { $('#ranking-refresh-countdown').textContent = '刷新失败，等待下次重试' }
     scheduleRankingRefresh()
   }, interval * 1000)
 }
@@ -299,15 +341,27 @@ async function loadRanking(automatic = false, refresh = false) {
   rankingLoading = true
   const button = $('#ranking-refresh')
   button.disabled = true; button.classList.add('is-loading'); button.setAttribute('aria-busy', 'true')
+  for (const selector of ['#ranking-days-7', '#ranking-days-30', '#ranking-exclude-internal']) $(selector).disabled = true
   $('#ranking-state').textContent = automatic ? '自动刷新中，正在排队读取…' : refresh ? '正在刷新用户用量…' : '正在读取用户用量缓存…'
   try {
-    let data = await requestJson('/api/ranking', { refresh }, 60000)
-    // 部署后旧缓存可能仍是截断榜单；只刷新一次取得完整集合。
-    if (typeof data.ranking.activeUsers !== 'number') data = await requestJson('/api/ranking', { refresh: true }, 60000)
+    const url = `/api/ranking?days=${rankingTrendDays}&excludeInternal=${rankingExcludeInternal}`
+    let data
+    try { data = await requestJson(url, { refresh }, 60000) }
+    catch (error) {
+      if (refresh || !(error instanceof Error) || error.message !== '缓存尚未刷新') throw error
+      data = await requestJson(url, { refresh: true }, 60000)
+    }
+    const complete = (value) => typeof value?.ranking?.activeUsers === 'number'
+      && Array.isArray(value.ranking.rows) && Array.isArray(value.ranking.trend?.points)
+    if (!complete(data) && !refresh) data = await requestJson(url, { refresh: true }, 60000)
+    if (!complete(data)) throw new Error('用户用量响应缺少完整汇总或每日曲线')
     renderRanking(data)
   }
   catch (error) { $('#ranking-state').textContent = `刷新失败：${error instanceof Error ? error.message : String(error)}`; throw error }
-  finally { rankingLoading = false; button.disabled = false; button.classList.remove('is-loading'); button.removeAttribute('aria-busy') }
+  finally {
+    rankingLoading = false; button.disabled = false; button.classList.remove('is-loading'); button.removeAttribute('aria-busy')
+    for (const selector of ['#ranking-days-7', '#ranking-days-30', '#ranking-exclude-internal']) $(selector).disabled = false
+  }
 }
 
 async function rankingPage() {
@@ -320,10 +374,12 @@ async function rankingPage() {
     try { localStorage.setItem(rankingRefreshStorageKey, select.value) } catch { /* 不影响当前刷新。 */ }
     scheduleRankingRefresh()
   })
-  $('#ranking-refresh').addEventListener('click', async () => { await loadRanking(false, true); scheduleRankingRefresh() })
+  $('#ranking-refresh').addEventListener('click', async () => { try { await loadRanking(false, true) } catch {} finally { scheduleRankingRefresh() } })
+  for (const days of [7, 30]) $('#ranking-days-' + days).addEventListener('click', () => changeRankingFilters(days, rankingExcludeInternal))
+  $('#ranking-exclude-internal').addEventListener('change', (event) => changeRankingFilters(rankingTrendDays, event.target.checked))
   $('#ranking-prev').addEventListener('click', () => changeRankingPage(-1))
   $('#ranking-next').addEventListener('click', () => changeRankingPage(1))
-  await loadRanking()
+  try { await loadRanking() } catch {}
   scheduleRankingRefresh()
 }
 

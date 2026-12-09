@@ -13,6 +13,7 @@ async function renderer(page = 1) {
     location: { search: `?page=${page}`, href: `https://api2business.test/ranking?page=${page}` },
     history: { replaceState: () => {} },
     number: String, compact: String, usd: String, cny: String, time: String, escapeHtml: String,
+    historyChartMarkup: () => '<polyline />', bindHistoryChartTooltip: () => {},
   };
   const ranking = source.slice(source.indexOf("const rankingRefreshIntervals"), source.indexOf("let quotaMonitorRows"));
   const pager = source.slice(source.indexOf("export function renderPager"), source.indexOf("\nfunction signed"));
@@ -61,4 +62,19 @@ test("refresh preserves a valid page, clamps shrinking results and resets on dat
   view.changeRankingPage(1);
   view.renderRanking(snapshot(40, '2026-10-19'));
   expect(view.node('#ranking-page').textContent).toBe('1 / 2 · 40 条');
+});
+
+test("ranking shows the daily trend window and internal-account filter state", async () => {
+  const view = await renderer();
+  view.renderRanking({ ranking: {
+    activeUsers: 1, pageSize: 20, startDate: "2026-12-01", endDate: "2026-12-01",
+    totals: { actualCost: 5, balanceUsd: 2, rechargeCny: 0, requests: 3, tokens: 30 },
+    rows: [{ rank: 1, displayName: "normal@example.test" }], excludeInternal: true,
+    trend: { days: 7, timezone: "Asia/Shanghai", startDate: "2026-11-25", endDate: "2026-12-01", points: [
+      { date: "2026-11-25", actualCost: 5, requests: 3, tokens: 30 },
+    ] },
+  } });
+  expect(view.node('#ranking-trend-state').textContent).toContain('最近 7 天');
+  expect(view.node('#ranking-trend-state').textContent).toContain('已排除内部测试账号');
+  expect(view.node('#ranking-trend-chart').innerHTML).toBe('<polyline />');
 });

@@ -13,7 +13,7 @@ export function finiteChartValue(value) {
   return Number.isFinite(parsed) ? parsed : null
 }
 
-export function historyChartMarkup(points, { series, valueFormatter, unit = '', ariaLabel = '历史趋势', yMin = null, yMax = null, missingKey = null, plotLeft: requestedPlotLeft = 64, plotRight: requestedPlotRight = 986, chartWidth = 1000, chartHeight = 180 }) {
+export function historyChartMarkup(points, { series, valueFormatter, timeFormatter = null, pointDetails = null, unit = '', ariaLabel = '历史趋势', yMin = null, yMax = null, missingKey = null, plotLeft: requestedPlotLeft = 64, plotRight: requestedPlotRight = 986, chartWidth = 1000, chartHeight = 180 }) {
   if (points.length < 2) return `<text x="${chartWidth / 2}" y="78" text-anchor="middle" class="chart-empty">至少需要两个采样点</text>`
   const chartPoints = points
   const values = series.flatMap(({ key }) => chartPoints
@@ -73,7 +73,7 @@ export function historyChartMarkup(points, { series, valueFormatter, unit = '', 
     return `${polylines}${currentPoint}${clippedHigh}${clippedLow}`
   }).join('')
   const first = new Date(chartPoints[0].sampledAt), last = new Date(chartPoints.at(-1).sampledAt)
-  const label = (date) => date.toLocaleTimeString('zh-CN', { timeZone: 'Asia/Shanghai', hour: '2-digit', minute: '2-digit', hour12: false })
+  const label = timeFormatter ?? ((date) => date.toLocaleTimeString('zh-CN', { timeZone: 'Asia/Shanghai', hour: '2-digit', minute: '2-digit', hour12: false }))
   const hasMissing = missingKey !== null && chartPoints.some((point) => Boolean(point[missingKey]))
   const legend = `${series.map(({ className, label: seriesLabel }) => `<span class="history-chart-legend-item ${className}">${escapeHtml(seriesLabel ?? '')}</span>`).join('')}${hasMissing ? '<span class="history-chart-legend-item chart-missing-legend">缺数据沿用</span>' : ''}`
   const hoverWidth = (plotRight - plotLeft) / Math.max(1, chartPoints.length - 1)
@@ -82,7 +82,7 @@ export function historyChartMarkup(points, { series, valueFormatter, unit = '', 
     const details = series.map(({ key, label: seriesLabel }) => {
       const value = Number(point[key])
       return `${seriesLabel ?? key}：${point[key] == null || !Number.isFinite(value) ? '无数据' : `${formatValue(value)}${unit ? ` ${unit}` : ''}`}`
-    }).join('\n') + (missingKey !== null && point[missingKey] ? '\n缺数据，沿用最近值' : '')
+    }).join('\n') + (pointDetails ? `\n${pointDetails(point)}` : '') + (missingKey !== null && point[missingKey] ? '\n缺数据，沿用最近值' : '')
     const left = Math.max(plotLeft, x(index) - hoverWidth / 2)
     const right = Math.min(plotRight, x(index) + hoverWidth / 2)
     return `<g class="chart-hover-column" data-tooltip="${escapeHtml(`${label(at)}\n${details}`)}"><line x1="${x(index)}" y1="${plotTop}" x2="${x(index)}" y2="${plotBottom}"/><rect x="${left}" y="${plotTop}" width="${Math.max(8, right - left)}" height="${plotBottom - plotTop}"/></g>`

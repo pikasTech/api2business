@@ -442,6 +442,17 @@ test("upstreams model-alias help stays operation-scoped", () => {
   expect(JSON.stringify(help)).toContain("--upstream-model");
 });
 
+test("ranking internal identities have an operation-scoped YAML configuration command", () => {
+  const help = operationHelp(["config", "ranking-internal-users", "--help"]);
+  expect(help).toMatchObject({ ok: true, command: "config ranking-internal-users" });
+  expect(String(help?.usage)).toContain("config ranking-internal-users --file");
+  expect(String(help?.verification)).toContain("账号数量");
+  const parsed = parseArgs(["--config", "config/api2business.yaml", "config", "ranking-internal-users", "--file", "identities.json", "--confirm"]);
+  expect(parsed.file).toBe("identities.json");
+  expect(parsed.confirm).toBe(true);
+  expect(parsed.command).toEqual(["config", "ranking-internal-users"]);
+});
+
 test("upstream write and status help keep full operation contracts", () => {
   const recover = operationHelp(["upstreams", "recover", "--help"]);
   expect(recover).toMatchObject({ ok: true, command: "upstreams recover" });

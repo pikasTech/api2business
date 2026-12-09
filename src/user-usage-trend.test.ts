@@ -1,0 +1,36 @@
+import { expect, test } from "bun:test";
+import { collectUserUsageTrend } from "./user-usage-trend";
+
+test("user trend fills local calendar days and applies the same precise identity exclusion", async () => {
+  let request: Record<string, unknown> = {};
+  const reads = {
+    query: async (input: Record<string, unknown>) => {
+      request = input;
+      return {
+        rows: [
+          { date: "2026-11-25", id: 1, username: "ordinary", email: "ordinary@example.test", role: "user", status: "active", actual_cost: "2.5", requests: 2, tokens: 20 },
+          { date: "2026-11-25", id: 2, username: "test_user", email: "internal@example.test", role: "user", status: "active", actual_cost: "90", requests: 90, tokens: 900 },
+          { date: "2026-12-01", id: 3, username: "ordinary2", email: "test_user@local.test", role: "user", status: "active", actual_cost: "1", requests: 1, tokens: 10 },
+        ], queryCompletedAt: "2026-12-01T01:00:00Z", cached: false,
+      };
+    },
+  };
+  const result = await collectUserUsageTrend(
+    reads as never, new Date("2026-12-01T00:00:00Z"), "Asia/Shanghai", 7,
+    (user) => user.username.trim().toLowerCase() === "test_user" || user.email.split("@", 1)[0].trim().toLowerCase() === "test_user",
+  );
+  expect(request.kind).toBe("users.usage-trend");
+  expect(request.parameters).toEqual(["2026-11-24T16:00:00.000Z", "2026-12-01T16:00:00.000Z", "Asia/Shanghai"]);
+  expect(result.points).toHaveLength(7);
+  expect(result.points[0]).toEqual({ date: "2026-11-25", actualCost: 2.5, requests: 2, tokens: 20 });
+  expect(result.points.slice(1, -1).every((point) => point.actualCost === 0 && point.requests === 0 && point.tokens === 0)).toBe(true);
+  expect(result.points.at(-1)).toEqual({ date: "2026-12-01", actualCost: 0, requests: 0, tokens: 0 });
+});
+
+test("user trend creates a complete 30-day local-date window", async () => {
+  const result = await collectUserUsageTrend({ query: async () => ({ rows: [], cached: true }) } as never,
+    new Date("2026-03-01T00:30:00Z"), "Asia/Shanghai", 30, () => false);
+  expect(result.points).toHaveLength(30);
+  expect(result.startDate).toBe("2026-01-31");
+  expect(result.endDate).toBe("2026-03-01");
+});

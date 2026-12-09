@@ -4,7 +4,7 @@ export type AppCommand =
   | { kind: "scores.get" }
   | { kind: "scores.refresh" }
   | { kind: "scores.rank"; recentCallLimit: number; accountSelector: string | null; groupSelector: string | null }
-  | { kind: "ranking.get" }
+  | { kind: "ranking.get"; trendDays?: 7 | 30; excludeInternal?: boolean }
   | { kind: "lottery.publicState" }
   | { kind: "lottery.publicDraw" }
   | { kind: "lottery.status" }

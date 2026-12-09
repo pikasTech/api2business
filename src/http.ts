@@ -985,7 +985,16 @@ export function createHandler(
         const scope = typeof input.scope === "string" && input.scope.trim() ? input.scope.trim() : undefined;
         return json(await dispatcher.submit({ kind: "account.idle-probe.reconcile", accountIds, scope }), 202);
       }
-      if (request.method === "GET" && url.pathname === "/api/ranking") return json({ ok: true, ranking: await dispatcher.dispatch({ kind: "ranking.get" }) });
+      if (request.method === "GET" && url.pathname === "/api/ranking") {
+        const days = url.searchParams.get("days") ?? "7";
+        const excludeInternal = url.searchParams.get("excludeInternal") ?? "true";
+        if (!["7", "30"].includes(days) || !["true", "false"].includes(excludeInternal)) {
+          return json({ ok: false, error: "days must be 7 or 30; excludeInternal must be true or false" }, 400);
+        }
+        return json({ ok: true, ranking: await dispatcher.dispatch({
+          kind: "ranking.get", trendDays: Number(days) as 7 | 30, excludeInternal: excludeInternal === "true",
+        }) });
+      }
       if (request.method === "GET" && url.pathname === "/api/lottery") return json(await dispatcher.dispatch({ kind: "lottery.publicState" }));
       if (request.method === "POST" && url.pathname === "/api/lottery/draw") return json({ ok: true, record: await dispatcher.dispatch({ kind: "lottery.publicDraw" }) });
       if (request.method === "GET" && url.pathname === "/api/operations/ledger") {
