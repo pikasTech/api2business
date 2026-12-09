@@ -5,6 +5,7 @@ import type {
   Sub2ApiReadPriority,
 } from "./sub2api-read-executor";
 import { customerBillingLimitSql } from "./scoring-error-policy";
+import { terminalPolicyExistsSql, usageRequestMatchesSql } from "./request-terminal-policy";
 
 type Row = Record<string, unknown>;
 
@@ -68,13 +69,28 @@ request_outcomes AS (
    AND s.request_id IS NOT NULL
    AND s.request_id = e.request_id
 ),
+recovered_error_requests AS MATERIALIZED (
+  SELECT DISTINCT e.request_key
+  FROM error_requests e
+  WHERE EXISTS (
+    SELECT 1
+    FROM usage_logs success
+    WHERE ${usageRequestMatchesSql("success.request_id", "e.request_id")}
+  )
+  AND NOT ${terminalPolicyExistsSql("e.request_id")}
+),
 user_totals AS (
   SELECT
     user_id,
     COUNT(*) FILTER (WHERE success_key IS NOT NULL)::int AS success_requests,
     COUNT(*) FILTER (WHERE error_key IS NOT NULL)::int AS error_requests,
     COUNT(*) FILTER (
-      WHERE infrastructure_failure IS TRUE AND success_key IS NULL
+      WHERE infrastructure_failure IS TRUE
+        AND NOT EXISTS (
+          SELECT 1
+          FROM recovered_error_requests recovered
+          WHERE recovered.request_key = error_key
+        )
     )::int AS customer_visible_infrastructure_failures,
     MIN(first_at) AS first_at,
     MAX(last_at) AS last_at,
