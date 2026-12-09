@@ -5,7 +5,7 @@ import type {
   Sub2ApiReadPriority,
 } from "./sub2api-read-executor";
 import { customerBillingLimitSql } from "./scoring-error-policy";
-import { terminalPolicyExistsSql, usageRequestMatchesSql } from "./request-terminal-policy";
+import { terminalPolicyExistsSql } from "./request-terminal-policy";
 
 type Row = Record<string, unknown>;
 
@@ -52,6 +52,7 @@ request_outcomes AS (
     COALESCE(s.user_id, e.user_id) AS user_id,
     s.request_key AS success_key,
     e.request_key AS error_key,
+    e.request_id AS error_request_id,
     e.infrastructure_failure,
     LEAST(
       COALESCE(s.first_at, 'infinity'::timestamptz),
@@ -69,16 +70,6 @@ request_outcomes AS (
    AND s.request_id IS NOT NULL
    AND s.request_id = e.request_id
 ),
-recovered_error_requests AS MATERIALIZED (
-  SELECT DISTINCT e.request_key
-  FROM error_requests e
-  WHERE EXISTS (
-    SELECT 1
-    FROM usage_logs success
-    WHERE ${usageRequestMatchesSql("success.request_id", "e.request_id")}
-  )
-  AND NOT ${terminalPolicyExistsSql("e.request_id")}
-),
 user_totals AS (
   SELECT
     user_id,
@@ -86,11 +77,21 @@ user_totals AS (
     COUNT(*) FILTER (WHERE error_key IS NOT NULL)::int AS error_requests,
     COUNT(*) FILTER (
       WHERE infrastructure_failure IS TRUE
-        AND NOT EXISTS (
-          SELECT 1
-          FROM recovered_error_requests recovered
-          WHERE recovered.request_key = error_key
+        AND NOT (
+          EXISTS (
+            SELECT 1
+            FROM usage_logs success
+            WHERE success.request_id = request_outcomes.error_request_id
+          )
+          OR EXISTS (
+            SELECT 1
+            FROM ops_system_logs identity_log
+            JOIN usage_logs client_success
+              ON client_success.request_id = 'client:' || NULLIF(identity_log.extra->>'client_request_id', '')
+            WHERE identity_log.request_id = request_outcomes.error_request_id
+          )
         )
+        AND NOT ${terminalPolicyExistsSql("request_outcomes.error_request_id")}
     )::int AS customer_visible_infrastructure_failures,
     MIN(first_at) AS first_at,
     MAX(last_at) AS last_at,
