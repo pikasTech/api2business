@@ -32,19 +32,21 @@ function sanitizeResponseEvidence(value: unknown): string | null {
 export function projectResponseEvidence(row: Row): Row {
   const sources = [
     ["upstreamErrorDetail", row.upstream_error_detail],
-    ["systemLogText", row.system_log_text],
     ["upstreamErrorMessage", row.upstream_error_message],
     ["errorBody", row.error_body],
     ["errorMessage", row.error_message],
+    ["systemLogText", row.system_log_text],
   ] as const;
   const source = sources.find(([, value]) => String(value ?? "").trim());
   const summary = source ? sanitizeResponseEvidence(source[1]) : null;
+  const systemSummary = sanitizeResponseEvidence(row.system_log_text);
   return {
     available: summary !== null,
     source: source?.[0] ?? null,
     length: source ? String(source[1] ?? "").length : 0,
     summary,
     truncated: summary !== null && String(source?.[1] ?? "").length > RESPONSE_EVIDENCE_LIMIT,
+    systemEvent: systemSummary,
   };
 }
 
