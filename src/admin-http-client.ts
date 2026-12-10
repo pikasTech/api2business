@@ -16,6 +16,40 @@ function canonicalJson(value: unknown): string {
   return JSON.stringify(value);
 }
 
+function firstRuleDifference(actual: unknown[], expected: unknown[]): {
+  index: number;
+  actual: unknown;
+  expected: unknown;
+} | null {
+  const length = Math.max(actual.length, expected.length);
+  for (let index = 0; index < length; index += 1) {
+    const actualRule = actual[index];
+    const expectedRule = expected[index];
+    if (canonicalJson(actualRule) !== canonicalJson(expectedRule)) {
+      return { index, actual: actualRule ?? null, expected: expectedRule ?? null };
+    }
+  }
+  return null;
+}
+
+function declaredTemplateRule(rule: unknown): unknown {
+  if (!rule || typeof rule !== "object" || Array.isArray(rule)) return rule;
+  const row = rule as Record<string, unknown>;
+  return {
+    error_code: row.error_code,
+    keywords: row.keywords,
+    duration_minutes: row.duration_minutes,
+    description: row.description,
+  };
+}
+
+function templateMetadata(rule: unknown): Record<string, unknown> {
+  if (!rule || typeof rule !== "object" || Array.isArray(rule)) return {};
+  return Object.fromEntries(Object.entries(rule).filter(([key]) => ![
+    "error_code", "keywords", "duration_minutes", "description",
+  ].includes(key)));
+}
+
 export class AdminHttpClient {
   private readonly token: string;
 
@@ -277,7 +311,7 @@ export class AdminHttpClient {
       cacheMode: "bypass-cache",
       sql: `SELECT a.id, LOWER(a.platform) AS platform,
           a.credentials->>'base_url' AS base_url,
-          COALESCE((a.credentials->>'pool_mode')::boolean, true) AS pool_mode,
+          COALESCE((a.credentials->>'pool_mode')::boolean, false) AS pool_mode,
           COALESCE((a.credentials->>'temp_unschedulable_enabled')::boolean, false) AS temp_enabled,
           COALESCE(a.credentials->'temp_unschedulable_rules', jsonb_build_array()) AS temp_rules
         FROM accounts a
@@ -308,11 +342,19 @@ export class AdminHttpClient {
       }
       actualRules ??= [];
       const rulesAligned = canonicalJson(actualRules) === canonicalJson(expected.rules);
+      const declaredRulesAligned = Array.isArray(actualRules)
+        && canonicalJson(actualRules.map(declaredTemplateRule)) === canonicalJson(expected.rules);
+      const ruleMetadata = Array.isArray(actualRules)
+        ? actualRules.map(templateMetadata).filter((row) => Object.keys(row).length > 0)
+        : [];
       const poolAligned = expected.poolMode === undefined || Boolean(row.pool_mode) === expected.poolMode;
       const tempAligned = Boolean(row.temp_enabled) === expected.tempUnschedulableEnabled;
-      if (rulesAligned && poolAligned && tempAligned) {
+      if (declaredRulesAligned && poolAligned && tempAligned) {
         verified.push(accountId);
       } else {
+        const ruleDifference = Array.isArray(actualRules)
+          ? firstRuleDifference(actualRules.map(declaredTemplateRule), expected.rules)
+          : null;
         misaligned.push({
           accountId,
           platform,
@@ -323,7 +365,10 @@ export class AdminHttpClient {
           expectedTempEnabled: expected.tempUnschedulableEnabled,
           ruleCount: Array.isArray(actualRules) ? actualRules.length : null,
           expectedRuleCount: expected.rules.length,
-          rulesAligned,
+          rulesAligned: declaredRulesAligned,
+          ...(rulesAligned !== declaredRulesAligned ? { exactRulesAligned: rulesAligned } : {}),
+          ...(ruleDifference ? { ruleDifference } : {}),
+          ...(ruleMetadata.length > 0 ? { nonTemplateRuleMetadata: ruleMetadata } : {}),
         });
       }
     }

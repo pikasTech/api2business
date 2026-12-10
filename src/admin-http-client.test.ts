@@ -39,3 +39,72 @@ test('template check compares broker readback with owning failover policy withou
     else process.env.API2BUSINESS_TEST_TEMPLATE_TOKEN = previous;
   }
 });
+
+test('template check treats an omitted pool mode as the runtime non-pool default', async () => {
+  const config = loadConfig(new URL('../config/api2business.example.yaml', import.meta.url).pathname);
+  const rules = config.operations.upstreamManagement.failoverRulesByPlatform.openai;
+  const policy = apiKeyTemplatePolicy(config.operations.upstreamManagement.convertedApiKeyPolicy, 'openai', 'https://api.example.test', rules);
+  const server = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: async (request) => {
+    const body = await request.json() as Record<string, unknown>;
+    expect(body.kind).toBe('upstream-template-check');
+    expect(String(body.sql)).toContain("COALESCE((a.credentials->>'pool_mode')::boolean, false) AS pool_mode");
+    return Response.json({ ok: true, rows: [{ id: 43, platform: 'openai', base_url: 'https://api.example.test', pool_mode: false, temp_enabled: true, temp_rules: policy.rules }] });
+  }});
+  const previous = process.env.API2BUSINESS_TEST_TEMPLATE_DEFAULT_TOKEN;
+  process.env.API2BUSINESS_TEST_TEMPLATE_DEFAULT_TOKEN = 'fixture';
+  try {
+    const client = new AdminHttpClient(config, { mode: 'http', baseUrl: server.url.href, adminToken: { envKey: 'API2BUSINESS_TEST_TEMPLATE_DEFAULT_TOKEN' } });
+    const result = await client.upstreamTemplateCheck([43]);
+    expect(result).toMatchObject({ ok: true, mutation: false, targetCount: 1, verifiedCount: 1, misalignedCount: 0 });
+  } finally {
+    server.stop(true);
+    if (previous === undefined) delete process.env.API2BUSINESS_TEST_TEMPLATE_DEFAULT_TOKEN;
+    else process.env.API2BUSINESS_TEST_TEMPLATE_DEFAULT_TOKEN = previous;
+  }
+});
+
+test('template check reports the first bounded rule mismatch without exposing other account fields', async () => {
+  const config = loadConfig(new URL('../config/api2business.example.yaml', import.meta.url).pathname);
+  const rules = config.operations.upstreamManagement.failoverRulesByPlatform.openai;
+  const actualRules = [{ ...rules[0], description: 'runtime override' }, ...rules.slice(1)];
+  const server = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: async () => Response.json({
+    ok: true,
+    rows: [{ id: 44, platform: 'openai', base_url: 'https://api.example.test', pool_mode: false, temp_enabled: true, temp_rules: actualRules }],
+  }) });
+  const previous = process.env.API2BUSINESS_TEST_TEMPLATE_DIFF_TOKEN;
+  process.env.API2BUSINESS_TEST_TEMPLATE_DIFF_TOKEN = 'fixture';
+  try {
+    const client = new AdminHttpClient(config, { mode: 'http', baseUrl: server.url.href, adminToken: { envKey: 'API2BUSINESS_TEST_TEMPLATE_DIFF_TOKEN' } });
+    const result = await client.upstreamTemplateCheck([44]);
+    expect(result).toMatchObject({
+      ok: false,
+      misalignedCount: 1,
+      misaligned: [{ accountId: 44, rulesAligned: false, ruleDifference: { index: 0, actual: { description: 'runtime override' } } }],
+    });
+  } finally {
+    server.stop(true);
+    if (previous === undefined) delete process.env.API2BUSINESS_TEST_TEMPLATE_DIFF_TOKEN;
+    else process.env.API2BUSINESS_TEST_TEMPLATE_DIFF_TOKEN = previous;
+  }
+});
+
+test('template check ignores native runtime metadata outside the owning rule contract', async () => {
+  const config = loadConfig(new URL('../config/api2business.example.yaml', import.meta.url).pathname);
+  const rules = config.operations.upstreamManagement.failoverRulesByPlatform.openai;
+  const actualRules = [{ ...rules[0], scope: 'model' }, ...rules.slice(1)];
+  const server = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: async () => Response.json({
+    ok: true,
+    rows: [{ id: 45, platform: 'openai', base_url: 'https://api.example.test', pool_mode: false, temp_enabled: true, temp_rules: actualRules }],
+  }) });
+  const previous = process.env.API2BUSINESS_TEST_TEMPLATE_METADATA_TOKEN;
+  process.env.API2BUSINESS_TEST_TEMPLATE_METADATA_TOKEN = 'fixture';
+  try {
+    const client = new AdminHttpClient(config, { mode: 'http', baseUrl: server.url.href, adminToken: { envKey: 'API2BUSINESS_TEST_TEMPLATE_METADATA_TOKEN' } });
+    const result = await client.upstreamTemplateCheck([45]);
+    expect(result).toMatchObject({ ok: true, verifiedCount: 1, misalignedCount: 0 });
+  } finally {
+    server.stop(true);
+    if (previous === undefined) delete process.env.API2BUSINESS_TEST_TEMPLATE_METADATA_TOKEN;
+    else process.env.API2BUSINESS_TEST_TEMPLATE_METADATA_TOKEN = previous;
+  }
+});
