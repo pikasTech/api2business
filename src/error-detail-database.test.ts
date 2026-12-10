@@ -147,6 +147,22 @@ test("response evidence is bounded and redacts credentials", () => {
   expect(String((row.responseEvidence as Record<string, unknown>).summary).length).toBeLessThanOrEqual(512);
 });
 
+test("structured request rejection evidence takes precedence over the forward event", () => {
+  const row = projectErrorDetailRow({
+    id: 10,
+    error_message: 'gpt-6.1-sol does not support reasoning effort "none"; use low, medium, high, xhigh or max',
+    error_body: '{"error":{"message":"gpt-6.1-sol does not support reasoning effort \\"none\\"; use low, medium, high, xhigh or max","type":"invalid_request_error"}}',
+    system_log_text: "openai_chat_completions.forward_failed",
+    created_at: new Date("2026-12-10T02:55:30Z"),
+  }, "Asia/Shanghai");
+  expect(row.responseEvidence).toMatchObject({
+    available: true,
+    source: "errorBody",
+    systemEvent: "openai_chat_completions.forward_failed",
+  });
+  expect(String((row.responseEvidence as Record<string, unknown>).summary)).toContain("reasoning effort");
+});
+
 test("probe key rows are flagged and not customer visible", () => {
   const probeRow = projectErrorDetailRow({
     id: 5,
