@@ -44,6 +44,13 @@ selected_errors AS MATERIALIZED (
     o.requested_model,
     o.model,
     a.name AS account_name,
+    EXISTS (
+      SELECT 1
+      FROM api_keys error_key
+      JOIN users error_owner ON error_owner.id = error_key.user_id
+      WHERE error_key.id = o.api_key_id
+        AND LOWER(COALESCE(error_owner.role, '')) = 'admin'
+    ) AS internal_identity,
     COALESCE(o.request_id, 'error:' || o.id::text) AS request_key
   FROM ops_error_logs o
   LEFT JOIN target_accounts a ON a.id = o.account_id
@@ -140,6 +147,7 @@ request_facts AS (
   SELECT
     request_key,
     BOOL_OR(recovered) AS recovered,
+    BOOL_OR(internal_identity) AS internal_identity,
     BOOL_OR(stream) AS stream,
     MIN(created_at) AS first_at,
     MAX(created_at) AS last_at,
@@ -155,24 +163,24 @@ request_facts AS (
 dimension_rows AS (
   SELECT 'account'::text AS dimension, COALESCE(account_id::text, '-') AS key,
     account_name AS label, COUNT(*)::int AS requests,
-    COUNT(*) FILTER (WHERE NOT recovered)::int AS customer_visible,
+    COUNT(*) FILTER (WHERE NOT recovered AND NOT internal_identity)::int AS customer_visible,
     COUNT(*) FILTER (WHERE recovered)::int AS recovered
   FROM request_facts GROUP BY account_id, account_name
   UNION ALL
   SELECT 'status', status_code::text, status_code::text, COUNT(*)::int,
-    COUNT(*) FILTER (WHERE NOT recovered)::int, COUNT(*) FILTER (WHERE recovered)::int
+    COUNT(*) FILTER (WHERE NOT recovered AND NOT internal_identity)::int, COUNT(*) FILTER (WHERE recovered)::int
   FROM request_facts GROUP BY status_code
   UNION ALL
   SELECT 'phase', error_phase, error_phase, COUNT(*)::int,
-    COUNT(*) FILTER (WHERE NOT recovered)::int, COUNT(*) FILTER (WHERE recovered)::int
+    COUNT(*) FILTER (WHERE NOT recovered AND NOT internal_identity)::int, COUNT(*) FILTER (WHERE recovered)::int
   FROM request_facts GROUP BY error_phase
   UNION ALL
   SELECT 'family', error_family, error_family, COUNT(*)::int,
-    COUNT(*) FILTER (WHERE NOT recovered)::int, COUNT(*) FILTER (WHERE recovered)::int
+    COUNT(*) FILTER (WHERE NOT recovered AND NOT internal_identity)::int, COUNT(*) FILTER (WHERE recovered)::int
   FROM request_facts GROUP BY error_family
   UNION ALL
   SELECT 'model', model, model, COUNT(*)::int,
-    COUNT(*) FILTER (WHERE NOT recovered)::int, COUNT(*) FILTER (WHERE recovered)::int
+    COUNT(*) FILTER (WHERE NOT recovered AND NOT internal_identity)::int, COUNT(*) FILTER (WHERE recovered)::int
   FROM request_facts GROUP BY model
 ),
 ranked_dimensions AS (
@@ -184,7 +192,7 @@ ranked_dimensions AS (
 SELECT
   (SELECT COUNT(*)::int FROM selected_errors) AS sampled_error_rows,
   (SELECT COUNT(*)::int FROM request_facts) AS distinct_requests,
-  (SELECT COUNT(*) FILTER (WHERE NOT recovered)::int FROM request_facts) AS customer_visible_requests,
+  (SELECT COUNT(*) FILTER (WHERE NOT recovered AND NOT internal_identity)::int FROM request_facts) AS customer_visible_requests,
   (SELECT COUNT(*) FILTER (WHERE recovered)::int FROM request_facts) AS recovered_requests,
   (SELECT COUNT(*) FILTER (WHERE stream)::int FROM request_facts) AS stream_requests,
   (SELECT MIN(first_at) FROM request_facts) AS first_at,

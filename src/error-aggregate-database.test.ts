@@ -16,6 +16,9 @@ test("error aggregate is one bounded database query with recovered request detec
   expect(errorAggregateQuery).toContain("request_group.id = o.group_id");
   expect(errorAggregateQuery).toContain("api2business-probe-%");
   expect(errorAggregateQuery).toContain("probe.id = o.api_key_id");
+  expect(errorAggregateQuery).toContain("LOWER(COALESCE(error_owner.role, '')) = 'admin'");
+  expect(errorAggregateQuery).toContain("BOOL_OR(internal_identity) AS internal_identity");
+  expect(errorAggregateQuery).toContain("NOT recovered AND NOT internal_identity");
   expect(errorAggregateQuery).not.toContain("account_groups");
   expect(errorAggregateQuery).not.toContain("o.*");
   expect(errorAggregateQuery).toContain("e.status_code IN (502, 503, 504, 524)");
