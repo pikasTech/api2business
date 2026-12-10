@@ -81,6 +81,10 @@ test("error diagnosis projection exposes bounded facts without raw payloads", ()
   expect(JSON.stringify(projected)).not.toContain("errorMessage");
 });
 
+test("error diagnosis chain respects internal identities in customer visibility", () => {
+  expect(errorDiagnoseQuery).toContain("'customerVisible', NOT recovered AND NOT internal_identity,");
+});
+
 test("error diagnosis classifies OpenCode Free lane locks before generic 429s", () => {
   const projected = projectErrorDiagnoseRow({
     sampled_error_rows: 1,

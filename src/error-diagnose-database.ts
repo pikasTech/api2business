@@ -397,7 +397,7 @@ SELECT
       'failoverTriggered', failover_triggered,
       'failoverAborted', failover_aborted,
       'recovered', recovered,
-      'customerVisible', NOT recovered,
+      'customerVisible', NOT recovered AND NOT internal_identity,
       'finalStatusCode', final_status_code,
       'finalSignature', final_signature,
       'attempts', attempts
