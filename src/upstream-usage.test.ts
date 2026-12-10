@@ -585,12 +585,114 @@ test("falls back to CommandCode billing endpoints when usage summary has no quot
     remainingPercent: null,
     unit: "credits",
     status: "low",
-    complete: false,
-    missingReason: "upstream-monthly-limit-or-percent-missing",
+    complete: true,
+    missingReason: null,
   });
   expect(result.lowQuotaWarnings).toHaveLength(1);
+  expect(result.window.complete).toBe(true);
+  expect(result.warning).toBeNull();
+});
+
+test("parses CommandCode camel-case window limits with monthly credits", async () => {
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.endsWith("/provider/v1/usage?days=1")) return new Response("not found", { status: 404 });
+    if (url.endsWith("/alpha/usage/summary")) return new Response(JSON.stringify({ totalMonthlyCredits: 200, totalCredits: 80 }), { status: 200 });
+    if (url.endsWith("/alpha/billing/credits")) {
+      return new Response(JSON.stringify({
+        credits: { belowThreshold: false, creditThreshold: 10, monthlyCredits: 30, freeCredits: 10, purchasedCredits: 20 },
+        windowLimits: {
+          limited: true,
+          exceeded: false,
+          fiveHour: { used: 4, cap: 20, exceeded: false, resetAt: "2026-11-08T09:00:00Z" },
+          weekly: { used: 25, cap: 50, exceeded: false, resetAt: "2026-11-10T09:00:00Z" },
+        },
+      }), { status: 200 });
+    }
+    return new Response("not found", { status: 404 });
+  }) as typeof fetch;
+
+  const result = await queryUpstreamUsage({
+    id: 1580,
+    name: "645275593@qq.com",
+    baseUrl: "https://api.commandcode.ai/provider/v1",
+    apiKey: "sk-test-secret-value",
+  }, { timeoutMs: 100, days: 1, lowQuotaRemainingPercent: 20 });
+
+  expect(result.ok).toBe(true);
+  expect(result.provider).toBe("command-code");
+  expect(result.quotaWindows.find((window) => window.window === "five_hour")).toMatchObject({
+    remainingPercent: 80, resetAt: "2026-11-08T09:00:00.000Z", complete: true,
+  });
+  expect(result.quotaWindows.find((window) => window.window === "weekly")).toMatchObject({
+    remainingPercent: 50, resetAt: "2026-11-10T09:00:00.000Z", complete: true,
+  });
+  expect(result.quotaWindows.find((window) => window.window === "monthly")).toMatchObject({
+    remaining: 30, remainingPercent: null, unit: "credits", complete: true,
+    missingReason: null,
+  });
+  expect(result.window.complete).toBe(true);
+  expect(result.warning).toBeNull();
+});
+
+test("uses CommandCode monthly credits when other window objects are explicitly null", async () => {
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.endsWith("/provider/v1/usage?days=1")) return new Response("not found", { status: 404 });
+    if (url.endsWith("/alpha/usage/summary")) return new Response(JSON.stringify({ totalMonthlyCredits: 100, totalCredits: 10 }), { status: 200 });
+    if (url.endsWith("/alpha/billing/credits")) {
+      return new Response(JSON.stringify({
+        credits: { belowThreshold: true, monthlyCredits: 0.25, freeCredits: 0.1, purchasedCredits: 0.15 },
+        windowLimits: { limited: false, exceeded: null, fiveHour: null, weekly: null },
+      }), { status: 200 });
+    }
+    return new Response("not found", { status: 404 });
+  }) as typeof fetch;
+
+  const result = await queryUpstreamUsage({
+    id: 1580,
+    name: "645275593@qq.com",
+    baseUrl: "https://api.commandcode.ai/provider/v1",
+    apiKey: "sk-test-secret-value",
+  }, { timeoutMs: 100, days: 1, lowQuotaRemainingPercent: 20 });
+
+  expect(result.ok).toBe(true);
+  expect(result.provider).toBe("command-code");
+  expect(result.quotaWindows.find((window) => window.window === "five_hour")?.complete).toBe(false);
+  expect(result.quotaWindows.find((window) => window.window === "weekly")?.complete).toBe(false);
+  expect(result.quotaWindows.find((window) => window.window === "monthly")).toMatchObject({
+    remaining: 0.25, unit: "credits", complete: true, status: "low", missingReason: null,
+  });
   expect(result.window.complete).toBe(false);
-  expect(result.warning).toContain("monthly");
+  expect(result.warning).toContain("five_hour");
+  expect(result.warning).toContain("weekly");
+});
+
+test("marks zero CommandCode monthly credits as low even belowThreshold is false", async () => {
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.endsWith("/provider/v1/usage?days=1")) return new Response("not found", { status: 404 });
+    if (url.endsWith("/alpha/usage/summary")) return new Response(JSON.stringify({ totalMonthlyCredits: 100, totalCredits: 100 }), { status: 200 });
+    if (url.endsWith("/alpha/billing/credits")) {
+      return new Response(JSON.stringify({
+        credits: { belowThreshold: false, monthlyCredits: 0 },
+        windowLimits: { limited: false, exceeded: null, fiveHour: null, weekly: null },
+      }), { status: 200 });
+    }
+    return new Response("not found", { status: 404 });
+  }) as typeof fetch;
+
+  const result = await queryUpstreamUsage({
+    id: 1556,
+    name: "command-code",
+    baseUrl: "https://api.commandcode.ai/provider/v1",
+    apiKey: "sk-test-secret-value",
+  }, { timeoutMs: 100, days: 1, lowQuotaRemainingPercent: 20 });
+
+  expect(result.ok).toBe(true);
+  expect(result.quotaWindows.find((window) => window.window === "monthly")).toMatchObject({
+    remaining: 0, unit: "credits", complete: true, status: "low",
+  });
 });
 
 test("warns when CommandCode weekly usage exceeds its cap", async () => {
@@ -662,6 +764,34 @@ test("redacts API keys from upstream failures", async () => {
   expect(result.ok).toBe(false);
   expect(result.error).toContain("[REDACTED]");
   expect(result.error).not.toContain("sk-live-secret-value");
+});
+
+test("reports upstream response shape as paths and types without leaking values", async () => {
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.endsWith("/v1/usage?days=1")) return new Response("not found", { status: 404 });
+    if (url.endsWith("/alpha/usage/summary")) return new Response(JSON.stringify({ totalCredits: 12 }), { status: 200 });
+    if (url.endsWith("/alpha/billing/credits")) {
+      return new Response(JSON.stringify({
+        credits: { secretValue: "sk-should-not-leak" },
+        windowLimits: { limited: true, fiveHour: null, weekly: { secretValue: "sk-should-not-leak" } },
+      }), { status: 200 });
+    }
+    if (url.endsWith("/alpha/billing/subscriptions")) return new Response(JSON.stringify({ data: [] }), { status: 200 });
+    return new Response("not found", { status: 404 });
+  }) as typeof fetch;
+
+  const result = await queryUpstreamUsage({
+    id: 1580,
+    name: "command-code",
+    baseUrl: "https://api.commandcode.ai/provider/v1",
+    apiKey: "sk-test-secret-value",
+  }, { timeoutMs: 100, days: 1 });
+  expect(result.ok).toBe(false);
+  expect(result.error).toContain("windowLimits.fiveHour:null");
+  expect(result.error).toContain("windowLimits.weekly.secretValue:string");
+  expect(result.error).toContain("data[]:array(0)");
+  expect(result.error).not.toContain("sk-should-not-leak");
 });
 
 test("returns visible timeout failures", async () => {

@@ -851,6 +851,96 @@ export function emitUsageCache(value: Record<string, unknown>): void {
   if (rows.length > 12) console.log(`omittedRows=${rows.length - 12}`);
 }
 
+const usageCacheSummaryRowLimit = 100;
+
+function quotaWindowSummary(row: Record<string, unknown>): Record<string, unknown>[] {
+  const windows = Array.isArray(row.quotaWindows) ? row.quotaWindows : [];
+  return windows.map(record).filter((window): window is Record<string, unknown> => window !== null).map((window) => ({
+    window: window.window,
+    remainingPercent: window.remainingPercent ?? null,
+    resetAt: window.resetAt ?? null,
+    observedAt: window.observedAt ?? null,
+    complete: window.complete === true,
+  }));
+}
+
+function quotaCoverage(rows: Record<string, unknown>[], provider: "opencode-go" | "command-code"): Record<string, unknown> | null {
+  const matches = rows.filter((row) => row.provider === provider);
+  if (matches.length === 0) return null;
+  const windows = (["five_hour", "weekly", "monthly"] as const).map((name) => {
+    const observations = matches.flatMap((row) => quotaWindowSummary(row)).filter((window) => window.window === name && window.complete === true);
+    const remaining = observations.map((window) => window.remainingPercent).filter((value): value is number => typeof value === "number");
+    const resets = observations.map((window) => window.resetAt).filter((value): value is string => typeof value === "string");
+    return {
+      window: name,
+      observed: observations.length,
+      unknown: matches.length - observations.length,
+      remainingPercentSum: remaining.length ? remaining.reduce((sum, value) => sum + value, 0) : null,
+      minimumRemainingPercent: remaining.length ? Math.min(...remaining) : null,
+      earliestResetAt: resets.length ? resets.sort()[0] : null,
+    };
+  });
+  return {
+    provider,
+    accountCount: matches.length,
+    schedulableAccountCount: matches.filter((row) => row.schedulable === true).length,
+    attemptedCount: matches.filter((row) => row.ok === true || typeof row.attemptError === "string").length,
+    succeededCount: matches.filter((row) => row.ok === true).length,
+    failedCount: matches.filter((row) => row.ok !== true).length,
+    windows,
+  };
+}
+
+export function summarizeUsageCache(value: Record<string, unknown>): Record<string, unknown> {
+  const rows = (Array.isArray(value.results) ? value.results : []).filter((row): row is Record<string, unknown> => row !== null && typeof row === "object");
+  const attempts = new Map<number, Record<string, unknown>>();
+  for (const raw of Array.isArray(value.lastAttemptResults) ? value.lastAttemptResults : []) {
+    const attempt = record(raw);
+    const accountId = Number(attempt?.accountId);
+    if (attempt && Number.isSafeInteger(accountId) && accountId > 0) attempts.set(accountId, attempt);
+  }
+  const projected = rows.map((row) => {
+    const accountId = Number(row.accountId);
+    const attempt = attempts.get(accountId);
+    return {
+      accountId: Number.isSafeInteger(accountId) && accountId > 0 ? accountId : null,
+      accountName: row.accountName ?? null,
+      provider: row.provider ?? "unknown",
+      walletKey: row.walletKey ?? null,
+      status: row.status ?? null,
+      schedulable: row.schedulable ?? null,
+      ok: row.ok === true,
+      error: row.error ?? null,
+      quota: row.quota ?? null,
+      quotaWindows: quotaWindowSummary(row),
+      walletBalance: row.walletBalance ?? null,
+      queriedAt: row.queriedAt ?? null,
+      lowQuotaWarnings: Array.isArray(row.lowQuotaWarnings) ? row.lowQuotaWarnings : [],
+      attemptOk: attempt?.ok ?? null,
+      attemptError: attempt?.error ?? null,
+      attemptQueriedAt: attempt?.queriedAt ?? null,
+    };
+  });
+  const displayed = projected.slice(0, usageCacheSummaryRowLimit);
+  const cachedAt = (Array.isArray(value.cachedAt) ? value.cachedAt : []).filter((item) => typeof item === "string");
+  const successfulAt = (Array.isArray(value.lastSuccessfulAt) ? value.lastSuccessfulAt : []).filter((item) => typeof item === "string");
+  return {
+    ok: value.ok,
+    source: "usage-cache",
+    cacheOnly: true,
+    cachedAt: cachedAt.slice(0, 10),
+    lastSuccessfulAt: successfulAt.slice(0, 10),
+    accountCount: rows.length,
+    succeededCount: rows.filter((row) => row.ok === true).length,
+    failedCount: rows.filter((row) => row.ok !== true).length,
+    schedulableCount: rows.filter((row) => row.schedulable === true).length,
+    providerCoverage: (["opencode-go", "command-code"] as const).map((provider) => quotaCoverage(rows, provider)).filter((item) => item !== null),
+    accounts: displayed,
+    omittedAccountCount: Math.max(0, projected.length - displayed.length),
+    disclosure: "摘要只读缓存；完整原始结果使用 --json 且不要追加 --summary。未知窗口保持 null，不填零。",
+  };
+}
+
 export function summarizeWorkflowStatus(value: Record<string, unknown>): Record<string, unknown> {
   const result = record(value.result);
   const summary: Record<string, unknown> = {
@@ -1811,8 +1901,8 @@ export async function runCli(args: string[]): Promise<void> {
       throw new Error("--refresh/--cache-only 只适用于 upstream-scheduling-v2 snapshot");
     }
     const summaryCommand = parsed.command.join(" ");
-    if (parsed.summary && !(parsed.command[0] === "upstream-scheduling-v2" && parsed.command[1] === "snapshot") && summaryCommand !== "scores rank" && summaryCommand !== "upstreams status") {
-      throw new Error("--summary 只适用于 upstream-scheduling-v2 snapshot、scores rank 或 upstreams status");
+    if (parsed.summary && !(parsed.command[0] === "upstream-scheduling-v2" && parsed.command[1] === "snapshot") && summaryCommand !== "scores rank" && summaryCommand !== "upstreams status" && summaryCommand !== "upstreams usage-cache") {
+      throw new Error("--summary 只适用于 upstream-scheduling-v2 snapshot、scores rank、upstreams usage-cache 或 upstreams status");
     }
     if (parsed.command.join(" ") === "observability configure") {
       if (!parsed.file) throw new Error("observability configure requires --file");
@@ -1914,6 +2004,7 @@ export async function runCli(args: string[]): Promise<void> {
     else if (parsed.command.join(" ") === "accounts oauth-economics") emitOAuthEconomics(output, parsed.json);
     else if (parsed.command.join(" ") === "profit daily") emitDailyProfit(output, parsed.json);
     else if (parsed.command.join(" ") === "upstreams recharge-candidates") emitRechargeCandidates(output, parsed.json);
+    else if (parsed.command.join(" ") === "upstreams usage-cache" && parsed.summary) emit(summarizeUsageCache(output), parsed.json);
     else if (parsed.command.join(" ") === "upstreams usage-cache" && !parsed.json) emitUsageCache(output);
     else if (parsed.command[0] === "accounts" && parsed.command[1] === "lifecycle" && !parsed.json) emit(bindRuntimeCommands(summarizeLifecycleResponse(output), target.mode === "http" ? target.baseUrl : "") as Record<string, unknown>, false);
     else if (parsed.command.join(" ") === "reads query" && !parsed.json) emitReadQuery(output);
