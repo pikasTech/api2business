@@ -31,6 +31,7 @@ test("error diagnosis uses one bounded query for signatures and failover chains"
   expect(errorDiagnoseQuery).toContain("probe.id = o.api_key_id");
   expect(errorDiagnoseQuery).toContain("LOWER(COALESCE(error_owner.role, '')) = 'admin'");
   expect(errorDiagnoseQuery).toContain("BOOL_OR(internal_identity) AS internal_identity");
+  expect(errorDiagnoseQuery).toContain("e.recovered,\n    e.internal_identity,");
   expect(errorDiagnoseQuery).toContain("NOT recovered AND NOT internal_identity");
   expect(errorDiagnoseQuery).not.toContain("account_groups");
   expect(errorDiagnoseQuery).not.toContain("api_key_prefix");

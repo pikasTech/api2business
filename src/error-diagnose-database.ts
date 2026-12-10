@@ -295,6 +295,7 @@ request_chains AS (
     LEAST(e.first_at, COALESCE(f.first_at, e.first_at)) AS first_at,
     GREATEST(e.last_at, COALESCE(f.last_at, e.last_at)) AS last_at,
     e.recovered,
+    e.internal_identity,
     JSONB_ARRAY_LENGTH(COALESCE(f.attempts, '[]'::jsonb) || e.attempts)::int AS attempt_count,
     (SELECT COUNT(DISTINCT attempt->>'accountId')::int
       FROM JSONB_ARRAY_ELEMENTS(COALESCE(f.attempts, '[]'::jsonb) || e.attempts) AS attempt
