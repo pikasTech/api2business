@@ -180,15 +180,16 @@ export function upstreamsUsageCacheHelp(): Record<string, unknown> {
   return {
     ok: true,
     command: "upstreams usage-cache",
-    usage: `${entry} --config <owning-YAML> upstreams usage-cache [--accounts <id-or-range,...>] --over-api <absolute-http(s)-URL> [--json]`,
+    usage: `${entry} --config <owning-YAML> upstreams usage-cache [--accounts <id-or-range,...>] [--summary] --over-api <absolute-http(s)-URL> [--json]`,
     options: {
       "--config": configOption,
       "--accounts": "可选；正整数账号 ID、逗号列表或范围；省略时读取全部既有额度缓存行",
+      "--summary": "可选；与 --json 合用时返回最多 100 个账号的有界缓存摘要，展开 OpenCode Go 与 CommandCode 三窗口覆盖；不改变完整默认输出",
       "--over-api": overApiOption,
       "--json": jsonOption,
     },
     behavior: "只读读取最近一次持久化额度缓存，不探测供应商、不充值、不恢复账号或修改调度。",
-    verification: "核对 cachedAt、lastSuccessfulAt、results 行数及账号覆盖；缺失窗口写 unknown，不把缓存值当作本轮供应商探活成功。",
+    verification: "核对 cachedAt、lastSuccessfulAt、账号覆盖及 attempt 结果；缺失窗口保持 unknown，不把缓存值当作本轮供应商探活成功。",
   };
 }
 

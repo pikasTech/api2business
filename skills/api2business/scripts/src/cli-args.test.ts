@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { assertErrorsQueryBounds, assertObservabilityWindowPair, assertObservationWindow, assertSchedulingRuntimeQuery, emitUsageCache, isRootHelpRequest, normalizeCliArgs, parseArgs, poolQualityScope, priorityHistoryDiagnostics, readSecretLine, selectPriorityHistory, summarizeWorkflowStatus } from "./cli";
+import { assertErrorsQueryBounds, assertObservabilityWindowPair, assertObservationWindow, assertSchedulingRuntimeQuery, emitUsageCache, isRootHelpRequest, normalizeCliArgs, parseArgs, poolQualityScope, priorityHistoryDiagnostics, readSecretLine, selectPriorityHistory, summarizeUsageCache, summarizeWorkflowStatus } from "./cli";
 import { errorsCooldownsHelp, operationHelp, priorityHistoryHelp, rechargeCandidatesHelp, upstreamsUsageCacheHelp, upstreamsUsageHelp, upstreamWriteHelp } from "./operation-help";
 import { summarizeUpstreamSchedulingSnapshot } from "./upstream-scheduling-snapshot-summary";
 import { webProbeElementArgs } from "./web-screenshot";
@@ -61,6 +61,45 @@ test("usage cache human output is bounded and keeps row evidence", () => {
   expect(lines).toHaveLength(16);
   expect(lines[15]).toContain("omittedRows=3");
   expect(lines.join("\n")).not.toContain('{"accountId"');
+});
+
+test("usage cache summary preserves attempts and OpenCode/CommandCode quota coverage", () => {
+  const rows = Array.from({ length: 105 }, (_, index) => ({
+    accountId: index + 1,
+    accountName: `account-${index + 1}`,
+    provider: index < 80 ? "opencode-go" : "command-code",
+    walletKey: index < 80 ? "https://opencode.ai/zen/go" : "https://api.commandcode.ai/provider",
+    schedulable: true,
+    ok: true,
+    quotaWindows: [
+      { window: "five_hour", remainingPercent: 30 + index % 2, resetAt: "2026-12-10T05:00:00Z", complete: true },
+      { window: "weekly", remainingPercent: 45, resetAt: "2026-12-15T00:00:00Z", complete: true },
+      { window: "monthly", remainingPercent: 60, resetAt: "2027-01-01T00:00:00Z", complete: true },
+    ],
+    walletBalance: { observedAt: "2026-12-10T00:44:45.885Z", sourceAccountId: 1 },
+    queriedAt: "2026-12-10T00:45:00Z",
+    lowQuotaWarnings: [],
+  }));
+  const summary = summarizeUsageCache({
+    ok: true,
+    cachedAt: ["2026-12-10T00:45:00Z"],
+    lastSuccessfulAt: ["2026-12-10T00:44:45Z"],
+    results: rows,
+    lastAttemptResults: rows.map((row) => ({ accountId: row.accountId, ok: row.accountId !== 5,
+      error: row.accountId === 5 ? "HTTP 500" : null, queriedAt: row.queriedAt })),
+  });
+  expect(summary).toMatchObject({ source: "usage-cache", cacheOnly: true, accountCount: 105,
+    succeededCount: 105, failedCount: 0, schedulableCount: 105, omittedAccountCount: 5 });
+  expect(summary.accounts as unknown[]).toHaveLength(100);
+  const coverage = summary.providerCoverage as Array<Record<string, unknown>>;
+  expect(coverage.map((item) => [item.provider, item.accountCount])).toEqual([
+    ["opencode-go", 80], ["command-code", 25],
+  ]);
+  expect((coverage[0]?.windows as Array<Record<string, unknown>>)[0]).toMatchObject({
+    window: "five_hour", observed: 80, unknown: 0, minimumRemainingPercent: 30,
+  });
+  expect((summary.accounts as Array<Record<string, unknown>>)[4]).toMatchObject({ accountId: 5,
+    attemptOk: false, attemptError: "HTTP 500" });
 });
 
 test("CLI uses the repository config only when --config is omitted", () => {

@@ -142,18 +142,22 @@ function responseShape(payload: unknown): string {
   const walk = (value: unknown, prefix: string, depth: number): void => {
     if (fields.length >= 40 || depth > 4) return;
     if (Array.isArray(value)) {
-      fields.push(`${prefix}[]`);
+      fields.push(`${prefix}[]:array(${value.length})`);
       const first = value.find((item) => item !== null && item !== undefined);
       if (first !== undefined) walk(first, `${prefix}[]`, depth + 1);
       return;
     }
     const object = row(value);
-    if (!object) return;
+    if (!object) {
+      const type = value === null ? "null" : typeof value;
+      fields.push(`${prefix}:${type}`);
+      return;
+    }
     for (const [key, child] of Object.entries(object)) {
       if (fields.length >= 40) return;
       const path = prefix ? `${prefix}.${key}` : key;
-      fields.push(path);
       if (child && typeof child === "object") walk(child, path, depth + 1);
+      else fields.push(`${path}:${child === null ? "null" : typeof child}`);
     }
   };
   walk(payload, "", 0);
@@ -333,7 +337,7 @@ function parseSub2Api(target: UpstreamUsageTarget, payload: unknown, startedAt: 
 }
 
 const QUOTA_WINDOW_ALIASES: Record<QuotaWindowName, string[]> = {
-  five_hour: ["rolling", "five_hour", "fivehour", "5h", "5_hour", "five_hour_limit"],
+  five_hour: ["rolling", "five_hour", "fivehour", "5h", "5_hour", "five_hour_limit", "fiveHour"],
   weekly: ["weekly", "week", "7d", "seven_day", "seven_day_limit", "weekly_limit"],
   monthly: ["monthly", "month", "30d", "thirty_day", "monthly_limit"],
 };
@@ -397,7 +401,7 @@ function findWindowCandidate(payload: unknown, aliases: string[]): { value: Row;
       const candidate = row(value);
       if (candidate && aliasSet.has(canonicalKey(key))) return { value: candidate, container };
     }
-    for (const key of ["windows", "rate_limits", "usage_windows", "usage_limits", "limits"]) {
+    for (const key of ["windows", "rate_limits", "usage_windows", "usage_limits", "limits", "windowLimits"]) {
       const entries = Array.isArray(container[key]) ? container[key] : [];
       for (const entry of entries) {
         const candidate = row(entry);
@@ -456,7 +460,9 @@ function parseQuotaWindow(
     ?? (usedPercent !== null ? normalizedPercent(100 - usedPercent) : null)
     ?? (limit !== null && limit > 0 && remaining !== null ? normalizedPercent((remaining / limit) * 100) : null);
   const resetAt = timestampIso(value.reset_at ?? value.resets_at ?? value.resetAt ?? value.resetsAt);
-  const exceeded = value.exceeded;
+  const exceeded = value.exceeded ?? (window === "five_hour"
+    ? found.container.fiveHourExceeded ?? found.container.five_hour_exceeded
+    : window === "weekly" ? found.container.weeklyExceeded ?? found.container.weekly_exceeded : undefined);
   const status = firstString(value, ["status", "state"])
     ?? (typeof exceeded === "boolean" ? (exceeded ? "rate-limited" : "ok") : null);
   const unit = firstString(value, ["unit", "currency"]) ?? firstString(found.container, ["unit", "currency"]);
@@ -510,7 +516,12 @@ function parseProviderQuotaWindows(
     const credits = row(root?.credits) ?? row(data?.credits);
     const monthlyIndex = windows.findIndex((window) => window.window === "monthly");
     const monthlyCredits = firstNumber(credits, ["monthlyCredits", "monthly_credits"]);
-    if (!windows[monthlyIndex]?.complete && monthlyCredits !== null) {
+    const observedMonthly = windows[monthlyIndex];
+    const monthlyHasObservation = observedMonthly?.complete === true
+      && (observedMonthly.limit !== null || observedMonthly.used !== null
+        || observedMonthly.remaining !== null || observedMonthly.usedPercent !== null
+        || observedMonthly.remainingPercent !== null);
+    if (!monthlyHasObservation && monthlyCredits !== null) {
       const belowThreshold = credits?.belowThreshold;
       windows[monthlyIndex] = {
         window: "monthly",
@@ -523,9 +534,10 @@ function parseProviderQuotaWindows(
         resetAt: timestampIso(data?.currentPeriodEnd ?? root?.currentPeriodEnd),
         observedAt,
         source,
-        status: typeof belowThreshold === "boolean" ? (belowThreshold ? "low" : "ok") : null,
-        complete: false,
-        missingReason: "upstream-monthly-limit-or-percent-missing",
+        status: belowThreshold === true || monthlyCredits <= 0 ? "low"
+          : typeof belowThreshold === "boolean" ? "ok" : null,
+        complete: true,
+        missingReason: null,
       };
     }
     for (const item of windows) {
