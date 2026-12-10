@@ -1,0 +1,15 @@
+- 已完成 R326 两小时巡检，窗口为北京时间 `2026-12-10 22:39:28–2026-12-11 00:39:28`；覆盖两系统 SLO、真实客户错误、四作用域、余额与充值、消耗停滞、探活成本、OpenCode/CommandCode、QQ 和模板漂移。
+  - Sub2API 排除 Luna 后 2382 请求、成功率 `98.4047%`、TTFT P95 `12987.1ms`；Api2Business 580 请求、0 个 5xx、P95 `996.9ms`，覆盖 `7200/7200s`。
+  - 客户可见错误 5 条：3 条为账号 1499 的上游 400 请求形状问题，2 条为已写出响应的 502；精确模板 `216/216` 校验通过，无漂移。
+  - 四作用域 Codex `95.6/A`、Claude `98.8/A`、Grok `89.4/B`、DeepSeek `98.2/A`，均 ready/complete、reconciliation matched；优先级变更/验证分别为 `12/12`、`4/4`、`4/4`、`0/0`。
+  - 今日用户用量截至北京时间 `2026-12-11 01:10:44`：40 个去重活跃用户、7377 条去重请求、输入 125109004 token、输出 4016820 token、API 用量 `$888.4823779852`。
+  - 探活成本评估日 2026-12-10 完整覆盖 100%，`¥5.592163 > ¥5` 日预算、低于 `¥7.118338` 趋势阈值；报告已列三项不可直接相加的优化建议。
+  - OpenCode 12 个目标账号：5 小时合计 1200%、周合计 1159%、月合计 1%，月度低额度 12/12；CommandCode 6 个账号，5 小时和周各 2/6 可读、4/6 unknown，月度状态 6/6 可读但百分比 unknown。
+- 已完成 Api2Business 诊断投影修复：`customerVisible` 增加 `NOT internal_identity`；定向测试 7/7、类型检查、deploy validate、diff check 通过。
+  - 提交 `1ed32c4df0cbe886a3f6b8134c8690bc135b8e46` 并推送 master；从该提交树替换唯一 L1 API/worker，`deploy:verify` 12/12 通过，生产 `/health` 与 Web HTTP 200。
+  - 管理员测试链发布后为 `customerVisible=false`，聚合与 chain 口径一致；未修改路由、评分、余额或用户账务。
+- 报告已落入 `/root/api2business/docs/records/20261210-patrol-r326/`：`email.md` 6686 bytes、sha256 `2d824faa84de56b6cbdd059070ac24d3f27f310f9629c42a1428caf52aa6f39a`；`conclusion.md` sha256 `2666dae368b64bb5fbbcec8cb3579a770c44830208dc4b4e45576175dc758c57`。
+- 邮件 `email_b63a8eb65984425bbd997a3922bc854e` 自发自收默认收件人成功：SMTP 250 accepted、deliveryStage received，smtpSent/sentVerified/mimeVerified/receiveVerified 均 true，MIME 37289 bytes、0 附件。
+  - 独立 `email verify` 复核一致；收件箱搜索到同一主题，receivedMessageId `<tencent_92A7881732E648B48C45B6CE2E2CDB060006@qq.com>`。
+- 本轮 TaskTree 写入阻碍已确认：owner receipt bind 返回 `owner_session_not_found`，replacement dispatch 返回 `owner_replacement_blocked`（旧 owner 仍被视为可写）；门禁未被绕过。
+  - 因此本 Checkpoint 若成功，以当前 writer 事实为准；若不成功，不在证据文件或回复中伪造终态。

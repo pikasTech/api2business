@@ -1,0 +1,136 @@
+{
+  "round": "R326",
+  "window": {
+    "start": "2026-12-10T14:39:28Z",
+    "end": "2026-12-10T16:39:28Z",
+    "timezone": "Asia/Shanghai",
+    "display": "2026-12-10 22:39:28–2026-12-11 00:39:28"
+  },
+  "tasktree": {
+    "taskId": "tt_44768d47-cd96-4ce8-a4bb-9fe626d1d2cd",
+    "latestCheckpointId": "tc_86f639cc-8ac4-4cf3-b4bc-607e780a414d",
+    "progressAtCapture": 72,
+    "statusAtCapture": "in_progress"
+  },
+  "automaticTask": {
+    "jobId": "job_a79e75ca-8357-4780-b375-e43fc953a1ba",
+    "revision": 109,
+    "runId": "run_320b7c5f-8c99-4570-b9b0-4042c3f4524b",
+    "runner": "internal_code_session",
+    "provider": "deepseek",
+    "model": "deepseek-v4.1-flash",
+    "reasoning": "high"
+  },
+  "sub2api": {
+    "rawRequests": 2390,
+    "lunaExcluded": 8,
+    "requests": 2382,
+    "success": 2344,
+    "failure": 38,
+    "successRatePercent": 98.4047,
+    "ttftP95Ms": 12987.1,
+    "ttftMissing": 0,
+    "requestIdMissing": 0,
+    "customerVisibleErrors": 5
+  },
+  "api2business": {
+    "requests": 580,
+    "serverErrors5xx": 0,
+    "non5xxPercent": 100,
+    "p95Ms": 996.9,
+    "coverageSeconds": 7200,
+    "coverageWindowSeconds": 7200
+  },
+  "release": {
+    "commit": "1ed32c4df0cbe886a3f6b8134c8690bc135b8e46",
+    "deployVerifyPassed": 12,
+    "deployVerifyTotal": 12,
+    "apiHealth": "healthy",
+    "workerHealth": "healthy",
+    "healthHttpStatus": 200,
+    "webHttpStatus": 200,
+    "adminChainCustomerVisible": false
+  },
+  "scopes": {
+    "codex": {"status": "ready", "complete": true, "score": 95.6, "grade": "A", "changed": 12, "verified": 12},
+    "claude": {"status": "ready", "complete": true, "score": 98.8, "grade": "A", "changed": 4, "verified": 4},
+    "grok": {"status": "ready", "complete": true, "score": 89.4, "grade": "B", "changed": 4, "verified": 4},
+    "deepseek": {"status": "ready", "complete": true, "score": 98.2, "grade": "A", "changed": 0, "verified": 0}
+  },
+  "usageToday": {
+    "activeUsers": 40,
+    "requests": 7377,
+    "inputTokens": 125109004,
+    "outputTokens": 4016820,
+    "apiAmountUsd": 888.4823779852,
+    "queueDurationMs": 0.1,
+    "queryDurationMs": 63.1
+  },
+  "probeCost": {
+    "asOf": "2026-12-10T17:16:21.804Z",
+    "timezone": "Asia/Shanghai",
+    "evaluationDay": "2026-12-10",
+    "evaluationCostCny": 5.592163,
+    "evaluationCoveragePercent": 100,
+    "dailyBudgetCny": 5,
+    "baseline7dMedianCny": 4.745558979775,
+    "trendThresholdCny": 7.118338,
+    "overBudget": true,
+    "trendExceeded": false
+  },
+  "supply": {
+    "opencodeGo": {
+      "targetAccounts": 12,
+      "schedulableAccounts": 4,
+      "fiveHourObserved": 12,
+      "fiveHourRemainingPercentSum": 1200,
+      "weeklyObserved": 12,
+      "weeklyRemainingPercentSum": 1159,
+      "monthlyObserved": 12,
+      "monthlyRemainingPercentSum": 1,
+      "monthlyLowWarnings": 12
+    },
+    "commandCode": {
+      "targetAccounts": 6,
+      "schedulableAccounts": 6,
+      "fiveHourObserved": 2,
+      "fiveHourUnknown": 4,
+      "weeklyObserved": 2,
+      "weeklyUnknown": 4,
+      "monthlyObserved": 6,
+      "monthlyUnknown": 0
+    }
+  },
+  "chat": {"job": "bd5841b20e2a40548e4dea49b80285a4", "complete": true, "matched": 0, "coverageDegraded": false},
+  "templates": {"target": 216, "verified": 216, "misaligned": 0, "skipped": 0},
+  "recharge": {
+    "flowNode": {"balanceCny": 5.95947654, "recent24hCostCny": 1.699911765, "budgetCny": 4.6288600125, "suggestionCny": "8.00-12.00"},
+    "tryai": {"balanceCny": 0.0237571295, "recent24hCostCny": 0, "budgetCny": 0, "suggestionCny": "5.00-10.00", "confidence": "low"}
+  },
+  "email": {
+    "jobId": "email_b63a8eb65984425bbd997a3922bc854e",
+    "status": "succeeded",
+    "smtpOutcome": "accepted",
+    "smtpReplyCode": 250,
+    "deliveryStage": "received",
+    "smtpSent": true,
+    "sentVerified": true,
+    "mimeVerified": true,
+    "receiveVerified": true,
+    "attachmentCount": 0,
+    "inlineImageCount": 0,
+    "mimeBytes": 37289,
+    "messageId": "<179692316350.2905023.14682514966702323115@qq.com>",
+    "receivedMessageId": "<tencent_92A7881732E648B48C45B6CE2E2CDB060006@qq.com>",
+    "bodySha256": "2d824faa84de56b6cbdd059070ac24d3f27f310f9629c42a1428caf52aa6f39a"
+  },
+  "recordFiles": {
+    "emailSha256": "2d824faa84de56b6cbdd059070ac24d3f27f310f9629c42a1428caf52aa6f39a",
+    "conclusionSha256": "2666dae368b64bb5fbbcec8cb3579a770c44830208dc4b4e45576175dc758c57",
+    "evidenceSelfSha256BeforeReceipt": "2271ee3fc0cddf27fbb3e6c75b7686bd14ec3093da9540417f75a29753b89253"
+  },
+  "toolFriction": [
+    "OpenCode account list page does not expose quota windows; use usage-cache summary plus terminal usage workflow.",
+    "TaskTree owner receipt binding was rejected because the writer session was absent; replacement dispatch was blocked by the single-writer guard."
+  ]
+}
