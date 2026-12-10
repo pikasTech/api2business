@@ -49,6 +49,13 @@ selected_errors AS MATERIALIZED (
     o.upstream_error_message,
     o.upstream_error_detail,
     o.created_at,
+    EXISTS (
+      SELECT 1
+      FROM api_keys error_key
+      JOIN users error_owner ON error_owner.id = error_key.user_id
+      WHERE error_key.id = o.api_key_id
+        AND LOWER(COALESCE(error_owner.role, '')) = 'admin'
+    ) AS internal_identity,
     LOWER(
       COALESCE(o.error_message, '') || ' ' ||
       COALESCE(o.error_body, '') || ' ' ||
@@ -210,6 +217,7 @@ error_chains AS (
     MIN(created_at) AS first_at,
     MAX(created_at) AS last_at,
     BOOL_OR(recovered) AS recovered,
+    BOOL_OR(internal_identity) AS internal_identity,
     COUNT(*)::int AS attempt_count,
     COUNT(DISTINCT account_id)::int AS account_count,
     BOOL_OR(failover_event) AS failover_triggered,
@@ -308,7 +316,7 @@ signature_rows AS (
     signature,
     stable_phrase,
     COUNT(DISTINCT request_key)::int AS requests,
-    COUNT(DISTINCT request_key) FILTER (WHERE NOT recovered)::int AS customer_visible,
+    COUNT(DISTINCT request_key) FILTER (WHERE NOT recovered AND NOT internal_identity)::int AS customer_visible,
     COUNT(DISTINCT request_key) FILTER (WHERE recovered)::int AS recovered,
     COUNT(DISTINCT account_id)::int AS accounts
   FROM classified
@@ -336,7 +344,7 @@ routing_matrix AS (
     COUNT(*)::int AS attempts,
     COUNT(DISTINCT chain.request_key) FILTER (WHERE chain.failover_triggered)::int AS failover_triggered,
     COUNT(DISTINCT chain.request_key) FILTER (WHERE chain.recovered)::int AS recovered,
-    COUNT(DISTINCT chain.request_key) FILTER (WHERE NOT chain.recovered)::int AS customer_visible
+    COUNT(DISTINCT chain.request_key) FILTER (WHERE NOT chain.recovered AND NOT chain.internal_identity)::int AS customer_visible
   FROM request_chains chain
   CROSS JOIN LATERAL JSONB_ARRAY_ELEMENTS(chain.attempts) AS attempt
   WHERE NULLIF(attempt->>'accountId', '') IS NOT NULL
@@ -351,7 +359,7 @@ ranked_routing_matrix AS (
 SELECT
   (SELECT COUNT(*)::int FROM classified) AS sampled_error_rows,
   (SELECT COUNT(*)::int FROM request_chains) AS distinct_requests,
-  (SELECT COUNT(*) FILTER (WHERE NOT recovered)::int FROM request_chains)
+  (SELECT COUNT(*) FILTER (WHERE NOT recovered AND NOT internal_identity)::int FROM request_chains)
     AS customer_visible_requests,
   (SELECT COUNT(*) FILTER (WHERE recovered)::int FROM request_chains)
     AS recovered_requests,
