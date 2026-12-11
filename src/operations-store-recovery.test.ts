@@ -182,7 +182,9 @@ test("历史费率只展开窗口轮次与有界锚点轮次，不展开 30 天�
     expect(queryText).toContain("DISTINCT ON (wallet_key) sampled_at");
     expect(queryText).toContain("interval '4 days'");
     expect(queryText).toContain("interval '30 days'");
-    expect(queryText).toMatch(/WHERE s\.sampled_at<\? AND s\.sampled_at>=\?::timestamptz - interval '4 days'/);
+    // selected_rounds already bounds expansion; a second lower bound discards its
+    // older anchor rows and makes request-time valuation depend on display length.
+    expect(queryText).not.toMatch(/WHERE s\.sampled_at<\? AND s\.sampled_at>=/);
     expect(queryText).not.toContain("FROM api2business_upstream_quota_samples s,");
   } finally { await store.close(); }
 });

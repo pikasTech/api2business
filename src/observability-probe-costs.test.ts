@@ -136,7 +136,7 @@ test('partial days and missing rate evidence still produce a bounded verdict',()
 test('configured budget is evaluated without inventing a threshold',()=>{
   const budgeted={...config,observability:{...settings,probeCostDailyBudgetCny:5}} as AppConfig;
   const data=probeCostReport({days,accounts,groups,probeCosts:[
-    cost('2026-11-14',1,2,'gpt-probe',{records:1,historical_records:1,historical_cost_cny:6}),
+    cost('2026-11-13',1,2,'gpt-probe',{records:1,historical_records:1,historical_cost_cny:6}),
   ]},[],budgeted,{days:7,asOf:'2026-11-14T04:00:00.000Z',timezone:'Asia/Shanghai'});
   expect(data.budget).toMatchObject({dailyBudgetCny:5,overBudget:true,status:'exceeded'});
   expect(data.budget.recommendations.length).toBeGreaterThanOrEqual(3);
@@ -159,7 +159,18 @@ test('trend baseline uses the latest seven finished calendar days independently 
     expect(data.summary.baseline7dDays).toBe(7);
     expect(data.summary.baseline7dMedianCny).toBe(2);
     expect(data.budget.trendThresholdCny).toBe(3);
+    expect(data.budget).toMatchObject({evaluationDay:'2026-11-13',evaluationDayComplete:true,
+      evaluationCostCny:2,trendExceeded:false,status:'within'});
   }
+});
+
+test('a partial day alone cannot be judged against a full-day budget',()=>{
+  const budgeted={...config,observability:{...settings,probeCostDailyBudgetCny:5}} as AppConfig;
+  const data=probeCostReport({days,accounts,groups,probeCosts:[cost('2026-11-14',1,2,'gpt-probe',{
+    historical_cost_cny:100,
+  })]},[],budgeted,{days:1,asOf:'2026-11-14T04:00:00.000Z',timezone:'Asia/Shanghai'});
+  expect(data.days[0]?.knownCostCny).toBe(100);
+  expect(data.budget).toMatchObject({evaluationDay:null,overBudget:null,trendExceeded:null,status:'insufficient_data'});
 });
 
 test('missing cost in the latest baseline does not backfill from older days',()=>{
