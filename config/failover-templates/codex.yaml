@@ -3,6 +3,11 @@ kind: FailoverTemplate
 name: codex-upstream-failover
 platform: openai
 rules:
+- errorCode: 400
+  keywords:
+  - '<TITLE>Invalid URL</TITLE>'
+  durationMinutes: 3
+  description: 上游 CDN 返回 HTML Invalid URL 错误页时短暂冷却当前账号并切换；不匹配普通请求参数错误
 - errorCode: 404
   keywords:
   - not available for this group
