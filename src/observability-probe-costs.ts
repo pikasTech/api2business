@@ -211,7 +211,6 @@ export function probeCostReport(facts: Row, cache: Row[], config: AppConfig, opt
   const selectedDays = allDays.slice(-options.days);
   const selectedNames = new Set(selectedDays.map((day: Row) => day.day));
   const baselineDays = allDays.filter(day => day.endAt <= options.asOf).slice(-7);
-  const baselineNames = new Set(baselineDays.map((day: Row) => day.day));
 
   const baseRows = (facts.probeCosts ?? []).map((cost: Row): Row => {
     const account = accounts.get(Number(cost.account_id)) ?? {};
@@ -240,11 +239,11 @@ export function probeCostReport(facts: Row, cache: Row[], config: AppConfig, opt
       output_tokens: Number(cost.output_tokens ?? 0),
       cost: resolution,
     };
-  }).filter((base: Row) => selectedNames.has(base.day) || baselineNames.has(base.day));
+  });
 
   const selectedRows = baseRows.filter((base: Row) => selectedNames.has(base.day));
-  const dayReports = selectedDays.map(day => {
-    const rows = selectedRows.filter((base: Row) => base.day === day.day);
+  const costDays = allDays.map(day => {
+    const rows = baseRows.filter((base: Row) => base.day === day.day);
     const metrics = emptyMetrics();
     for (const base of rows) addCost(metrics, base, base.cost as CostResolution);
     return {
@@ -263,6 +262,7 @@ export function probeCostReport(facts: Row, cache: Row[], config: AppConfig, opt
       },
     };
   });
+  const dayReports = costDays.filter(day => selectedNames.has(day.day));
 
   const summaryMetrics = emptyMetrics();
   for (const base of selectedRows) addCost(summaryMetrics, base, base.cost as CostResolution);
@@ -295,8 +295,7 @@ export function probeCostReport(facts: Row, cache: Row[], config: AppConfig, opt
 
   // Judge the latest finished day. Today's bucket is partial, so comparing it with a
   // full-day budget would understate the cost; the partial day stays visible in days[].
-  const evaluation = [...dayReports].reverse().find(day => day.dayComplete && day.requests > 0)
-    ?? dayReports.at(-1) ?? null;
+  const evaluation = [...costDays].reverse().find(day => day.dayComplete && day.requests > 0) ?? null;
   const dailyBudgetCny = config.observability?.probeCostDailyBudgetCny ?? null;
   const trendFactor = config.observability?.probeCostTrendFactor ?? null;
   const evaluationCostCny = evaluation?.costCny ?? null;

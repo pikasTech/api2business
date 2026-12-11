@@ -593,7 +593,7 @@ export class OperationsStore {
         FROM api2business_upstream_quota_samples s
         JOIN selected_rounds USING (sampled_at),
           LATERAL jsonb_array_elements(s.account_cost_inputs) i
-        WHERE s.sampled_at<${end} AND s.sampled_at>=${start}::timestamptz - interval '4 days'
+        WHERE s.sampled_at<${end}
       ), raw_accounts AS MATERIALIZED (
         SELECT DISTINCT account_id FROM raw
       ), anchored AS MATERIALIZED (
