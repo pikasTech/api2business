@@ -1,0 +1,4 @@
+- R326 收口已完成：报告文件已通过 Api2Business PR `#96` 合入 `master`，merge commit 为 `befe54f`，远端临时分支已删除，记录未丢失。
+  - 完成 Checkpoint `tc_143a5625-97d4-4634-b790-e7126406c06e` 中的“若本 Checkpoint 成功”是写入前条件句；该 Checkpoint 已成功写入，后续以本条持久化事实为准。
+- 固定主工作区 `/root/apistate` 的工作树与 `origin/master` 一致；5 个记录文件的 SHA-256 与合并前一致，`git status` 干净。
+- 常驻看板已通过 `tc_2933f08f-b4d3-4294-8d01-732b953c8023` 恢复为 `in_progress`、`99%`，保留 R326 完成历史并供下一轮复用。
