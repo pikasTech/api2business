@@ -1,5 +1,5 @@
 import { expect,test } from 'bun:test';
-import { observationWindow,observationPath,slo,walletGovernance,costGovernance,observerCoverage,httpFailureSummary,costEvidenceStart } from './operational-observability';
+import { OperationalObservability,observationWindow,observationPath,slo,walletGovernance,costGovernance,observerCoverage,httpFailureSummary,costEvidenceStart } from './operational-observability';
 import { parseObservabilityConfig } from './observability-config';
 import { authoritativeUsageBalance } from './operations-store';
 import { compactObservation,checkObservability } from '../skills/api2business/scripts/src/observability';
@@ -13,6 +13,28 @@ const config={observability:settings,sub2api:{newApiCredentials:[{baseUrl:'https
 const at='2026-10-07T04:00:00.000Z';
 const account=(id:number,url='https://wallet.example')=>({id,base_url:url,active:true,type:'apikey',platform:'openai'});
 const cache=(id:number,remaining:number|null,sourceAt='2026-10-07T03:30:00.000Z')=>({account_id:id,queried_at:sourceAt,last_success_at:sourceAt,last_success_result:{ok:true,quota:{remaining,unit:'USD'},billingMultiplier:{value:0.5,observedAt:'2026-10-07T00:00:00.000Z'}},result:{ok:false}});
+test('probe display lengths share recent rate evidence and keep older evidence before its boundary',async()=>{
+ const boundary='2026-09-20T04:00:00.000Z';
+ const calls:Array<[string,string]>=[];
+ const queryRates:Array<Array<{at:string;rate_cny:number}>>=[];
+ const store={observedCostRates:async(start:string,end:string)=>{
+   calls.push([start,end]);
+   return [{account_id:1,at:start,rate_cny:end===at?2:100}];
+ },getUpstreamUsageCache:async()=>[]};
+ const reads={query:async(input:{parameters:unknown[]})=>{
+   queryRates.push(JSON.parse(String(input.parameters[2])));
+   return {rows:[{facts:{days:[],probeCosts:[]}}]};
+ }};
+ const service=new OperationalObservability({...config,monitor:{timezone:'Asia/Shanghai'}} as AppConfig,
+   store as unknown as ConstructorParameters<typeof OperationalObservability>[1],
+   reads as unknown as ConstructorParameters<typeof OperationalObservability>[2]);
+ for(const days of [1,7,8,14,30]) await service.probeCosts(days,at);
+ expect(calls.filter(([,end])=>end===at)).toEqual(Array.from({length:5},()=>[boundary,at]));
+ expect(queryRates.slice(0,4)).toEqual(Array.from({length:4},()=>[{account_id:1,at:boundary,rate_cny:2}]));
+ expect(calls.at(-1)?.[1]).toBe(boundary);
+ expect(queryRates.at(-1)?.map(rate=>rate.rate_cny)).toEqual([100,2]);
+ expect(queryRates.at(-1)?.[0]?.at! < boundary).toBe(true);
+});
 test('consumption-stall account facts preserve wallet association and balance freshness',()=>{
  const facts=parseConsumptionStallAccountFacts([
   {accountId:37,platform:'openai',status:'active',baseUrl:'https://alias.example',priority:300,groupIds:[2],modelMappingKeys:['gpt-5'],currentRecords:0,previousRecords:0,currentCostUsd:0,previousCostUsd:0,currentCostKnownRecords:0,previousCostKnownRecords:0},

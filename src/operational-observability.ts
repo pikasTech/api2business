@@ -270,7 +270,12 @@ export class OperationalObservability {
     const cached = this.probeCostCache.get(key);
     if (!refresh && cached && cached.expiresAt > Date.now()) return cached.payload;
     const queryStart = new Date(until - (days + 9) * 86_400_000).toISOString();
-    const rates = await this.store.observedCostRates(queryStart, asOf);
+    // Keep the seven complete days and their rate lookback identical for every
+    // display length. Older display rows must not change carried recent rates.
+    const recentEvidenceStart = new Date(until - (8 + 9) * 86_400_000).toISOString();
+    const recentRates = await this.store.observedCostRates(recentEvidenceStart, asOf);
+    const olderRates = days > 17 ? await this.store.observedCostRates(queryStart, recentEvidenceStart) : [];
+    const rates = [...olderRates,...recentRates];
     const query = await this.reads.query<Row>({ key:`observability.probe-costs:${days}:${asOf}`,
       kind:"observability.probe-costs",sql:probeCostSql,
       parameters:[queryStart,asOf,JSON.stringify(rates.map((rate:Row)=>({...rate,at:iso(rate.at)}))),this.config.monitor.timezone],
