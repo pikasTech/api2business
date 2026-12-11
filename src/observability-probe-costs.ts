@@ -210,7 +210,7 @@ export function probeCostReport(facts: Row, cache: Row[], config: AppConfig, opt
     && day.startAt < day.endAt && day.startAt < options.asOf));
   const selectedDays = allDays.slice(-options.days);
   const selectedNames = new Set(selectedDays.map((day: Row) => day.day));
-  const baselineDays = allDays.slice(Math.max(0, allDays.length - options.days - 7), Math.max(0, allDays.length - options.days));
+  const baselineDays = allDays.filter(day => day.endAt <= options.asOf).slice(-7);
   const baselineNames = new Set(baselineDays.map((day: Row) => day.day));
 
   const baseRows = (facts.probeCosts ?? []).map((cost: Row): Row => {

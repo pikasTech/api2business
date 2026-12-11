@@ -108,9 +108,9 @@ test('window distribution includes account, group, platform, model and upstream 
 });
 
 test('trend threshold from owning YAML produces more than three actionable savings suggestions',()=>{
-  const baselineDays=days.slice(-14,-7).map((day,index)=>cost(day.day,1,2,'gpt-probe',{records:1,historical_records:1,
+  const baselineDays=days.slice(-8,-2).map((day,index)=>cost(day.day,1,2,'gpt-probe',{records:1,historical_records:1,
     historical_cost_cny:1,first_at:`${day.day}T01:00:0${index}.000Z`}));
-  const data=report({probeCosts:[...baselineDays,cost('2026-11-14',1,2,'gpt-probe',{records:4,historical_records:4,historical_cost_cny:8})]});
+  const data=report({probeCosts:[...baselineDays,cost('2026-11-13',1,2,'gpt-probe',{records:4,historical_records:4,historical_cost_cny:8})]});
   expect(data.summary.baseline7dMedianCny).toBe(1);
   expect(data.budget).toMatchObject({trendFactor:1.5,trendThresholdCny:1.5,trendExceeded:true,status:'exceeded',dailyBudgetCny:null});
   expect(data.budget.recommendations.length).toBeGreaterThanOrEqual(3);
@@ -119,7 +119,7 @@ test('trend threshold from owning YAML produces more than three actionable savin
 });
 
 test('partial days and missing rate evidence still produce a bounded verdict',()=>{
-  const baselineDays=days.slice(-14,-7).map(day=>cost(day.day,1,2,'gpt-probe',{records:1,historical_records:1,
+  const baselineDays=days.slice(-8,-2).map(day=>cost(day.day,1,2,'gpt-probe',{records:1,historical_records:1,
     historical_cost_cny:1,first_at:`${day.day}T01:00:00.000Z`}));
   const budgeted={...config,observability:{...settings,probeCostDailyBudgetCny:5}} as AppConfig;
   const data=probeCostReport({days,accounts,groups,probeCosts:[...baselineDays,
@@ -147,4 +147,26 @@ test('probe cost settings require an explicit trend factor and nullable budget',
   expect(parseObservabilityConfig({...settings,probeCostDailyBudgetCny:12})).toMatchObject({probeCostDailyBudgetCny:12});
   expect(()=>parseObservabilityConfig({...settings,probeCostDailyBudgetCny:0})).toThrow();
   expect(()=>parseObservabilityConfig({...settings,probeCostTrendFactor:undefined})).toThrow();
+});
+
+test('trend baseline uses the latest seven finished calendar days independently of display length',()=>{
+  const probeCosts=days.map((day,index)=>cost(day.day,1,2,'gpt-probe',{
+    historical_cost_cny:index<6?100:index===13?1000:2,
+  }));
+  for(const displayDays of [1,7,8,14]){
+    const data=probeCostReport({days,accounts,groups,probeCosts},[],config,
+      {days:displayDays,asOf:'2026-11-14T04:00:00.000Z',timezone:'Asia/Shanghai'});
+    expect(data.summary.baseline7dDays).toBe(7);
+    expect(data.summary.baseline7dMedianCny).toBe(2);
+    expect(data.budget.trendThresholdCny).toBe(3);
+  }
+});
+
+test('missing cost in the latest baseline does not backfill from older days',()=>{
+  const probeCosts=days.map((day,index)=>cost(day.day,1,2,'gpt-probe',index===10
+    ?{historical_records:0,historical_cost_cny:0,billing_fields_missing_records:1}
+    :{historical_cost_cny:index<6?100:2}));
+  const data=report({probeCosts});
+  expect(data.summary.baseline7dDays).toBe(6);
+  expect(data.summary.baseline7dMedianCny).toBe(2);
 });
