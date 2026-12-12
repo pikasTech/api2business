@@ -1,0 +1,31 @@
+import { test, expect } from "bun:test";
+import { verifyScheduling, verifyRounds, summarizeUpstreamSchedulingSnapshot } from "./upstream-scheduling-snapshot-summary";
+
+const start = "2026-12-12T10:00:00Z";
+const row = { id: "a", trigger_type: "automatic", created_at: start, completed_at: start,
+  status: "applied", changed_count: 0, verified_count: 0 };
+const snapshot = { ok: true, scope: "good", cache: { complete: true, state: "refreshed" },
+  data: { complete: true, probeHealth: { state: "all-failed" }, priorityHistory: [row, row,
+    { ...row, id: "manual", trigger_type: "manual" }, { ...row, id: "old", execution_started_at: "2026-12-11T10:00:00Z" }] } };
+
+test("duplicates, manual and pre-release starts cannot complete observation", () => {
+  expect(verifyRounds(snapshot, Date.parse(start), 2)).toMatchObject({ ok: false, errors: ["insufficient-automatic-rounds"] });
+  expect(verifyRounds(snapshot, Date.parse(start), 1)).toMatchObject({ ok: true, probeHealth: { state: "all-failed" } });
+});
+
+test("missing verification counts and stale cache fail explicitly", () => {
+  const stale = { ...snapshot, cache: { ...snapshot.cache, state: "stale", error: "timeout" },
+    data: { ...snapshot.data, priorityHistory: [{ ...row, verified_count: null }] } };
+  expect(verifyRounds(stale, Date.parse(start), 1).errors).toEqual(["snapshot-incomplete-or-stale", "round-not-verified"]);
+  expect(summarizeUpstreamSchedulingSnapshot(stale)).toMatchObject({ cache: { error: "timeout" },
+    data: { probeHealth: { state: "all-failed" } } });
+});
+
+test("one failed domain does not discard successful domains", async () => {
+  const result = await verifyScheduling({
+    async upstreamSchedulingV2Scopes() { return {ok: true, scopes: ["bad","good"].map(name =>
+      ({name, enabled: true, features: {priorityAutomation: true}}))}; },
+    async upstreamSchedulingV2Snapshot(scope) { if (scope === "bad") throw new Error("timeout"); return snapshot; },
+  }, null, start, 1);
+  expect(result).toMatchObject({ok: false, results: [{scope: "bad", error: "timeout"}, {scope: "good", ok: true}]});
+});

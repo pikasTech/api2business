@@ -50,6 +50,7 @@ export function summarizeUpstreamSchedulingSnapshot(snapshot: Row): Row {
     eligibleGroupIds: snapshot.eligibleGroupIds,
     features: snapshot.features,
     data: {
+      probeHealth: data.probeHealth,
       status: data.status,
       complete: data.complete,
       refreshedAt: data.refreshedAt,
@@ -92,7 +93,64 @@ export function summarizeUpstreamSchedulingSnapshot(snapshot: Row): Row {
       },
     },
     reconciliation: snapshot.reconciliation,
-    cache: object(snapshot.cache) ? pick(object(snapshot.cache)!, ["state", "capturedAt", "ageMs", "ttlSeconds", "complete", "lastCompleteAt", "failedSections"]) : snapshot.cache,
+    cache: object(snapshot.cache) ? pick(object(snapshot.cache)!, ["state", "capturedAt", "ageMs", "ttlSeconds", "complete", "lastCompleteAt", "failedSections", "error"]) : snapshot.cache,
     valuesPrinted: snapshot.valuesPrinted,
   };
+}
+
+export function verifyRounds(snapshot: Row, since: number, required: number) {
+  const data = object(snapshot.data);
+  const cache = object(snapshot.cache);
+  const seen = new Set<unknown>();
+  const rounds = rows(data?.priorityHistory).filter(r => {
+    if (r.trigger_type !== "automatic" || !r.id || seen.has(r.id)
+      || !(Date.parse(String(r.execution_started_at ?? r.created_at)) >= since)) return false;
+    seen.add(r.id);
+    return true;
+  }).sort((a,b) => Date.parse(String(b.created_at)) - Date.parse(String(a.created_at)))
+    .slice(0, required).map(r => pick(r, ["id", "created_at", "completed_at", "status",
+      "changed_count", "verified_count", "failure_reason", "score_error", "automation_blocked_reasons"]));
+  const errors: string[] = [];
+  if (snapshot.ok !== true || data?.complete !== true || cache?.complete !== true
+    || cache.state !== "refreshed" || cache.error) errors.push("snapshot-incomplete-or-stale");
+  if (rounds.length < required) errors.push("insufficient-automatic-rounds");
+  if (rounds.some(r => r.status !== "applied" || !r.completed_at || r.failure_reason || r.score_error
+    || !Number.isSafeInteger(r.changed_count) || Number(r.changed_count) < 0
+    || r.changed_count !== r.verified_count)) errors.push("round-not-verified");
+  return { ok: !errors.length, errors, rounds, probeHealth: data?.probeHealth,
+    failedSections: cache?.failedSections, error: cache?.error ?? snapshot.error };
+}
+
+export async function verifyScheduling(client: {
+  upstreamSchedulingV2Scopes(): Promise<Row>;
+  upstreamSchedulingV2Snapshot(scope: string, refresh: boolean): Promise<Row>;
+}, scope: string | null, since: string | null, required: number) {
+  if (!since || !/(Z|[+-]\d\d:\d\d)$/u.test(since) || !Number.isFinite(Date.parse(since)))
+    throw new Error("--since 需要带时区的 ISO 发布时间");
+  if (!Number.isInteger(required) || required < 1 || required > 25) throw new Error("--rounds 需要 1–25");
+  const catalog = await client.upstreamSchedulingV2Scopes();
+  if (catalog.ok !== true) throw new Error(String(catalog.error ?? "作用域读取失败"));
+  const names = rows(catalog.scopes).filter(s => s.enabled === true && object(s.features)?.priorityAutomation === true)
+    .map(s => String(s.name));
+  const targets = scope ? [...new Set(scope.split(",").map(s => s.trim()))] : names;
+  const invalid = targets.filter(s => !names.includes(s));
+  if (!targets.length || invalid.length) throw new Error("未知或未启用自动调度的作用域 " + invalid.join(","));
+  const results: Row[] = [];
+  for (const name of targets) {
+    const start = Date.now();
+    const progress = () => console.error("verify", name, Date.now() - start, "ms");
+    const timer = setInterval(progress, 10000);
+    try {
+      const snapshot = await client.upstreamSchedulingV2Snapshot(name, true);
+      if (snapshot.scope !== name) throw new Error("快照作用域不匹配");
+      results.push({ scope: name, ...verifyRounds(snapshot, Date.parse(since), required), elapsedMs: Date.now()-start });
+    } catch (error) {
+      results.push({ scope: name, ok: false, error: error instanceof Error ? error.message : String(error),
+        elapsedMs: Date.now()-start });
+    } finally {
+      clearInterval(timer);
+      progress();
+    }
+  }
+  return { ok: results.every(r => r.ok), mutation: false, since, required, results };
 }

@@ -345,7 +345,7 @@ export function idleProbeHelp(action?: string): Record<string, unknown> {
   };
 }
 
-const schedulingActions = ["scopes", "snapshot", "plan", "priority-run", "model-sync"] as const;
+const schedulingActions = ["scopes", "snapshot", "verify", "plan", "priority-run", "model-sync"] as const;
 
 export function upstreamSchedulingV2Help(action?: string, subaction?: string): Record<string, unknown> {
   const selected = action && schedulingActions.includes(action as typeof schedulingActions[number]) ? action : null;
@@ -355,13 +355,18 @@ export function upstreamSchedulingV2Help(action?: string, subaction?: string): R
     : null;
   const path = selected === "model-sync"
     ? `model-sync ${modelSyncAction ?? "plan|run|history"}`
-    : selected ?? "scopes|snapshot|plan|priority-run|model-sync";
+    : selected ?? "scopes|snapshot|verify|plan|priority-run|model-sync";
   const options: Record<string, string> = {
     "--config": configOption,
     "--over-api": overApiOption,
     "--scope": scopeOption,
     "--json": jsonOption,
   };
+  if (selected === "verify") {
+    options["--scope"] = "逗号分隔，默认所有已启用自动优先级的作用域";
+    options["--since"] = "必填，带时区的 ISO 发布时间";
+    options["--rounds"] = "每域最近自动轮数，默认 2，范围 1–25";
+  }
   if (selected === "snapshot") {
     options["--refresh"] = "同步等待一次读模型重建；不得与 --cache-only 同时使用";
     options["--cache-only"] = "只读取最近成功缓存，不触发刷新；用于刷新失败后的单次兜底";
@@ -373,7 +378,9 @@ export function upstreamSchedulingV2Help(action?: string, subaction?: string): R
     if (!modelSyncAction || modelSyncAction === "run") options["--confirm"] = "执行确认；省略时只返回预览并设置 mutation=false";
     if (!modelSyncAction || modelSyncAction === "history") options["--page"] = "可选；正整数页码，省略为 1";
   }
-  const usage = selected === "priority-run"
+  const usage = selected === "verify"
+    ? `${entry} upstream-scheduling-v2 verify --since ISO [--scope name,...] [--rounds N] --over-api <absolute-http(s)-URL> [--json]`
+    : selected === "priority-run"
     ? `${entry} --config <owning-YAML> upstream-scheduling-v2 priority-run --scope <configured-scope> [--confirm] --over-api <absolute-http(s)-URL> [--json]`
     : selected === "snapshot"
       ? `${entry} --config <owning-YAML> upstream-scheduling-v2 snapshot [--scope <configured-scope>] [--refresh|--cache-only] [--summary] --over-api <absolute-http(s)-URL> [--json]`
@@ -385,14 +392,14 @@ export function upstreamSchedulingV2Help(action?: string, subaction?: string): R
     command: `upstream-scheduling-v2 ${path}`,
     usage,
     options,
-    behavior: selected === "snapshot"
+    behavior: selected === "verify" ? "逐域只读刷新一次，按发布时刻筛选自动轮次，未通过时非零退出。" : selected === "snapshot"
       ? "默认读取缓存；缓存陈旧时最多等待约 10 秒让服务后台重建完成后返回最新回执，重建失败或超时则原样返回陈旧回执；--refresh 同步等待重建；--cache-only 只读最近成功缓存。三者均为只读，不修改调度配置。"
       : selected === "priority-run"
         ? "默认只读预览；--confirm 通过原生 worker 执行一次指定作用域的优先级调整，不直接连接业务库。"
         : selected === "model-sync"
           ? "plan 与 history 只读；run 默认预览，--confirm 后执行模型同步，并用 workflow 与原生账号回读核验。"
           : "scopes 与 plan 只读；其他动作按各自 usage 执行，不把页面存在或请求成功当作业务终态。",
-    verification: selected === "snapshot"
+    verification: selected === "verify" ? "核对每域轮次及写回数。probeHealth 单独展示，调度执行成功不代表供给正常。" : selected === "snapshot"
       ? "同时核对 cache.state、cache.complete、capturedAt、cache.sections、failedSections 与 lastCompleteAt；state=stale 且 complete=true 不等于刷新失败。"
       : selected === "priority-run"
         ? "回读 priority history --scope <scope>、snapshot 和 plan，核对真实变更数、查询耗时、score_error 与阻断原因；applied 只表示执行过。"

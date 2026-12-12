@@ -338,7 +338,11 @@ export class AdminHttpClient {
       const expected = apiKeyTemplatePolicy(management.convertedApiKeyPolicy, platform, row.base_url, rules);
       let actualRules: unknown = row.temp_rules;
       if (typeof actualRules === "string") {
-        try { actualRules = JSON.parse(actualRules); } catch { actualRules = []; }
+        try { actualRules = JSON.parse(actualRules); }
+        catch {
+          misaligned.push({ accountId, platform, rulesAligned: false, reason: "invalid-template-json" });
+          continue;
+        }
       }
       actualRules ??= [];
       const rulesAligned = canonicalJson(actualRules) === canonicalJson(expected.rules);

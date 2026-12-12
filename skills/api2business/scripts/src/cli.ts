@@ -7,7 +7,7 @@ import { historicalBalanceHelp, nativeHelp, operationHelp, priorityHistoryHelp, 
 import { measureQuotaMonitor } from './quota-monitor-measure';
 import { sampleQuotaMonitor } from './quota-monitor-sample';
 import { readSnapshotAwaitingBackgroundRefresh } from "./snapshot-read";
-import { summarizeUpstreamSchedulingSnapshot } from "./upstream-scheduling-snapshot-summary";
+import { summarizeUpstreamSchedulingSnapshot, verifyScheduling } from "./upstream-scheduling-snapshot-summary";
 import { summarizeScoreRanking } from "./score-ranking-summary";
 import { randomUUID } from "node:crypto";
 import { AdminHttpClient } from "../../../../src/admin-http-client";
@@ -395,6 +395,7 @@ function help(): Record<string, unknown> {
       "backend check",
       "scores get|pool-quality-refresh|refresh|rank [--calls N] [--account <id-or-name>] [--group <id-or-exact-name>]|aggregate-smoke",
       "scores pool-quality [--scope <configured-scope>] [--platform <same scope>] --over-api <absolute-http(s)-URL> (default codex)",
+      "upstream-scheduling-v2 verify --since ISO [--scope name,...] [--rounds N] --over-api <absolute-http(s)-URL>",
       "upstream-scheduling-v2 scopes|plan [--scope <configured-scope>] --over-api <absolute-http(s)-URL> (read-only; Codex phase first)",
       "upstream-scheduling-v2 snapshot [--scope <configured-scope>] [--refresh|--cache-only] [--summary] --over-api <absolute-http(s)-URL> (read-only read-model query; default cache with background refresh)",
       "upstream-scheduling-v2 priority-run --scope <configured-scope> [--confirm] --over-api <absolute-http(s)-URL> (manual priority adjustment)",
@@ -1652,6 +1653,7 @@ async function remote(parsed: Parsed, config: ReturnType<typeof loadConfig>, tar
   }
   if (group === "backend" && action === "check") return await client.backendCheck();
   if (group === "upstream-scheduling-v2") {
+    if (action === "verify") return verifyScheduling(client, parsed.scope, parsed.since, parsed.rounds ?? 2);
     if (action === "scopes") return await client.upstreamSchedulingV2Scopes();
     if (action === "snapshot") {
       let snapshot: Row;
@@ -1699,7 +1701,7 @@ async function remote(parsed: Parsed, config: ReturnType<typeof loadConfig>, tar
         return await client.upstreamSchedulingV2ModelSyncRun(parsed.scope, accountIds);
       }
     }
-    throw new Error("upstream-scheduling-v2 requires scopes, snapshot, plan, or model-sync plan|run|history");
+    throw new Error("upstream-scheduling-v2 requires scopes, verify, snapshot, priority-run, plan, or model-sync plan|run|history");
   }
   if (group === "scores" && action === "get") return await client.scores();
   if (group === "scores" && action === "pool-quality") {
@@ -1896,6 +1898,8 @@ export async function runCli(args: string[]): Promise<void> {
     if (args.length === 0) return emit(help(), wantsJson);
     const defaultConfigPath = existsSync("config/api2business.yaml") ? "config/api2business.yaml" : null;
     const parsed = parseArgs(normalizeCliArgs(args, defaultConfigPath));
+    if (parsed.command.join(" ") === "accounts idle-probe history" && parsed.limit !== null)
+      throw new Error("accounts idle-probe history 不支持 --limit，请用 --page N 分页");
     if (parsed.cacheOnly && parsed.refresh) throw new Error("--refresh 与 --cache-only 不能同时使用");
     if ((parsed.cacheOnly || parsed.refresh) && !(parsed.command[0] === "upstream-scheduling-v2" && parsed.command[1] === "snapshot")) {
       throw new Error("--refresh/--cache-only 只适用于 upstream-scheduling-v2 snapshot");
@@ -1989,9 +1993,18 @@ export async function runCli(args: string[]): Promise<void> {
     const result = target.mode === "embedded" ? await embedded(parsed, config, target) : await remote(parsed, config, target);
     const routedResult = target.mode === "http" ? bindRuntimeCommands(result, target.baseUrl) : result;
     const output: Record<string, unknown> = { target: targetId, canonicalUrl: target.mode === "http" ? target.baseUrl : null, transport: target.mode === "embedded" ? "local-dispatcher" : "http", ...routedResult as Record<string, unknown> };
-    if (parsed.command.join(' ') === 'accounts idle-probe verify' && !output.ok) process.exitCode = 1;
+    if (["accounts idle-probe verify", "upstream-scheduling-v2 verify", "upstreams template"].includes(summaryCommand) && output.ok === false) process.exitCode = 1;
     if (parsed.command.join(" ") === "scores rank") emitScoreRanking(output, parsed.json, parsed.summary);
     else if (parsed.command.join(' ') === 'accounts idle-probe verify' && !parsed.json) printProbeVerification(output);
+    else if (summaryCommand === "upstream-scheduling-v2 verify" && !parsed.json) {
+      console.log(output.canonicalUrl, "since", output.since, "required", output.required);
+      for (const item of output.results as Row[]) {
+        const rounds = (item.rounds as Row[] | undefined)?.map(r =>
+          [r.created_at, r.status, r.verified_count ?? "?", "/", r.changed_count ?? "?", r.failure_reason, r.score_error].join(" ")).join(" | ");
+        console.log(item.scope, item.ok ? "PASS" : "FAIL", (item.probeHealth as Row | undefined)?.state ?? "unknown",
+          rounds ?? "", (item.errors as string[] | undefined)?.join(",") ?? "", item.error ?? "", item.failedSections ?? "");
+      }
+    }
     else if (parsed.command.join(" ") === "priority history") emitPriorityHistory(output, parsed.json, parsed.scope);
     else if (parsed.command.join(" ") === "scores pool-quality") emitPoolQuality(output, parsed.json);
     else if (parsed.command.join(" ") === "errors aggregate") emitErrorAggregate(output, parsed.json);
