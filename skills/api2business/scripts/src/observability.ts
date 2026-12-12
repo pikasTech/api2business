@@ -6,6 +6,7 @@ import { parseObservabilityConfig } from '../../../../src/observability-config';
 type Row=Record<string,any>;
 export const observabilityHelp={ok:true,commands:[
   'observability configure --file settings.json [--confirm] (合并所给字段，默认预览；--confirm 写入后重启 API)',
+  'observability followup --id UUID --scope NAME[,NAME...] --over-api <absolute-http(s)-URL> --json (复用报告 ID 补查)',
   'observability patrol --scope NAME[,NAME...] --start ISO --end ISO --over-api <absolute-http(s)-URL> --json (固定窗口报告、快照、七日探活成本)',
   'observability report [--start ISO --end ISO] --over-api <absolute-http(s)-URL> [--include-records] (default: last 2 hours)',
   'observability consumption-stalls [--start ISO --end ISO] --over-api <absolute-http(s)-URL> (只读两窗消耗停滞与独立告警读模型)',
