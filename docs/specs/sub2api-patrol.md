@@ -28,7 +28,7 @@
 ## 全巡
 
 1. 记录本轮北京时间及固定窗口。先在 /root/api2business 一次执行
-   bun skills/api2business/scripts/api2business-cli.ts observability patrol --start 起点ISO --end 终点ISO --over-api https://api2business.hwpod.com --json
+   bun skills/api2business/scripts/api2business-cli.ts observability patrol --scope codex,claude,grok,deepseek --start 起点ISO --end 终点ISO --over-api https://api2business.hwpod.com --json
    后续产品命令沿用此前缀和绝对 URL。立即记录报告 ID。
    同窗明细用 observability get --id 报告ID --include-records，按需投影。
    主报告已有停滞、成本和余额。探活成本缺失才单补 probe-costs。
