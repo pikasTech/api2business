@@ -7,7 +7,8 @@ import {
   upstreamBalanceRateByWallet,
 } from "./upstream-valuation";
 import { configuredWalletKey, preferSharedWalletBalance, usageBalanceSourceAt, usageWalletKey } from "./upstream-wallet";
-import { exhaustedQuotaWindows, quotaWindowsExhausted } from "./upstream-quota-window";
+import { poolProbeHealth } from "./probe-outcomes";
+import { exhaustedQuotaWindows } from "./upstream-quota-window";
 import { supportsPoolQuality } from "./pool-quality-monitor";
 
 type Row = Record<string, unknown>;
@@ -21,6 +22,7 @@ interface V2SnapshotData {
   status: string;
   accounts: Row[];
   quotaCoverage: Row;
+  probeHealth?: Row;
   poolQuality: Row;
   errors: Row;
   priorityHistory: Row[];
@@ -219,7 +221,7 @@ function enrichAccountsWithQuotaCache(accounts: Row[], usageRows: unknown[], con
     if (effective.status === "unavailable") unavailableAccountIds.push(accountId);
     const ownResult = cached?.result ?? effective.result;
     const exhaustedWindows = exhaustedQuotaWindows(ownResult);
-    const quotaExhausted = exhaustedWindows.length > 0 || quotaWindowsExhausted(ownResult);
+    const quotaExhausted = exhaustedWindows.length > 0;
     const currentAvailable = quotaExhausted ? false : account.currentAvailable;
     return {
       ...account,
@@ -411,6 +413,8 @@ export class UpstreamSchedulingV2Service {
         recentCallLimit: Number(source.scoreSnapshot.recentCallLimit ?? this.config.monitor.recentCallLimit),
         status: source.scoreSnapshot.status == null ? "unavailable" : String(source.scoreSnapshot.status),
         accounts: source.accounts,
+        probeHealth: poolProbeHealth(source.accounts,
+          applicableSections(source.sectionStatus).every(section => section.state === "fresh")),
         quotaCoverage: source.quotaCoverage,
         poolQuality: source.poolQuality,
         errors: source.errors,

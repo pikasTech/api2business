@@ -1225,3 +1225,24 @@ test("Gemini zero-sample accounts enter the isolated trial scope at the 150 fall
   }));
   expect(plan.priorities).toMatchObject({ "601": 150, "602": 150 });
 });
+
+test("failed reachability cannot get warm start and recovery restores eligibility", () => {
+  const desired = (probeOutcome: string) => {
+    const row = { ...account(888, "route", 0), priority: 300, score: null, observedAttempts: 0, probeOutcome };
+    const plan = buildAccountPriorityPlan({ recentCallLimit: 1000, accounts: [row] }, config);
+    return (plan.changes as Array<Record<string, unknown>>).find(r => r.accountId === 888)?.desiredPriority;
+  };
+  expect(desired("repeated-failure")).toBe(300);
+  expect(desired("passed")).toBe(150);
+});
+
+test("near ties preserve incumbent order but real score changes reorder", () => {
+  function first(score: number) {
+    const accounts = [{ ...account(1, "new", score), priority: 111 }, { ...account(2, "old", 90), priority: 100 }];
+    const plan = buildAccountPriorityPlan({ recentCallLimit: 1000, accounts }, config);
+    return (plan.changes as Array<Record<string, unknown>>)
+      .sort((a,b) => Number(a.desiredPriority) - Number(b.desiredPriority))[0]?.accountId;
+  }
+  expect(first(90.001)).toBe(2);
+  expect(first(99)).toBe(1);
+});

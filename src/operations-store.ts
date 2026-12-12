@@ -1047,6 +1047,8 @@ export class OperationsStore {
           'completed_at', NULLIF(evidence->>'completedAt', '')::timestamptz,
           'quality_ok', COALESCE((evidence->>'qualityOk')::boolean, false),
           'ttft_ms', NULLIF(evidence->>'ttftMs', '')::numeric,
+          'reachability_only', COALESCE(evidence->>'requestKind' = 'single-tool', false)
+            AND evidence->>'ordinaryLogRecorded' IS DISTINCT FROM 'true',
           'error_marker', NULLIF(evidence->>'errorMarker', '')
         ) AS fact,
         ROW_NUMBER() OVER (
@@ -1059,7 +1061,8 @@ export class OperationsStore {
         WHERE r.started_at < ${end}::timestamptz
           AND r.completed_at >= ${start}::timestamptz
           AND evidence ? 'qualityOk'
-          AND (evidence->>'requestKind' IS DISTINCT FROM 'single-tool' OR evidence->>'ordinaryLogRecorded' = 'true')
+          AND (evidence->>'requestKind' IS DISTINCT FROM 'single-tool' OR evidence->>'ordinaryLogRecorded' = 'true'
+            OR (evidence->>'qualityOk' = 'false' AND evidence->>'httpStatus' ~ '^[45][0-9]{2}$'))
           AND NULLIF(evidence->>'completedAt', '') IS NOT NULL
       )
       SELECT fact

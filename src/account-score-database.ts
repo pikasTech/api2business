@@ -13,6 +13,8 @@ import {
   stableUpstreamErrorPatternsSql,
 } from "./scoring-error-policy";
 
+import { recentProbeOutcomes } from "./probe-outcomes";
+
 type Row = Record<string, unknown>;
 
 const recentAccountAggregateSql = `
@@ -704,7 +706,7 @@ export async function collectRecentCallScoresFromDatabase(
       config.sub2api.scoreSamplePolicy.decayBucketSize,
       config.sub2api.scoreSamplePolicy.decayStep,
       config.sub2api.scoreSamplePolicy.minimumWeight,
-      JSON.stringify(idleProbeFacts),
+      JSON.stringify(idleProbeFacts.filter((fact) => !fact.reachability_only)),
       scopeFilter?.platform ?? null,
       scopeFilter?.groupIds.join(",") ?? null,
     ],
@@ -744,6 +746,7 @@ export async function collectRecentCallScoresFromDatabase(
           : platform === "opencode_go"
             ? (config.sub2api.opencodePriorityPlan ?? config.sub2api.priorityPlan)
             : config.sub2api.priorityPlan;
+    const reachability = recentProbeOutcomes(idleProbeFacts);
     const accounts = sortScores(selected
       .filter((row) => !isOAuthAccount(row))
       .map((row) => scoreRecentDatabaseRow(
@@ -752,7 +755,7 @@ export async function collectRecentCallScoresFromDatabase(
         scorePolicyFor(String(row.platform)),
         Date.now(),
         priorityPlanFor(String(row.platform)).procurementAdvice.billingErrorPatterns,
-      )));
+      )).map((row) => ({ ...row, probeOutcome: reachability.get(Number(row.accountId)) ?? "unknown" })));
   return {
       ok: true,
       mode: "recent-account-calls-postgresql-local-score",

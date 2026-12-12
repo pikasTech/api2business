@@ -357,7 +357,8 @@ function buildPriorityProfile(
       && !fixedAccountIds.has(String(accountId));
   });
   const availableScopedRows = scopedRows.filter((row) =>
-    !policy.requireCurrentAvailable || row.currentAvailable === true);
+    (!policy.requireCurrentAvailable || row.currentAvailable === true)
+    && !(row.probeOutcome === "repeated-failure" && isZeroSample(row)));
   const scoredRows = availableScopedRows.filter((row) => {
     const attempts = Math.max(0, number(row.observedAttempts) ?? 0);
     const hasExplorationEvidence = policy.explorationWeight > 0
@@ -526,8 +527,16 @@ function buildPriorityProfile(
   const ranked = eligible
     .map((row) => ({ row, combinedScore: economicScore(row) }))
     .sort((left, right) => {
-      const scoreDifference = right.combinedScore - left.combinedScore;
+      // Use displayed tenths as transitive buckets; avoid pairwise epsilon comparisons.
+      const scoreDifference = Math.round(right.combinedScore * 10) - Math.round(left.combinedScore * 10);
       if (scoreDifference !== 0) return scoreDifference;
+      const incumbent = (row: ScoreRow) => {
+        const priority = number(row.priority);
+        return priority !== null && priority >= policy.minimumPriority && priority < policy.maximumPriority
+          ? priority : policy.maximumPriority;
+      };
+      const order = incumbent(left.row) - incumbent(right.row);
+      if (order) return order;
       return number(left.row.accountId)! - number(right.row.accountId)!;
     });
   const stablePriorityPlan = buildStableRankPriorities(ranked, policy);
