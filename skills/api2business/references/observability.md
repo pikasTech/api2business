@@ -22,6 +22,10 @@
 - [巡检执行与交付](../../../docs/specs/operational-observability.md#自动巡检执行与交付)
   使用 `observability patrol --scope codex,claude,grok,deepseek --start ISO --end ISO --over-api https://api2business.hwpod.com --json`。
   先用 `observability followup --id UUID --scope codex,claude,grok,deepseek --over-api https://api2business.hwpod.com --json` 补查。
+  批量额度刷新沿原工作流查询终态，使用
+  `upstreams status --id <workflow-id> --summary --over-api https://api2business.hwpod.com --json`。
+  核对 `terminal`、`targetCount`、`succeeded`、`failed` 和 `quotaWindowCoverage`。
+  缺少单项证据时才去掉 `--summary`，用 jq 筛选目标字段后读取。
   续查主报告用 `observability get --id UUID`，按需加 `--include-records`。
   快照和成本缺项分别用对应作用域 snapshot 与 probe-costs 补查。
   以下是单项入口，不要求逐条重跑。
