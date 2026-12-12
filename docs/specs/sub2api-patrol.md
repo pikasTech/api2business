@@ -17,6 +17,7 @@
 bun /root/unidesk/scripts/cli.ts tasktree checkpoint write --task tt_44768d47-cd96-4ce8-a4bb-9fe626d1d2cd --status in_progress --progress 99 --summary '本轮摘要' --reasoning '- 本轮实际证据'
 ```
 
+若常驻看板仍绑定已重置的旧自动任务会话，核对 writer 和任务归属后按 TaskTree 技能接管本看板。
 替换摘要和证据为真实内容。采集后先写进度，再补查、发信，最后写交付检查点。
 严格核对窗口和报告 ID，不得引用上个窗口的邮件与检查点作为本轮回执。
 最终回复列出报告 ID、邮件 job 及实收状态和检查点 ID。事件走下述单独路径。
