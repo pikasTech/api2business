@@ -1246,3 +1246,10 @@ test("near ties preserve incumbent order but real score changes reorder", () => 
   expect(first(90.001)).toBe(2);
   expect(first(99)).toBe(1);
 });
+
+test("recovered accounts cannot anchor to the unavailable tail when better ranks fit", () => {
+  const accounts = [{ ...account(1, "a", 100), priority: 200 },
+    { ...account(2, "b", 100), priority: 300 }, { ...account(3, "c", 100, false), priority: 300 }];
+  const plan = buildAccountPriorityPlan({ recentCallLimit: 1000, accounts }, config);
+  expect(plan.priorities).toMatchObject({ "1": 100, "2": 111 });
+});
