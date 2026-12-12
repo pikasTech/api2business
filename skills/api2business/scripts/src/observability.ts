@@ -6,6 +6,7 @@ import { parseObservabilityConfig } from '../../../../src/observability-config';
 type Row=Record<string,any>;
 export const observabilityHelp={ok:true,commands:[
   'observability configure --file settings.json [--confirm] (合并所给字段，默认预览；--confirm 写入后重启 API)',
+  'observability patrol --scope NAME[,NAME...] --start ISO --end ISO --over-api <absolute-http(s)-URL> --json (固定窗口报告、快照、七日探活成本)',
   'observability report [--start ISO --end ISO] --over-api <absolute-http(s)-URL> [--include-records] (default: last 2 hours)',
   'observability consumption-stalls [--start ISO --end ISO] --over-api <absolute-http(s)-URL> (只读两窗消耗停滞与独立告警读模型)',
   'observability costs [--start ISO --end ISO] --over-api <absolute-http(s)-URL> [--include-records] (默认过去七天逐日实际成本、共享钱包余额及缺失记录)',
@@ -39,16 +40,21 @@ export function configureObservability(configPath:string,file:string,confirm:boo
 export function compactObservation(report:Row,full:boolean):Row {
   const rows=(items:unknown):Row[]=>Array.isArray(items)?items:Array.isArray((items as Row)?.records)?(items as Row).records:Array.isArray((items as Row)?.wallets)?(items as Row).wallets:[];
   const bounded=(items:unknown)=>{
+    const source=items as Row;
     const values=rows(items);
-    return {records:full?values:values.slice(0,10),total:values.length,omitted:full?0:Math.max(0,values.length-10)};
+    const records=full?values:values.slice(0,10);
+    const count=(n:unknown)=>typeof n==="number" && Number.isSafeInteger(n) && n>=0?n:0;
+    const total=Math.max(count(source?.total),values.length+count(source?.omitted));
+    return {records,total,omitted:total-records.length};
   };
-  const wallets=bounded(report.wallets);
+  const walletContainer=report.wallets?.wallets ?? report.wallets;
+  const wallets=bounded(walletContainer);
   const costAccounts=bounded(report.cost?.accounts);
   const normalized={...report,walletRecords:wallets.records,walletSummary:{total:wallets.total,omitted:wallets.omitted},
     cost:report.cost?{...report.cost,accountRecords:costAccounts.records,accountSummary:{total:costAccounts.total,omitted:costAccounts.omitted}}:undefined};
   if (full) return normalized;
   const compactWallets={records:wallets.records,total:wallets.total,omitted:wallets.omitted};
-  return {...normalized,wallets:Array.isArray(report.wallets)?compactWallets:report.wallets?{...report.wallets,wallets:compactWallets}:undefined,
+  return {...normalized,wallets:report.wallets?.wallets?{...report.wallets,wallets:compactWallets}:report.wallets?compactWallets:undefined,
     cost:normalized.cost?{...normalized.cost,accounts:{records:costAccounts.records,total:costAccounts.total,omitted:costAccounts.omitted}}:undefined};
 }
 export async function checkObservability(client:AdminHttpClient,rounds:number) {

@@ -1,0 +1,60 @@
+# Sub2API 与 Api2Business 两小时巡检
+
+## 入口
+
+在 NC01 执行。先按触发类型选路径。任务 job_a79e75ca-8357-4780-b375-e43fc953a1ba，
+常驻看板 tt_44768d47-cd96-4ce8-a4bb-9fe626d1d2cd。
+在 /root/unidesk 用 bun scripts/cli.ts tasktree checkpoint list --task 上述ID --limit 3，
+按需 get --checkpoint。直接复用绑定，不搜索列表、回读任务全文或重复加载技能。
+运行参数由本轮平台注入，不改模型。确需核对时按任务 ID get，
+显式 --over-api https://lab-native.hwpod.com/automatic-tasks。
+
+在 /root/api2business 工作。执行权威为 docs/specs/operational-observability.md，
+先读“自动巡检执行与交付”，按需读对应章节及 skills/api2business/SKILL.md 的专项入口。
+只用正式 CLI/API，先摘要后按异常下钻。相互独立的读取合并调用，留足等待时间。
+只向模型返回有界事实和错误，不回显敏感信息，不另存审查材料。
+关键证据、交付及续接游标写 TaskTree。禁止查自身或其他任务的 token 和模型费用。
+
+## 选择一条路径
+
+- 新定时或手动全巡执行下节。上轮未完事项单独续接，不能挤掉新窗口。
+- 新鲜度、额度等事件核对 payload、事件 ID 与当前事实，仅处理对应范围。
+  已有相同终态直接结束。误报按统一协议交接给“Code Session 改进与长效修复”。
+- automatic-tasks.message 按 /root/unidesk/docs/reference/email-event-routing.md
+  核对持久原文、决策版本、选项和授权对象。只处理相关事项。
+- 续问、中断和重试以原窗口及检查点为准，只补缺失步骤。
+  已交付且无新事实直接回复，不重复采集、发信、写相同检查点或启动全巡。
+
+## 全巡
+
+1. 记录本轮北京时间及固定窗口。先在 /root/api2business 一次执行
+   bun skills/api2business/scripts/api2business-cli.ts observability patrol --scope codex,claude,grok,deepseek --start 起点ISO --end 终点ISO --over-api https://api2business.hwpod.com --json
+   后续产品命令沿用此前缀和绝对 URL。立即记录报告 ID。
+   同窗明细用 observability get --id 报告ID --include-records，按需投影。
+   主报告已有停滞、成本和余额。探活成本缺失才单补 probe-costs。
+2. 分开核对两个系统 SLO、覆盖和真实错误，按规格排除 Luna、语音、探活与内部请求。
+   比较 Codex、Claude、Grok、DeepSeek 快照、池分、最近自动轮次与上轮时间。
+   核查 scores rank --calls 100 --summary、priority history、探活覆盖 120 分钟和模板漂移，
+   已有字段复用。低分、陈旧、无样本和自动调度失败按
+   skills/api2business/references/upstream-scheduling.md 自愈、回读和四域复验。
+   低成功率主动核查响应提交阶段、精确正文、模板匹配、切号及候选耗尽。
+   确有漏配按授权精确修复、全范围同步并核验。禁止泛化 400 和逐账号手工分流。
+3. 核查共享钱包新鲜度、冲突、滚动消耗、停滞、充值建议及七日探活成本。
+   按技能批量 upstreams usage 跟原 workflow 至终态，核对 OpenCode Go 和 CommandCode
+   三窗口及替代证据。按调度权威用 UniDesk messages sources 后 search --platform qq
+   核对两小时已授权私聊与群聊供给。今日用户用量按 docs/specs/user-usage.md，
+   经 reads query --file 排队聚合实际扣量，排除管理员、监控、探活，不披露个人明细。
+4. 按规格“巡检邮件呈现”检查真实正文，含今日用量、两张充值表、三窗口、探活成本及缺口。
+   不等事故闭合才报告。用 /root/unidesk 的 unidesk-email 技能发送，沿原 job 验证实收。
+   写检查点分列本轮交付、事故和下一步，未交付明确原因并继续补缺。
+   已实收仍需完成可自主处置，不能将无自然流量写成恢复。
+
+## 处置与授权
+
+只有真实用户失败、超时或可感知不可用才进入事故。探活、管理请求和额度异常单独记录。
+确认宕机立即按既有授权止血。可修复部署 Api2Business，按改动测试、复验正式入口。
+Sub2API 仅用现有运维入口及运行配置，不改源码、镜像、测试、依赖或网关。
+不动用户账务，不购买、充值、增外部凭据或改变主体授权，不因探活成本改频率、模型或路由。
+路由算法、批量停用、产品语义等高副作用变更须按
+/root/unidesk/.agents/skills/unidesk-email/references/acceptance-mail.md 单独发【裁决】，
+附任务、请求、版本及选项上下文。无回复不算批准。其他可自主工作继续。

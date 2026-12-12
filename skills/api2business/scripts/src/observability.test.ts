@@ -19,6 +19,8 @@ test('cost projection exposes stable wallet and account record arrays',()=>{
 test('cost projection accepts already bounded wallet and account arrays',()=>{
   const compact=compactObservation({wallets:{records:[{walletKey:'https://wallet.example'}],total:3,omitted:2},cost:{accounts:{records:[{accountId:1}],total:2,omitted:1}}},false);
   expect(compact.walletRecords).toEqual([{walletKey:'https://wallet.example'}]);
-  expect(compact.walletSummary).toEqual({total:1,omitted:0});
+  expect(compact.walletSummary).toEqual({total:3,omitted:2});
   expect(compact.cost.accountRecords).toEqual([{accountId:1}]);
+  expect(compact.cost.accountSummary).toEqual({total:2,omitted:1});
+  expect(compactObservation(compact,true).walletSummary).toEqual(compact.walletSummary);
 });

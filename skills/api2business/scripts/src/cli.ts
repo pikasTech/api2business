@@ -1,3 +1,4 @@
+import { collectPatrol } from "./patrol";
 import { verifyObservationWindow } from "./observability-fixture";
 import { observabilityHelp, configureObservability, compactObservation, checkObservability } from "./observability";
 import { configureIdleProbes } from './configure-idle-probes';
@@ -402,7 +403,7 @@ function help(): Record<string, unknown> {
       "upstream-scheduling-v2 model-sync plan|run|history [--scope <configured-scope>] [--accounts id,...] [--confirm] --over-api <absolute-http(s)-URL>",
       "reads status --over-api <absolute-http(s)-URL>",
       "reads runtime --group <positive-id> --platform openai|anthropic|grok|deepseek|opencode_go|command_code|gemini --over-api <absolute-http(s)-URL> (read-only live availability/concurrency/native version)",
-      "observability report|costs|probe-costs|get|check|configure --help",
+      "observability patrol|report|costs|probe-costs|get|check|configure --help",
       "errors aggregate [--start ISO --end ISO] [--limit N] [--top N] [--account <id-or-name>] [--group <id-or-exact-name>] [--model <exact-id>]",
       "errors diagnose [--start ISO --end ISO] [--request-id <request-id>] [--model <exact-id>] [--limit N] [--top N] [--account <id-or-name>] [--group <id-or-exact-name>]",
       "errors cooldowns [--since <ISO>] [--until <ISO>] [--limit N] [--account <id-or-name>] [--model <exact-id>]",
@@ -1134,6 +1135,11 @@ async function remote(parsed: Parsed, config: ReturnType<typeof loadConfig>, tar
       assertObservabilityWindowPair(parsed.start, parsed.end);
     }
     if (parsed.command[1] === "verify") return await verifyObservationWindow(client, config);
+    if (parsed.command[1] === "patrol") {
+      if (parsed.id) throw new Error("已有报告请用 observability get --id");
+      const scopes = [...new Set((parsed.scope ?? "").split(",").map(s=>s.trim()).filter(Boolean))];
+      return collectPatrol(client, scopes, parsed.start, parsed.end);
+    }
     if (parsed.command[1] === "report") return compactObservation(await client.observationReport(parsed.start,parsed.end),parsed.includeRecords);
     if (parsed.command[1] === "consumption-stalls") return await client.observationConsumptionStalls(parsed.start,parsed.end);
     if (parsed.command[1] === "costs") return compactObservation(await client.observationCosts(parsed.start,parsed.end),parsed.includeRecords);
@@ -1144,7 +1150,7 @@ async function remote(parsed: Parsed, config: ReturnType<typeof loadConfig>, tar
     }
     if (parsed.command[1] === "get" && parsed.id) return compactObservation(await client.observationGet(parsed.id),parsed.includeRecords);
     if (parsed.command[1] === "check") return await checkObservability(client,parsed.rounds ?? 3);
-    throw new Error("observability requires report, consumption-stalls, costs, probe-costs, get --id, check, verify or configure --file");
+    throw new Error("observability requires patrol, report, consumption-stalls, costs, probe-costs, get --id, check, verify or configure --file");
   }
   const [group, action] = parsed.command;
   if (group === "web" && action === "screenshot") return await runWebScreenshot(parsed, config, target);
@@ -1993,7 +1999,7 @@ export async function runCli(args: string[]): Promise<void> {
     const result = target.mode === "embedded" ? await embedded(parsed, config, target) : await remote(parsed, config, target);
     const routedResult = target.mode === "http" ? bindRuntimeCommands(result, target.baseUrl) : result;
     const output: Record<string, unknown> = { target: targetId, canonicalUrl: target.mode === "http" ? target.baseUrl : null, transport: target.mode === "embedded" ? "local-dispatcher" : "http", ...routedResult as Record<string, unknown> };
-    if (["accounts idle-probe verify", "upstream-scheduling-v2 verify", "upstreams template"].includes(summaryCommand) && output.ok === false) process.exitCode = 1;
+    if (["observability patrol", "accounts idle-probe verify", "upstream-scheduling-v2 verify", "upstreams template"].includes(summaryCommand) && output.ok === false) process.exitCode = 1;
     if (parsed.command.join(" ") === "scores rank") emitScoreRanking(output, parsed.json, parsed.summary);
     else if (parsed.command.join(' ') === 'accounts idle-probe verify' && !parsed.json) printProbeVerification(output);
     else if (summaryCommand === "upstream-scheduling-v2 verify" && !parsed.json) {
