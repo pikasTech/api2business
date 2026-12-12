@@ -66,7 +66,7 @@ test('template check treats an omitted pool mode as the runtime non-pool default
 test('template check reports the first bounded rule mismatch without exposing other account fields', async () => {
   const config = loadConfig(new URL('../config/api2business.example.yaml', import.meta.url).pathname);
   const rules = config.operations.upstreamManagement.failoverRulesByPlatform.openai;
-  const actualRules = [{ ...rules[0], description: 'runtime override' }, ...rules.slice(1)];
+  let actualRules: unknown = [{ ...rules[0], description: 'runtime override' }, ...rules.slice(1)];
   const server = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: async () => Response.json({
     ok: true,
     rows: [{ id: 44, platform: 'openai', base_url: 'https://api.example.test', pool_mode: false, temp_enabled: true, temp_rules: actualRules }],
@@ -81,6 +81,10 @@ test('template check reports the first bounded rule mismatch without exposing ot
       misalignedCount: 1,
       misaligned: [{ accountId: 44, rulesAligned: false, ruleDifference: { index: 0, actual: { description: 'runtime override' } } }],
     });
+    actualRules = "{invalid-private-data";
+    const malformed = await client.upstreamTemplateCheck([44]);
+    expect(malformed).toMatchObject({ ok: false, misaligned: [{ accountId: 44, reason: "invalid-template-json" }] });
+    expect(JSON.stringify(malformed)).not.toContain("invalid-private-data");
   } finally {
     server.stop(true);
     if (previous === undefined) delete process.env.API2BUSINESS_TEST_TEMPLATE_DIFF_TOKEN;
