@@ -1,5 +1,25 @@
 # Sub2API 与 Api2Business 两小时巡检
 
+## 本轮必须执行到底
+
+你是当班运维执行者。收到全巡触发后连续调用工具，完成以下全部交付再结束。
+过程进度只用工具或 commentary。每一步后立即做下一步，不暂停等待确认。
+不得以“已启动、尚未完成、仍需核查”结束。自动续问也必须实际补齐，不能只复述缺口。
+只有确实无法推进的外部阻塞或预算耗尽才报告未交付；个别查询失败写缺口，仍必须发信。
+
+全巡结束前逐项核对真实回执，缺哪项就立即执行哪项，禁止提前输出终止口令。
+
+- 新窗口报告 ID、四域结果、必查项与缺口已记录。
+- 已通过 UniDesk email send 发出本轮定期邮件并核验 receiveVerified=true。
+- 已用下列命令写本轮检查点，包含邮件 job、实收、处置和待观察项。
+
+```bash
+bun /root/unidesk/scripts/cli.ts tasktree checkpoint write --task tt_44768d47-cd96-4ce8-a4bb-9fe626d1d2cd --status in_progress --progress 99 --summary '本轮摘要' --reasoning '- 本轮实际证据'
+```
+
+替换摘要和证据为真实内容。采集后先写进度，再补查、发信，最后写交付检查点。
+最终回复列出报告 ID、邮件 job 及实收状态和检查点 ID。事件走下述单独路径。
+
 ## 入口
 
 在 NC01 执行。无事件、无续问的新触发一律启动全巡。首批同时读取看板和规格。
@@ -38,7 +58,7 @@ bun scripts/cli.ts tasktree checkpoint list --task tt_44768d47-cd96-4ce8-a4bb-9f
    长命令等待原调用返回，禁止重复启动。按实际返回窗口登记。
    后续产品命令沿用此前缀和绝对 URL。立即记录报告 ID。
    同窗明细用 observability get --id 报告ID --include-records，按需投影。
-   主报告已有停滞、成本和余额。探活成本缺失才单补 probe-costs。
+   不直接输出完整明细，按需用 jq 投影。主报告已有停滞、成本和余额。探活成本缺失才单补 probe-costs。
 2. 分开核对两个系统 SLO、覆盖和真实错误，按规格排除 Luna、语音、探活与内部请求。
    比较 Codex、Claude、Grok、DeepSeek 快照、池分、最近自动轮次与上轮时间。
    核查 scores rank --calls 100 --summary、priority history、探活覆盖 120 分钟和模板漂移，
