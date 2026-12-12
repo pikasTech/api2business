@@ -9,8 +9,11 @@ export function exhaustedQuotaWindows(usageResult: Row | null | undefined): stri
   return records(usageResult.quotaWindows)
     .filter((window) => window.complete === true)
     .filter((window) => {
-      const remainingPercent = Number(window.remainingPercent);
-      return Number.isFinite(remainingPercent) && remainingPercent <= 0;
+      for (const value of [window.remainingPercent, window.remaining]) {
+        if (typeof value !== "number" && !(typeof value === "string" && value.trim())) continue;
+        if (Number.isFinite(Number(value))) return Number(value) <= 0;
+      }
+      return false;
     })
     .map((window) => String(window.window ?? ""));
 }
