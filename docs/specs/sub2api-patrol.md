@@ -59,7 +59,9 @@ bun scripts/cli.ts tasktree checkpoint list --task tt_44768d47-cd96-4ce8-a4bb-9f
    ```
    长命令等待原调用返回，禁止重复启动。按实际返回窗口登记。
    后续产品命令沿用此前缀和绝对 URL。立即记录报告 ID。
-   同窗明细用 observability get --id 报告ID --include-records，按需投影。
+   发信前先运行 observability followup --id 报告ID --scope codex,claude,grok,deepseek
+   补核评分、覆盖、模板、充值、额度缓存及今日扣量。邮件标题和正文照用返回的北京起止时间。
+   不重复查已有结果。仅缺明细时用 observability get --id 报告ID 配合 jq 选字段。
    不直接输出完整明细，按需用 jq 投影。主报告已有停滞、成本和余额。探活成本缺失才单补 probe-costs。
 2. 分开核对两个系统 SLO、覆盖和真实错误，按规格排除 Luna、语音、探活与内部请求。
    比较 Codex、Claude、Grok、DeepSeek 快照、池分、最近自动轮次与上轮时间。
@@ -72,7 +74,7 @@ bun scripts/cli.ts tasktree checkpoint list --task tt_44768d47-cd96-4ce8-a4bb-9f
    按技能批量 upstreams usage 跟原 workflow 至终态，核对 OpenCode Go 和 CommandCode
    三窗口及替代证据。按调度权威用 UniDesk messages sources 后 search --platform qq
    核对两小时已授权私聊与群聊供给。今日用户用量按 docs/specs/user-usage.md，
-   经 reads query --file 排队聚合实际扣量，排除管理员、监控、探活，不披露个人明细。
+   复用 followup 的排队汇总，排除管理员、监控、探活，不披露个人明细。
 4. 按规格“巡检邮件呈现”检查真实正文，含今日用量、两张充值表、三窗口、探活成本及缺口。
    不等事故闭合才报告。用 /root/unidesk 的 unidesk-email 技能发送，沿原 job 验证实收。
    写检查点分列本轮交付、事故和下一步，未交付明确原因并继续补缺。
