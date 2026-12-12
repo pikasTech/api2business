@@ -471,7 +471,7 @@ function help(): Record<string, unknown> {
       "upstreams recharge-status --id <workflow-id> --over-api <absolute-http(s)-URL>",
       "upstreams recover --accounts <id-or-range,...> [--confirm] --over-api <absolute-http(s)-URL>",
       "upstreams pause --accounts <id-or-range,...> [--confirm] --over-api <absolute-http(s)-URL>",
-      "upstreams status --id <workflow-id> --over-api <absolute-http(s)-URL>",
+      "upstreams status --id <workflow-id> [--summary --json] --over-api <absolute-http(s)-URL>",
       "payments alipay-revenue (--day YYYY-MM-DD | --period YYYY-MM) [--over-api <absolute-http(s)-URL>]",
       "cash ledger [--period YYYY-MM --page N] --over-api <absolute-http(s)-URL>",
       "cash add --day YYYY-MM-DD --direction income|expense --category <name> --amount-cny <CNY> --description <text> --confirm --over-api <absolute-http(s)-URL>",
@@ -1878,7 +1878,7 @@ export async function runCli(args: string[]): Promise<void> {
       return emit({ ok: true, command: "upstreams initialize",
         usage: "bun skills/api2business/scripts/api2business-cli.ts --config <owning-YAML> upstreams initialize --accounts <id-or-range,...> [--confirm] --over-api <absolute-http(s)-URL> [--json]",
         behavior: "预览不写入；确认后异步补齐同平台切号模板、私有探活及 Codex 强制 Responses，并执行一次手动探活。",
-        verification: "用 upstreams status --id <workflow-id> 和同一绝对 URL 查询终态；配置与请求分别核验，partial 不代表全部完成。",
+        verification: "用 upstreams status --id <workflow-id> --summary --json 和同一绝对 URL 查询终态；配置与请求分别核验，partial 不代表全部完成。",
         retry: "重试使用原账号 ID，无需供应商密钥；不会重建账号或并入默认业务分组。",
       }, wantsJson);
     }

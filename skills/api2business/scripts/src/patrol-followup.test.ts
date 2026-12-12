@@ -47,3 +47,28 @@ test("历史完整日峰值独立可用，足额钱包不重复建议",()=>{
   expect(result.advice).toHaveLength(1);
   expect(result.advice[0]).toMatchObject({forecastCny:40,budgetCny:50,gapCny:32,recent24HoursCny:null});
 });
+
+test("近期零消耗仍返回历史峰值作为备付参考，异常钱包只影响自身",()=>{
+  const prior={...wallet,remainingCny:null,recent24Hours:{complete:true,knownCostCny:0},
+    daily:[null,{day:"2026-12-10",knownCostCny:32,complete:true}]};
+  const result=reserves({...costs,wallets:[null,prior]},[],[]);
+  expect(result.issues).toHaveLength(2);
+  expect(result.advice[0]).toMatchObject({basis:"completeDayPeak",provisionalReserveCny:40,
+    recent24HoursCny:0,gapCny:null,partial:true,walletSchedulable:null});
+});
+
+test("补查保留结构化上游故障，不能用缺少 candidates 的异常覆盖",async()=>{
+  const client={
+    observationGet:async()=>({ok:true,id:"report",window}),
+    upstreamRechargeCandidates:async()=>({ok:false,error:{code:"BROKER_TIMEOUT",message:"查询超时"}}),
+    observationCosts:async()=>({...costs,wallets:[null,wallet]}),
+    idleProbeCoverage:async()=>({scope:"test",ok:true,missingCount:0})
+  } as unknown as Parameters<typeof followup>[0];
+  const config={operations:{upstreamManagement:{rechargeCandidates:{retiredSuppliers:[]}}}} as unknown as Parameters<typeof followup>[1];
+  const result=await followup(client,config,"report",["test"],r=>r);
+  expect(result.ok).toBe(false);
+  expect(result.errors.recharge).toBe("BROKER_TIMEOUT: 查询超时");
+  expect(result.errors.reserves).toContain("walletKey");
+  expect(result.results.reserves.advice[0]).toMatchObject({gapCny:7,basis:"recent24Hours"});
+  expect(result.results["coverage.test"].ok).toBe(true);
+});

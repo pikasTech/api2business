@@ -23,6 +23,8 @@
   使用 `observability patrol --scope codex,claude,grok,deepseek --start ISO --end ISO --over-api https://api2business.hwpod.com --json`。
   先用 `observability followup --id UUID --scope codex,claude,grok,deepseek --over-api https://api2business.hwpod.com --json` 补查。
   `reserves.advice` 列钱包测算，`recharge.review` 列账号复核线索。
+  `basis` 区分滚动消耗、完整日峰值和窗口日均。先看 `walletSchedulable` 和近期需求。
+  `errors` 非空时继续用 `results` 中成功项，按 `issues` 定位异常钱包，无需重跑全巡。
   交叉核对原币种、近期需求与可调度状态，按[钱包口径](../../../docs/specs/operational-observability.md#钱包与实际成本)分表。
   批量额度刷新沿原工作流查询终态，使用
   `upstreams status --id <workflow-id> --summary --over-api https://api2business.hwpod.com --json`。
