@@ -11,13 +11,19 @@
   [余额存在但消耗停滞](../../../docs/specs/operational-observability.md#余额存在但消耗停滞)。
 - QQ 渠道新上游与零余额复活建议见
   [上游与调度](upstream-scheduling.md#qq-渠道上游发现与零余额复活建议)。
-- 运维工具/技能摩擦必须在本轮改进并复验，规则见
+- 工具改进与复验见
   [自动运维工具与技能自助改进](../SKILL.md#自动运维工具与技能自助改进)。
 - Web 入口由 owning YAML 的公开域名解析，路径 `/observability`。
   - 页面 URL 的 `report` 参数读取冻结报告，刷新按钮另建最近两小时报告。
 - 所有 Sub2API 数据均由单连接 broker 读取；不允许旁路 SQL。
 
 ## 最短操作
+
+- [巡检执行与交付](../../../docs/specs/operational-observability.md#自动巡检执行与交付)
+  使用 `observability patrol --start ISO --end ISO --over-api https://api2business.hwpod.com --json`。
+  续查主报告用 `observability get --id UUID`，按需加 `--include-records`。
+  快照和成本缺项分别用对应作用域 snapshot 与 probe-costs 补查。
+  以下是单项入口，不要求逐条重跑。
 
 ```bash
 bun skills/api2business/scripts/api2business-cli.ts --config config/api2business.yaml observability --help
