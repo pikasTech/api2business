@@ -697,7 +697,7 @@
 - `--top` 只返回排序后的有限样本链（默认 50，上限 100），不等于全窗链数；全窗核对必须按 `--model` 或 `--request-id` 拆分，或先读 `errors list` 再逐条 `errors inspect`，不能把 topN 当全窗。
 - 精确诊断中的 `responseEvidence` 只展示限长脱敏摘要；`available=false` 表示运行面没有持久化可读正文，不能把包装层错误文本当作供应商业务原因。
 
-### 探活可达性与排序稳定性
+## 探活可达性与排序稳定性
 
 - 完整额度窗口先看有效剩余百分比，缺失时看绝对剩余量。两者未知不判耗尽。
 - 评分保留期内，按账号最近两次不同探活判断连续失败，最新通过即解除。
@@ -706,9 +706,9 @@
 - 快照 data.probeHealth 仅在证据新鲜且全部可用候选连续失败时报告 all-failed。
   无候选、样本不足和快照陈旧分别报告，不自动停池。
 - 综合分四舍五入到相同十分位时优先保留有效在位顺序，再按账号 ID 排序。
-  跨档仍按综合分排序。探活费用见[探活成本](../../../docs/specs/operational-observability.md#探活成本)。
+  跨档仍按综合分排序。有降档账号且标准档位能避开尾档时，稳定排序不得沿用尾档。探活费用见[探活成本](../../../docs/specs/operational-observability.md#探活成本)。
 
-## 零样本账号暖启动优先级
+### 零样本账号暖启动优先级
 
 - 本规则统一适用于 Codex、Claude、Grok、DeepSeek、OpenCode 和 Gemini 优先级作用域。
 - 零样本账号指同一 `platform` 与 `eligibleGroupIds` 内、`score=null` 且

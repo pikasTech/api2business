@@ -198,6 +198,7 @@ function priorityChange(
 
 function buildStableRankPriorities(
   ranked: Array<{ row: ScoreRow; combinedScore: number }>,
+  hasTail: boolean,
   policy: PriorityPlanPolicy,
 ): { priorities: number[]; rebalanced: boolean; uniformity: number } {
   const topCount = Math.min(ranked.length, policy.normalizationTopK);
@@ -288,7 +289,9 @@ function buildStableRankPriorities(
       || stableSpan < Math.max(topCount - 1, Math.round(expectedSpan * 0.6))
       || uniformity < policy.minimumPriorityUniformity
   );
-  if (!strictlyOrdered || distributionDrifted) {
+  const collidesWithTail = hasTail && top[topCount - 1] === policy.maximumPriority
+    && normalized[topCount - 1] < policy.maximumPriority;
+  if (!strictlyOrdered || distributionDrifted || collidesWithTail) {
     return { priorities: normalized, rebalanced: true, uniformity };
   }
   return { priorities: stable, rebalanced: false, uniformity };
@@ -539,7 +542,7 @@ function buildPriorityProfile(
       if (order) return order;
       return number(left.row.accountId)! - number(right.row.accountId)!;
     });
-  const stablePriorityPlan = buildStableRankPriorities(ranked, policy);
+  const stablePriorityPlan = buildStableRankPriorities(ranked, scopedRows.length > ranked.length + zeroSampleAccountIds.size, policy);
   let previousScore: number | null = null;
   let previousRank = 0;
   const dynamicChanges = ranked.map(({ row, combinedScore }, index) => {
