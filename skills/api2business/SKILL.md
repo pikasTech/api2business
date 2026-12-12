@@ -231,6 +231,7 @@ bun skills/api2business/scripts/api2business-cli.ts --config config/api2business
   自动探活的首次启用、换题和跨域验收走[自动选题与验收清单](references/upstream-scheduling.md#自动空闲探活选题)。
   V2 是唯一调度运行面；旧全局页面、工作流、写入 API、CLI 命令和
   配置字段已经删除，配置加载会拒绝这些退役字段，禁止兼容复活。
+- 批量额度刷新按[巡检最短操作](references/observability.md#最短操作)用 `upstreams status --summary --json` 核对。
 - 两小时巡检优先使用
   `upstream-scheduling-v2 snapshot --scope <scope> --summary --over-api <absolute-http(s)-URL>`
   获取有界状态、池分、账号计数、覆盖和最近历史；需要完整审计明细时去掉 `--summary`，不要先把完整快照灌入上下文。
