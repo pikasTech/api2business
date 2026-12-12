@@ -1,3 +1,4 @@
+import {reserves} from "./patrol-reserves";
 import {DateTime} from "luxon";
 import type {AdminHttpClient} from "../../../../src/admin-http-client";
 import type {AppConfig} from "../../../../src/config";
@@ -5,7 +6,7 @@ import {userRankingQuery} from "../../../../src/user-ranking-database";
 import {summarizeScoreRanking} from "./score-ranking-summary";
 
 type Row=Record<string,any>;
-type Client=Pick<AdminHttpClient,"observationGet"|"rankScores"|"upstreamTemplateCheck"|"upstreamRechargeCandidates"|
+type Client=Pick<AdminHttpClient,"observationCosts"|"observationGet"|"rankScores"|"upstreamTemplateCheck"|"upstreamRechargeCandidates"|
   "upstreamUsageCacheRead"|"idleProbeCoverage"|"sub2ApiRead">;
 const fields=(r:Row, names:string[])=>Object.fromEntries(names.map(key=>[key,r[key]??null]));
 
@@ -60,9 +61,11 @@ export async function followup(client:Client,config:AppConfig,id:string,scopes:s
   await read("templates",()=>client.upstreamTemplateCheck([]),r=>fields(r,["targetCount","verifiedCount","misalignedCount","skippedCount"]));
   await read("recharge",()=>client.upstreamRechargeCandidates(),r=>({
     ...fields(r,["candidateCount","recommendedCount","omittedCandidateCount"]),
-    review:r.candidates.filter((a:Row)=>a.recommendation==="recharge-review").slice(0,10)
-      .map((a:Row)=>fields(a,["accountId","walletKey","balanceCny","anchorAt","reason"]))
+    review:r.candidates.filter((a:Row)=>["recharge-priority","recharge-review"].includes(a.recommendation))
+      .map((a:Row)=>fields(a,["accountId","platform","baseUrl","recommendation","balanceCny","anchorAt","reason"]))
   }));
+  await read("reserves",()=>client.observationCosts(),r=>reserves(r,
+    config.operations.upstreamManagement.rechargeCandidates.retiredSuppliers,results.recharge?.review??[]));
   await read("quota",()=>client.upstreamUsageCacheRead([]),r=>{
     const schedulable=r.results.filter((a:Row)=>a.schedulable===true);
     return fields(usage({...r,results:schedulable}),["cachedAt","providerCoverage"]);

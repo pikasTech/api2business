@@ -71,6 +71,9 @@ bun scripts/cli.ts tasktree checkpoint list --task tt_44768d47-cd96-4ce8-a4bb-9f
    低成功率主动核查响应提交阶段、精确正文、模板匹配、切号及候选耗尽。
    确有漏配按授权精确修复、全范围同步并核验。禁止泛化 400 和逐账号手工分流。
 3. 核查共享钱包新鲜度、冲突、滚动消耗、停滞、充值建议及七日探活成本。
+   数据不全也要继续处置。按规格逐钱包取可得数据估算，复用 followup 的备付与候选。
+   缺余额或精确金额时在一般储备表列暂估或条件建议、依据和核实动作，禁止因此留空两表。
+   结合可调度状态与近期需求区分当前缺口和历史峰值备付。停用或包月渠道先核对供给与套餐。
    按技能批量 upstreams usage 跟原 workflow 至终态，核对 OpenCode Go 和 CommandCode
    三窗口及替代证据。按调度权威用 UniDesk messages sources 后 search --platform qq
    核对两小时已授权私聊与群聊供给。今日用户用量按 docs/specs/user-usage.md，
