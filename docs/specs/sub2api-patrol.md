@@ -2,12 +2,16 @@
 
 ## 入口
 
-在 NC01 执行。先按触发类型选路径。任务 job_a79e75ca-8357-4780-b375-e43fc953a1ba，
-常驻看板 tt_44768d47-cd96-4ce8-a4bb-9fe626d1d2cd。
-在 /root/unidesk 用 bun scripts/cli.ts tasktree checkpoint list --task 上述ID --limit 3，
-按需 get --checkpoint。直接复用绑定，不搜索列表、回读任务全文或重复加载技能。
-运行参数由本轮平台注入，不改模型。确需核对时按任务 ID get，
-显式 --over-api https://lab-native.hwpod.com/automatic-tasks。
+在 NC01 执行。无事件、无续问的新触发一律启动全巡。首批同时读取看板和规格。
+直接在 /root/unidesk 执行以下原样命令，写进度也沿用其中的 tt_ 编号。
+
+```bash
+bun scripts/cli.ts tasktree checkpoint list --task tt_44768d47-cd96-4ce8-a4bb-9fe626d1d2cd --limit 3
+```
+
+看板读取失败时，仍须立即执行全巡采集，随后补记。按需 get --checkpoint。
+历史事件已结束不能替代本轮。不得因定位、元数据或辅助工具失败提前交卷。
+直接复用平台注入的运行配置，不改模型，不搜索任务列表或回读任务全文。
 
 在 /root/api2business 工作。执行权威为 docs/specs/operational-observability.md，
 先读“自动巡检执行与交付”，按需读对应章节及 skills/api2business/SKILL.md 的专项入口。
@@ -27,8 +31,11 @@
 
 ## 全巡
 
-1. 记录本轮北京时间及固定窗口。先在 /root/api2business 一次执行
-   bun skills/api2business/scripts/api2business-cli.ts observability patrol --scope codex,claude,grok,deepseek --start 起点ISO --end 终点ISO --over-api https://api2business.hwpod.com --json
+1. 记录本轮北京时间及固定窗口。在 /root/api2business 原样执行一次
+   ```bash
+   bun skills/api2business/scripts/api2business-cli.ts observability patrol --scope codex,claude,grok,deepseek --start "$(date -u -d '2 hours ago' +%FT%TZ)" --end "$(date -u +%FT%TZ)" --over-api https://api2business.hwpod.com --json
+   ```
+   长命令等待原调用返回，禁止重复启动。按实际返回窗口登记。
    后续产品命令沿用此前缀和绝对 URL。立即记录报告 ID。
    同窗明细用 observability get --id 报告ID --include-records，按需投影。
    主报告已有停滞、成本和余额。探活成本缺失才单补 probe-costs。
