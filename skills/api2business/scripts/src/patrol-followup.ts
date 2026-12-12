@@ -10,6 +10,12 @@ type Client=Pick<AdminHttpClient,"observationCosts"|"observationGet"|"rankScores
   "upstreamUsageCacheRead"|"idleProbeCoverage"|"sub2ApiRead">;
 const fields=(r:Row, names:string[])=>Object.fromEntries(names.map(key=>[key,r[key]??null]));
 
+function sourceError(r:Row) {
+  const error=r.error;
+  return [error?.code??r.code,typeof error==="string"?error:error?.message??r.message]
+    .filter(v=>typeof v==="string" && v.trim()).join(": ") || "来源返回 ok=false";
+}
+
 export function beijingWindow(window:Row) {
   const local=(value:string)=>DateTime.fromISO(value,{zone:"Asia/Shanghai"});
   const start=local(window.start),end=local(window.end);
@@ -41,17 +47,18 @@ async function today(client:Client,config:AppConfig,window:ReturnType<typeof bei
 export async function followup(client:Client,config:AppConfig,id:string,scopes:string[],usage:(value:Row)=>Row) {
   if (!id || !scopes.length) throw new Error("followup 需要 --id 和 --scope");
   const report:Row=await client.observationGet(id);
-  if(report.ok!==true || report.id!==id) throw new Error("报告 ID 不符或读取失败");
+  if(report.ok!==true) throw new Error(`报告读取失败：${sourceError(report)}`);
+  if(report.id!==id) throw new Error("报告 ID 不符");
   const beijing=beijingWindow(report.window);
   const errors:Record<string,string>={};
   const results:Row={};
   async function read(key:string,get:()=>Promise<Row>,project:(r:Row)=>Row) {
     try {
       const raw=await get();
-      if(raw.ok===false && !(key.startsWith("coverage.") && !raw.error && Number.isInteger(raw.missingCount) && raw.missingCount>0)) errors[key]=String(raw.error??"来源返回 ok=false，见分项");
+      if(raw.ok===false && !(key.startsWith("coverage.") && !raw.error && Number.isInteger(raw.missingCount) && raw.missingCount>0)) errors[key]=sourceError(raw);
       results[key]=project(raw);
     } catch(error) {
-      errors[key]=error instanceof Error?error.message:String(error);
+      errors[key]??=error instanceof Error?error.message:String(error);
     }
   }
   const observedAt=new Date().toISOString();
@@ -66,6 +73,9 @@ export async function followup(client:Client,config:AppConfig,id:string,scopes:s
   }));
   await read("reserves",()=>client.observationCosts(),r=>reserves(r,
     config.operations.upstreamManagement.rechargeCandidates.retiredSuppliers,results.recharge?.review??[]));
+  const reserve=results.reserves;
+  if(reserve?.issues.length || reserve?.omittedWallets>0)
+    errors.reserves??=[...reserve.issues,`省略钱包 ${reserve.omittedWallets}`].join(" / ");
   await read("quota",()=>client.upstreamUsageCacheRead([]),r=>{
     const schedulable=r.results.filter((a:Row)=>a.schedulable===true);
     return fields(usage({...r,results:schedulable}),["cachedAt","providerCoverage"]);
