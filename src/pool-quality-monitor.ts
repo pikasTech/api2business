@@ -438,7 +438,9 @@ export async function collectPoolQualitySample(
   const attributedErrors = errors.filter((row) => Number.isInteger(Number(row.account_id)) && Number(row.account_id) > 0);
   const failovers = weightedRows.filter((row) => row.failover_triggered === true);
   const recovered = failovers.filter((row) => row.kind === "usage");
-  const ttftRows = successes.filter((row) => Number.isFinite(Number(row.first_token_ms)) && Number(row.first_token_ms) >= 0);
+  const ttftRows = successes.filter(({ first_token_ms: value }) =>
+    (typeof value === "number" || (typeof value === "string" && value.trim() !== ""))
+    && Number.isFinite(Number(value)) && Number(value) >= 0);
   const ttft = ttftRows.map((row) => Number(row.first_token_ms));
   const ttftWeights = ttftRows.map(weight);
   const effectiveSampleWeight = weightedCount(weightedRows);
