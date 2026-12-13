@@ -9,7 +9,7 @@
 
 全巡结束前逐项核对真实回执，缺哪项就立即执行哪项，禁止提前输出终止口令。
 
-- 新窗口报告 ID、四域结果、必查项与缺口已记录。
+- 新窗口报告 ID、五域结果、必查项与缺口已记录。
 - 已通过 UniDesk email send 发出本轮定期邮件并核验 receiveVerified=true。
 - 已用下列命令写本轮检查点，包含邮件 job、实收、处置和待观察项。
 
@@ -55,22 +55,23 @@ bun scripts/cli.ts tasktree checkpoint list --task tt_44768d47-cd96-4ce8-a4bb-9f
 
 1. 记录本轮北京时间及固定窗口。在 /root/api2business 原样执行一次
    ```bash
-   bun skills/api2business/scripts/api2business-cli.ts observability patrol --scope codex,claude,grok,deepseek --start "$(date -u -d '2 hours ago' +%FT%TZ)" --end "$(date -u +%FT%TZ)" --over-api https://api2business.hwpod.com --json
+   bun skills/api2business/scripts/api2business-cli.ts observability patrol --scope codex,ultrafast,claude,grok,deepseek --start "$(date -u -d '2 hours ago' +%FT%TZ)" --end "$(date -u +%FT%TZ)" --over-api https://api2business.hwpod.com --json
    ```
    长命令等待原调用返回，禁止重复启动。按实际返回窗口登记。
    后续产品命令沿用此前缀和绝对 URL。立即记录报告 ID。
-   发信前先运行 observability followup --id 报告ID --scope codex,claude,grok,deepseek
+   发信前先运行 observability followup --id 报告ID --scope codex,ultrafast,claude,grok,deepseek
    补核评分、覆盖、模板、充值、额度缓存及今日扣量。邮件标题和正文照用返回的北京起止时间。
    不重复查已有结果。仅缺明细时用 observability get --id 报告ID 配合 jq 选字段。
    不直接输出完整明细，按需用 jq 投影。主报告已有停滞、成本和余额。探活成本缺失才单补 probe-costs。
 2. 分开核对两个系统 SLO、覆盖和真实错误，按规格排除 Luna、语音、探活与内部请求。
-   比较 Codex、Claude、Grok、DeepSeek 快照、池分、最近自动轮次与上轮时间。
+   比较 Codex、UltraFast、Claude、Grok、DeepSeek 快照、池分、最近自动轮次与上轮时间。
    核查 scores rank --calls 100 --summary、priority history、探活覆盖 120 分钟和模板漂移，
    已有字段复用。低分、陈旧、无样本和自动调度失败按
-   skills/api2business/references/upstream-scheduling.md 自愈、回读和四域复验。
+   skills/api2business/references/upstream-scheduling.md 自愈、回读和五域复验。
    低成功率主动核查响应提交阶段、精确正文、模板匹配、切号及候选耗尽。
    确有漏配按授权精确修复、全范围同步并核验。禁止泛化 400 和逐账号手工分流。
 3. 核查共享钱包新鲜度、冲突、滚动消耗、停滞、充值建议及七日探活成本。
+   UltraFast 单列用量、成本、首字延迟与可用供应商。共享钱包合并需求后只给一次充值建议。
    数据不全也要继续处置。按规格逐钱包取可得数据估算，复用 followup 的备付与候选。
    缺余额或精确金额时在一般储备表列暂估或条件建议、依据和核实动作，禁止因此留空两表。
    结合可调度状态与近期需求区分当前缺口和历史峰值备付。停用或包月渠道先核对供给与套餐。

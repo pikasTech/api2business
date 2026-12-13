@@ -1,3 +1,4 @@
+import { addSchedulingScope } from "./configure-scope";
 import { followup } from "./patrol-followup";
 import { collectPatrol } from "./patrol";
 import { verifyObservationWindow } from "./observability-fixture";
@@ -393,7 +394,7 @@ function help(): Record<string, unknown> {
     ok: true,
     usage: "bun skills/api2business/scripts/api2business-cli.ts --config config/api2business.example.yaml [--over-api <absolute-http(s)-URL>] <command>",
     commands: [
-      "config validate | config idle-probes --file <scope-policy.json> [--confirm] | config ranking-internal-users --file <identities.json> [--confirm]",
+      "config validate | config add-scope --scope <name> --file <YAML> [--confirm] | config idle-probes --file <scope-policy.json> [--confirm] | config ranking-internal-users --file <identities.json> [--confirm]",
       "backend check",
       "scores get|pool-quality-refresh|refresh|rank [--calls N] [--account <id-or-name>] [--group <id-or-exact-name>]|aggregate-smoke",
       "scores pool-quality [--scope <configured-scope>] [--platform <same scope>] --over-api <absolute-http(s)-URL> (default codex)",
@@ -1924,6 +1925,10 @@ export async function runCli(args: string[]): Promise<void> {
       return emit(configureObservability(parsed.configPath,parsed.file,parsed.confirm),parsed.json);
     }
     const config = loadConfig(parsed.configPath);
+    if (parsed.command.join(" ") === "config add-scope") {
+      if (!parsed.file || !parsed.scope || parsed.overApi) throw new Error("config add-scope requires --scope and --file and targets the local owning YAML");
+      return emit(addSchedulingScope(parsed.configPath, parsed.file, parsed.scope, parsed.confirm), parsed.json);
+    }
     if (parsed.command.join(' ') === 'config idle-probes') {
       if (!parsed.file || parsed.overApi) throw new Error('config idle-probes requires --file and targets the local owning YAML');
       return emit(configureIdleProbes(parsed.configPath,parsed.file,parsed.confirm),parsed.json);

@@ -180,8 +180,8 @@
   API Key 未返回整体钱包证据时保持“仅 Key 配额/未知”，不能把它当作钱包余额恢复。
   - 同一钱包在单轮中复用成功或失败结果，其他账号别名不重复登录；下一轮仍可重新尝试。
 - 曲线读取 `/api/upstreams/quota-summary` 返回的同一缓存摘要，不另起额度拉取或缓存；前端复用
-  `historyChartMarkup` 绘制 Codex 混池、不降智、Claude、Claude Kiro、Grok 五条人民币余额曲线，共用采样时间轴。
-- 曲线点来自已落库的额度样本，并按当前数据库分组映射归入五组；Claude Kiro 先于通用 Claude
+  `historyChartMarkup` 绘制 Codex 混池、不降智、UltraFast、Claude、Claude Kiro、Grok 六条人民币余额曲线，共用采样时间轴。
+- 曲线点来自已落库的额度样本，并按当前数据库分组映射归入六组；Claude Kiro 先于通用 Claude
   识别，无可用历史样本时保持空态，不以当前余额伪造历史点。
 - 同一 `walletKey` 同时承载多个平台时，余额是共享钱包事实；平台曲线可能重复显示同一钱包，
   这不等于账号被错误加入另一平台。扩展平台实时成本前，必须先完成平台归属核对，

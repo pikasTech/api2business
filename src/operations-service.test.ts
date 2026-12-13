@@ -713,6 +713,7 @@ test("pool quality keeps successful scopes when one platform times out", async (
   expect(partial.failures).toEqual([
     { platform: "codex", error: "sub2api_read_query_timeout: query pool-quality-sample exceeded 15000ms" },
     { platform: "opencode-free", error: "sub2api_read_query_timeout: query pool-quality-sample exceeded 15000ms" },
+    { platform: "ultrafast", error: "sub2api_read_query_timeout: query pool-quality-sample exceeded 15000ms" },
   ]);
   const failingReads = {
     async query() { throw new Error("sub2api_read_query_timeout: query pool-quality-sample exceeded 15000ms"); },

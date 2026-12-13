@@ -27,6 +27,7 @@ export interface OnboardingAccount {
   platform: Platform;
   scope: string | null;
   automaticProbeEnabled: boolean;
+  scopeWarning?: string;
   ok: boolean;
   convertedApiKeyPolicy: boolean;
   templateVerified: boolean;
@@ -77,11 +78,11 @@ export async function initializeUpstreams(
   const accounts: OnboardingAccount[] = [];
   for (const target of selected) {
     const platformScopes = Object.entries(config.operations.upstreamSchedulingV2?.scopes ?? {})
-      .filter(([, scope]) => scope.platform === target.platform);
-    const scope = platformScopes.find(([, scope]) => scope.eligibleGroupIds.some((id) => target.groupIds.includes(id)))
-      ?? platformScopes[0];
+      .filter(([, scope]) => scope.enabled && scope.platform === target.platform);
+    const scope = platformScopes.find(([, scope]) => scope.eligibleGroupIds.some((id) => target.groupIds.includes(id)));
     const item: OnboardingAccount = {
       accountId: target.id, platform: target.platform, scope: scope?.[0] ?? null,
+      ...(!scope ? { scopeWarning: "no_matching_scope" } : {}),
       automaticProbeEnabled: config.operations.upstreamSchedulingV2?.enabled === true
         && scope?.[1].enabled === true && scope[1].features.idleProbe === true,
       ok: false, convertedApiKeyPolicy: false, templateVerified: false, responsesMode: null,
