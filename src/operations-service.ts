@@ -885,6 +885,7 @@ export class OperationsService {
     const walletKeys = [...new Set(samples.map((row) => row.walletKey).filter(Boolean))];
     const projectionMs = performance.now() - projectionStarted;
     const groupsStarted = performance.now();
+    const ultraIds = this.config.operations.upstreamSchedulingV2?.scopes.ultrafast?.eligibleGroupIds ?? [];
     const groupRows = walletKeys.length === 0 ? { rows: [] as Record<string, unknown>[] } : await this.reads.query<Record<string, unknown>>({
       key: `upstream-quota-history-groups:${walletKeys.join(",")}`,
       kind: "upstream-quota-history-groups",
@@ -896,14 +897,17 @@ export class OperationsService {
           FROM accounts a WHERE a.deleted_at IS NULL
         )
         SELECT aw.account_id, aw.wallet_key, aw.platform,
+          array_agg(DISTINCT g.name) FILTER (WHERE g.id = ANY(string_to_array($2, ',')::bigint[])) AS ultra_names,
           COALESCE(string_agg(g.name, '||| ' ORDER BY g.name), '') AS group_names
         FROM account_wallets aw
         LEFT JOIN account_groups ag ON ag.account_id = aw.account_id
         LEFT JOIN groups g ON g.id = ag.group_id AND g.deleted_at IS NULL
         WHERE replace(aw.wallet_key, 'https://direct.rapidapi.cc', 'https://rapidapi.cc') = ANY(string_to_array($1, ',')::text[])
         GROUP BY aw.account_id, aw.wallet_key, aw.platform`,
-      parameters: [walletKeys.join(",")],
+      parameters: [walletKeys.join(","), ultraIds.join(",")],
     });
+    const ultraGroupNames = [...new Set(groupRows.rows.flatMap(row =>
+      Array.isArray(row.ultra_names) ? row.ultra_names.map(String) : []))];
     const groupsReadMs = performance.now() - groupsStarted;
     const aggregateStarted = performance.now();
     type AccountMeta = { accountId: number; walletKey: string; platform: string; names: string[] };
@@ -919,15 +923,15 @@ export class OperationsService {
       const wallets = [...accountsByWallet].filter(([, entries]) => entries.some((meta) => ids.has(meta.accountId))).map(([wallet]) => wallet);
       samples = quotaSamplesForAccounts(samples, accountIds, wallets);
     }
-    type HistoryKey = "codexMix" | "noDegrade" | "claude" | "claudeKiro" | "grok";
+    type HistoryKey = "ultrafast" | "codexMix" | "noDegrade" | "claude" | "claudeKiro" | "grok";
     const groupedHistory = [...new Set(samples.map((row) => row.sampledAt))].sort((left, right) => Date.parse(left) - Date.parse(right)).map((sampledAt) => {
-      const point: Record<HistoryKey, number> & { sampledAt: string } = { sampledAt, codexMix: 0, noDegrade: 0, claude: 0, claudeKiro: 0, grok: 0 };
+      const point: Record<HistoryKey, number> & { sampledAt: string } = { sampledAt, ultrafast: 0, codexMix: 0, noDegrade: 0, claude: 0, claudeKiro: 0, grok: 0 };
       for (const row of samples.filter((item) => item.sampledAt === sampledAt && item.remainingCny !== null)) {
         const walletAccounts = accountsByWallet.get(row.walletKey) ?? [];
         const groupLabels: Record<string, HistoryKey> = {
-          "codex-mix": "codexMix", "no-degrade": "noDegrade", claude: "claude", "claude-kiro": "claudeKiro", grok: "grok",
+          ultrafast: "ultrafast", "codex-mix": "codexMix", "no-degrade": "noDegrade", claude: "claude", "claude-kiro": "claudeKiro", grok: "grok",
         };
-        const groups = new Set<HistoryKey>(walletAccounts.flatMap((meta) => [...quotaMemberships({ groupNames: meta.names, platform: meta.platform, baseUrl: meta.walletKey })].map((group: unknown) => groupLabels[String(group)]).filter((group): group is HistoryKey => Boolean(group))));
+        const groups = new Set<HistoryKey>(walletAccounts.flatMap((meta) => [...quotaMemberships({ groupNames: meta.names, platform: meta.platform, baseUrl: meta.walletKey }, ultraGroupNames)].map((group: unknown) => groupLabels[String(group)]).filter((group): group is HistoryKey => Boolean(group))));
         if (!groups.size) groups.add("codexMix");
         for (const key of groups) point[key] = Number(point[key]) + (row.remainingCny ?? 0);
       }
@@ -941,6 +945,7 @@ export class OperationsService {
       displayHours,
       ...summary,
       history,
+      ultraGroupNames,
       groupHistory: groupedHistory.filter((point) => Date.parse(point.sampledAt) >= Date.now() - displayHours * 3_600_000),
       excludedWalletKeys: quotaMonitorConfig.excludedWalletKeys,
       sourceTimingsMs: { historyQueryMs, projectionMs, groupsReadMs, aggregateMs: performance.now() - aggregateStarted, sampleCount: rows.length },

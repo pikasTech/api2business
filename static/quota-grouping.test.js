@@ -20,3 +20,12 @@ test("a shared wallet keeps Kiro membership alongside its existing Codex and MAX
     { platform: "anthropic", groupNames: ["Claude Code Kiro 渠道", "api2business-probe-1522"] },
   ])).toEqual(new Set(["codex-mix", "claude", "claude-kiro"]));
 });
+
+test("configured UltraFast membership is exact and shared wallets count once per group", () => {
+  const names = ["【24H稳定】GPT 免费 UltraFast"];
+  const uf = { groupNames: [...names, "api2business-probe-1655"] };
+  expect(quotaMemberships(uf, names)).toEqual(new Set(["ultrafast"]));
+  expect(quotaGroup({ groupName: names[0] }, names)).toBe("ultrafast");
+  expect(quotaGroup({ groupName: "GPT other", baseUrl: "https://ultrafast.example" }, names)).toBe("codex-mix");
+  expect(walletQuotaMemberships([uf, uf, {groupNames:["GPT 混池"]}], names)).toEqual(new Set(["ultrafast", "codex-mix"]));
+});

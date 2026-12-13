@@ -107,6 +107,10 @@ description: >-
 
 ## 服务能力配置
 
+- 用 `config add-scope --scope <名称> --file <完整 YAML>` 预览单个新增作用域。
+  核对分组、模型和开关后追加 `--confirm`，不替换已存在的其他策略。
+  发布后按[调度发布复验](references/upstream-scheduling.md#调度发布复验)核对独立轮次。
+
 - `gateway service-policy [--confirm] --over-api <absolute-http(s)-URL>` 预览或异步收敛
   Sub2API 原生模型准入；状态使用 `workflow status --id <workflow-id>`。
 - 配置、自动收敛、语音拒绝与评分排除的唯一规则见
