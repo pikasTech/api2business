@@ -33,7 +33,7 @@ function cny(value) { return value == null ? '—' : `¥${balanceNumber(value, 2
 function usd(value) { return value == null ? '—' : `$${balanceNumber(value, 3)}` }
 function time(value) { if (!value) return '—'; const date = new Date(value); return Number.isFinite(date.getTime()) ? date.toLocaleString('zh-CN', { hour12: false }) : '—' }
 function age(seconds) { const value = Number(seconds); if (!Number.isFinite(value) || value < 0) return '—'; if (value < 60) return `${Math.round(value)} 秒`; if (value < 3600) return `${Math.round(value / 60)} 分钟`; return `${number(value / 3600, 1)} 小时` }
-function scopeLabel(scope) { return scope === 'claude' ? 'Claude' : scope === 'codex' ? 'Codex' : scope === 'grok' ? 'Grok' : scope === 'deepseek' ? 'DeepSeek' : String(scope ?? '') }
+function scopeLabel(scope) { return scope === 'ultrafast' ? 'UltraFast' : scope === 'claude' ? 'Claude' : scope === 'codex' ? 'Codex' : scope === 'grok' ? 'Grok' : scope === 'deepseek' ? 'DeepSeek' : String(scope ?? '') }
 function enabledScope(scope) { return state.scopes.find((item) => item.enabled && item.name === scope)?.name ?? null }
 function scopeFromLocation(fallback) { return enabledScope(new URLSearchParams(location.search).get('scope')) ?? fallback }
 function updateScopeDeepLink(scope, navigation = 'replace') {
@@ -136,11 +136,11 @@ function renderScopeSwitch() {
 }
 
 function renderQuality(quality, scope) {
-  const score = Number(quality?.score); const grade = String(quality?.grade ?? 'insufficient'); const label = scopeLabel(scope)
+  const score = quality?.score == null ? NaN : Number(quality.score); const grade = String(quality?.grade ?? 'insufficient'); const label = scopeLabel(scope)
   $('#v2-quality-title').textContent = `${label} 综合质量`; $('#v2-quality-state').textContent = `最近 ${number(quality?.recentCallLimit)} 次被动调用 · 评分采样 ${time(quality?.sampledAt)}${quality?.sampleStale ? '（陈旧）' : ''} · 排除语音和内部探活`
   $('#v2-quality-score').textContent = Number.isFinite(score) ? score.toFixed(1) : '—'; $('#v2-quality-grade').textContent = grade === 'insufficient' ? '证据不足' : `${grade} 级`; $('#v2-quality-score').closest('.pool-quality-score').dataset.grade = grade
   $('#v2-quality-outcomes').textContent = `${number(quality?.rawSuccessRequests ?? quality?.successRequests)} / ${number(quality?.rawFailureRequests ?? quality?.failureRequests)}`; $('#v2-quality-failure-rate').textContent = `失败率 ${percent(quality?.failureRate)}`
-  $('#v2-quality-failover').textContent = `${number(quality?.rawFailoverRecovered ?? quality?.failoverRecovered)} / ${number(quality?.rawFailoverRequests ?? quality?.failoverRequests)}`; $('#v2-quality-ttft').textContent = quality?.ttftP95Ms == null ? '—' : `${number(Math.round(Number(quality.ttftP95Ms)))} ms`; $('#v2-quality-ttft-samples').textContent = `首 token 样本 ${number(quality?.rawFirstTokenSamples ?? quality?.firstTokenSamples)}`
+  $('#v2-quality-failover').textContent = `${number(quality?.rawFailoverRecovered ?? quality?.failoverRecovered)} / ${number(quality?.rawFailoverRequests ?? quality?.failoverRequests)}`; $('#v2-quality-ttft').textContent = quality?.ttftP95Ms == null ? '暂无样本' : `${number(Math.round(Number(quality.ttftP95Ms)))} ms`; $('#v2-quality-ttft-samples').textContent = `首 token 样本 ${number(quality?.rawFirstTokenSamples ?? quality?.firstTokenSamples)}`
   const history = Array.isArray(quality?.history) ? quality.history : []
   $('#v2-quality-chart').innerHTML = historyChartMarkup(history, { series: [{ key: 'score', className: 'chart-pool-quality', label: '当前采样' }, { key: 'rollingScore', className: 'chart-pool-quality-rolling', label: '100 点滚动' }], valueFormatter: (value) => number(value, 1), unit: '质量分 / 100', ariaLabel: `${label} 最近一百个采样点综合质量评分`, yMin: 0, yMax: 100 })
   bindHistoryChartTooltip($('#v2-quality-chart'))

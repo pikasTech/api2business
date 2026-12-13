@@ -349,3 +349,15 @@ test("pool quality rolling score uses the latest 100 sample points", () => {
   }));
   expect(poolQualityHistory(rows).at(-1)?.rollingScore).toBe(100);
 });
+
+test("UltraFast keeps successful non-stream calls without manufacturing a zero latency", async () => {
+  const config = loadConfig("config/api2business.example.yaml");
+  const rows = [null, "", " ", undefined].map((first_token_ms,i) => ({
+    kind:"usage", account_id:1655, request_id:String(i), stream:false, first_token_ms,
+  }));
+  const reads = { query: async () => ({ rows }) } as unknown as Sub2ApiReadClient;
+  const collect = () => collectPoolQualitySample(config, reads, "2026-12-13T02:58:00Z", "ultrafast");
+  expect(await collect()).toMatchObject({ rawSuccessRequests:4, rawFirstTokenSamples:0, ttftP95Ms:null });
+  rows.push({kind:"usage",account_id:1655,request_id:"4",stream:true,first_token_ms:"2152"});
+  expect(await collect()).toMatchObject({ rawSuccessRequests:5, rawFirstTokenSamples:1, ttftP95Ms:2152 });
+});
