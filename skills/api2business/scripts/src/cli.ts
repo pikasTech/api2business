@@ -1,5 +1,5 @@
 import { addSchedulingScope } from "./configure-scope";
-import { followup } from "./patrol-followup";
+import { followup, summarizeFollowup } from "./patrol-followup";
 import { collectPatrol } from "./patrol";
 import { verifyObservationWindow } from "./observability-fixture";
 import { observabilityHelp, configureObservability, compactObservation, checkObservability } from "./observability";
@@ -1139,7 +1139,8 @@ async function remote(parsed: Parsed, config: ReturnType<typeof loadConfig>, tar
     if (parsed.command[1] === "verify") return await verifyObservationWindow(client, config);
     if (parsed.command[1] === "followup") {
       if (parsed.start || parsed.end) throw new Error("followup 仅使用 --id 的报告窗口");
-      return followup(client,config,parsed.id??"",(parsed.scope??"").split(",").map(s=>s.trim()).filter(Boolean),summarizeUsageCache);
+      const result=await followup(client,config,parsed.id??"",(parsed.scope??"").split(",").map(s=>s.trim()).filter(Boolean),summarizeUsageCache);
+      return parsed.summary ? summarizeFollowup(result) : result;
     }
     if (parsed.command[1] === "patrol") {
       if (parsed.id) throw new Error("已有报告请用 observability get --id");
@@ -1917,8 +1918,8 @@ export async function runCli(args: string[]): Promise<void> {
       throw new Error("--refresh/--cache-only 只适用于 upstream-scheduling-v2 snapshot");
     }
     const summaryCommand = parsed.command.join(" ");
-    if (parsed.summary && !(parsed.command[0] === "upstream-scheduling-v2" && parsed.command[1] === "snapshot") && summaryCommand !== "scores rank" && summaryCommand !== "upstreams status" && summaryCommand !== "upstreams usage-cache") {
-      throw new Error("--summary 只适用于 upstream-scheduling-v2 snapshot、scores rank、upstreams usage-cache 或 upstreams status");
+    if (parsed.summary && !(parsed.command[0] === "upstream-scheduling-v2" && parsed.command[1] === "snapshot") && summaryCommand !== "scores rank" && summaryCommand !== "upstreams status" && summaryCommand !== "upstreams usage-cache" && summaryCommand !== "observability followup") {
+      throw new Error("--summary 只适用于 upstream-scheduling-v2 snapshot、scores rank、upstreams usage-cache、upstreams status 或 observability followup");
     }
     if (parsed.command.join(" ") === "observability configure") {
       if (!parsed.file) throw new Error("observability configure requires --file");

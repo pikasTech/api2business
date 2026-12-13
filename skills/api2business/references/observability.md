@@ -21,7 +21,8 @@
 
 - [巡检执行与交付](../../../docs/specs/operational-observability.md#自动巡检执行与交付)
   使用 `observability patrol --scope codex,claude,grok,deepseek --start ISO --end ISO --over-api https://api2business.hwpod.com --json`。
-  先用 `observability followup --id UUID --scope codex,claude,grok,deepseek --over-api https://api2business.hwpod.com --json` 补查。
+  先用 `observability followup --id UUID --scope codex,claude,grok,deepseek --summary --over-api https://api2business.hwpod.com --json` 补查；
+  摘要最多保留三条充值复核、备付建议和额度供应商记录，并给出真实总数与省略数，缺项时再读取完整模式。
   `reserves.advice` 列钱包测算，`recharge.review` 列账号复核线索。
   `basis` 区分滚动消耗、完整日峰值和窗口日均。先看 `walletSchedulable` 和近期需求。
   `errors` 非空时继续用 `results` 中成功项，按 `issues` 定位异常钱包，无需重跑全巡。

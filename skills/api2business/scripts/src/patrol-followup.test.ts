@@ -1,5 +1,5 @@
 import {expect,test} from "bun:test";
-import {beijingWindow,followup} from "./patrol-followup";
+import {beijingWindow,followup,summarizeFollowup} from "./patrol-followup";
 
 const window={start:"2026-12-12T09:54:12Z",end:"2026-12-12T11:54:12Z"};
 test("北京时间与报告结束日零点按同一窗口换算",()=>{
@@ -71,4 +71,35 @@ test("补查保留结构化上游故障，不能用缺少 candidates 的异常�
   expect(result.errors.reserves).toContain("walletKey");
   expect(result.results.reserves.advice[0]).toMatchObject({gapCny:7,basis:"recent24Hours"});
   expect(result.results["coverage.test"].ok).toBe(true);
+});
+
+test("摘要限制重复集合，同时保留真实总数、省略数和来源错误",()=>{
+  const value={
+    ok:false,id:"report",observedAt:"2026-12-13T20:00:00Z",errors:{recharge:"timeout"},
+    results:{
+      today:{users:1},
+      scores:{accountCount:2},
+      templates:{targetCount:3},
+      recharge:{candidateCount:20,recommendedCount:12,omittedCandidateCount:0,
+        review:Array.from({length:12},(_,index)=>({accountId:index+1,platform:"openai",debugPayload:"x".repeat(100)}))},
+      reserves:{capturedAt:"2026-12-13T20:00:00Z",walletCount:30,omittedWallets:0,
+        issues:Array.from({length:11},(_,index)=>`issue-${index}`),
+        advice:Array.from({length:14},(_,index)=>({walletKey:`wallet-${index}`,debugPayload:"x".repeat(100)}))},
+      quota:{cachedAt:Array.from({length:12},(_,index)=>`cache-${index}`),
+        providerCoverage:Array.from({length:13},(_,index)=>({provider:`provider-${index}`,debugPayload:"x".repeat(100)}))},
+      "coverage.codex":{ok:false,targetCount:51,coveredCount:49,missingCount:2},
+    },
+  };
+  const summary=summarizeFollowup(value);
+  const results=summary.results as Record<string,any>;
+  expect(summary.errors).toEqual({recharge:"timeout"});
+  expect(results.recharge).toMatchObject({reviewTotal:12,reviewOmitted:9});
+  expect(results.recharge.review).toHaveLength(3);
+  expect(results.recharge.review[0]).not.toHaveProperty("debugPayload");
+  expect(results.reserves).toMatchObject({issuesTotal:11,issuesOmitted:8,adviceTotal:14,adviceOmitted:11});
+  expect(results.reserves.advice).toHaveLength(3);
+  expect(results.quota).toMatchObject({cachedAtTotal:12,cachedAtOmitted:9,providerCoverageTotal:13,providerCoverageOmitted:10});
+  expect(results.quota.providerCoverage).toHaveLength(3);
+  expect(results.quota.providerCoverage[0]).not.toHaveProperty("debugPayload");
+  expect(results["coverage.codex"]).toMatchObject({missingCount:2});
 });

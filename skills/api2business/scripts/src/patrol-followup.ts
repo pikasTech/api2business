@@ -9,6 +9,23 @@ type Row=Record<string,any>;
 type Client=Pick<AdminHttpClient,"observationCosts"|"observationGet"|"rankScores"|"upstreamTemplateCheck"|"upstreamRechargeCandidates"|
   "upstreamUsageCacheRead"|"idleProbeCoverage"|"sub2ApiRead">;
 const fields=(r:Row, names:string[])=>Object.fromEntries(names.map(key=>[key,r[key]??null]));
+const presentFields=(r:Row, names:string[])=>Object.fromEntries(names
+  .filter(key=>r[key]!==undefined)
+  .map(key=>[key,r[key]??null]));
+
+function record(value:unknown):Row {
+  return value && typeof value==="object" && !Array.isArray(value) ? value as Row : {};
+}
+
+function bounded(value:unknown, limit=10) {
+  const items=Array.isArray(value) ? value : [];
+  return {items:items.slice(0,limit),total:items.length,omitted:Math.max(0,items.length-limit)};
+}
+
+function boundedFields(value:unknown, names:string[], limit=10) {
+  const boundedValue=bounded(value,limit);
+  return {...boundedValue,items:boundedValue.items.map(item=>presentFields(record(item),names))};
+}
 
 function sourceError(r:Row) {
   const error=r.error;
@@ -85,4 +102,60 @@ export async function followup(client:Client,config:AppConfig,id:string,scopes:s
     return fields(r,["ok","observedAt","targetCount","coveredCount","missingCount","actionableMissingCount","exemptErrorCount"]);
   });
   return {ok:!Object.keys(errors).length,id,beijing,observedAt,results,errors};
+}
+
+export function summarizeFollowup(value:Row,limit=3):Row {
+  const results=record(value.results);
+  const recharge=record(results.recharge);
+  const reserves=record(results.reserves);
+  const quota=record(results.quota);
+  const review=boundedFields(recharge.review,[
+    "accountId","platform","baseUrl","recommendation","reason","balanceCny","anchorAt","sourceAt",
+    "freshness","recent24HoursCny","basis","partial","gapCny","walletSchedulable",
+  ],limit);
+  const advice=boundedFields(reserves.advice,[
+    "walletKey","platforms","sourceAt","freshness","conflict","remainingCny","recent24HoursCny",
+    "recentMissing","basis","partial","forecastCny","budgetCny","gapCny","provisionalReserveCny",
+    "walletSchedulable",
+  ],limit);
+  const issues=bounded(reserves.issues,limit);
+  const providers=boundedFields(quota.providerCoverage,[
+    "provider","accountCount","schedulableAccountCount","attemptedCount","succeededCount","failedCount","windows",
+  ],limit);
+  const cachedAt=bounded(quota.cachedAt,limit);
+  const coverage=Object.fromEntries(Object.entries(results)
+    .filter(([key])=>key.startsWith("coverage.")));
+  return {
+    ...fields(value,["ok","id","beijing","observedAt","target","canonicalUrl","transport"]),
+    errors:value.errors??{},
+    results:{
+      ...coverage,
+      today:results.today??null,
+      scores:results.scores??null,
+      templates:results.templates??null,
+      recharge:{
+        ...fields(recharge,["candidateCount","recommendedCount","omittedCandidateCount"]),
+        review:review.items,
+        reviewTotal:review.total,
+        reviewOmitted:review.omitted,
+      },
+      reserves:{
+        ...fields(reserves,["capturedAt","window","walletCount","omittedWallets"]),
+        issues:issues.items,
+        issuesTotal:issues.total,
+        issuesOmitted:issues.omitted,
+        advice:advice.items,
+        adviceTotal:advice.total,
+        adviceOmitted:advice.omitted,
+      },
+      quota:{
+        cachedAt:cachedAt.items,
+        cachedAtTotal:cachedAt.total,
+        cachedAtOmitted:cachedAt.omitted,
+        providerCoverage:providers.items,
+        providerCoverageTotal:providers.total,
+        providerCoverageOmitted:providers.omitted,
+      },
+    },
+  };
 }
