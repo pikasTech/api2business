@@ -14,8 +14,9 @@ rules:
   - model not found
   - model_not_found
   - invalid model
+  - model is unavailable on every account (per-model cooldown), try another model
   durationMinutes: 3
-  description: DeepSeek 明确返回模型不存在或能力不可用时短暂切号
+  description: DeepSeek 上游明确返回模型不存在、能力不可用或该模型在所有账号上冷却时短暂切号
 - errorCode: 401
   keywords:
   - invalid api key
