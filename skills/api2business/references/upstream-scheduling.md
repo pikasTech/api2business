@@ -611,8 +611,13 @@
     - 原生 SQL 查询超时时调用 `cancel()`，回收失效主池并最多重试一次只读查询。
     - 第二次失败返回原错误并退役失败池，不留下无期限挂起查询。
     - 健康查询使用更短预算；主池恢复不重建持有优先级 advisory lock 的独立池。
+    - 主池空闲回收沿用读取预算，向上取整到秒。锁池不应用空闲回收。
+      退役旧池必须向驱动传入正数关闭期限，外层等待超时只表示未确认关闭。
+      复验时按 `api2business-operations-main` 与 `api2business-operations-priority`
+      区分连接，确认旧进程号已从 `pg_stat_activity` 消失，锁连接未更换。
     - 快照持久化超时取消并返回失败，不自动重放业务写入。
     - `reads status` 同时披露 broker 和 `operationsDatabase` 的恢复次数与读取超时。
+      经营库的 `retirementFailures` 统计退役失败或未确认次数。
 
   - 评分刷新失败时必须保留最后一次成功的账号数据，并让刷新作业以失败终态返回；
     不得把带旧 `refreshedAt` 的陈旧快照报告为本次刷新成功。排查停更时同时核对

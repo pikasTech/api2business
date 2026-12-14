@@ -49,15 +49,16 @@ export class OperationsStore {
   private closed = false;
   private readTimeouts = 0;
   private connectionRecycles = 0;
+  private retirementFailures = 0;
 
   constructor(
     private readonly databaseUrl: string,
-    private readonly sqlFactory: OperationsSqlFactory = (url, max, prepare) => new SQL(url, { max, prepare }),
+    private readonly sqlFactory?: OperationsSqlFactory,
     private readonly prepareStatements = false,
     private readonly readTimeoutMs = 15_000,
   ) {
-    this.sql = this.createSql(4);
-    this.priorityOptimizationQueueSql = this.createSql(1);
+    this.sql = this.createSql("main");
+    this.priorityOptimizationQueueSql = this.createSql("priority");
   }
 
   async migrate(): Promise<void> {
@@ -453,12 +454,20 @@ export class OperationsStore {
     });
   }
 
-  private createSql(max: number): SQL {
-    return this.sqlFactory(this.databaseUrl, max, this.prepareStatements);
+  private createSql(role: "main" | "priority"): SQL {
+    const max = role === "main" ? 4 : 1;
+    if (this.sqlFactory) return this.sqlFactory(this.databaseUrl, max, this.prepareStatements);
+    return new SQL(this.databaseUrl, {
+      max, prepare: this.prepareStatements,
+      connection: { application_name: `api2business-operations-${role}` },
+      // A reserved session can be idle while its advisory lock is in use.
+      ...(role === "main" ? { idleTimeout: Math.ceil(this.readTimeoutMs / 1000) } : {}),
+    });
   }
 
   connectionStatus() {
     return { generation: this.connectionGeneration, connectionRecycles: this.connectionRecycles,
+      retirementFailures: this.retirementFailures,
       readTimeouts: this.readTimeouts, readTimeoutMs: this.readTimeoutMs, recovering: this.recyclePromise !== null };
   }
 
@@ -533,21 +542,32 @@ export class OperationsStore {
   }
 
   private async recycleConnections(observedGeneration: number): Promise<void> {
+    while (this.recyclePromise) await this.recyclePromise;
     if (this.closed || observedGeneration !== this.connectionGeneration) return;
-    if (this.recyclePromise) return await this.recyclePromise;
     const recycle = (async () => {
-      if (this.closed || observedGeneration !== this.connectionGeneration) return;
       const expiredSql = this.sql;
       // Main reads must not release the independent priority-operation advisory lock.
-      this.sql = this.createSql(4);
+      this.sql = this.createSql("main");
       this.connectionGeneration += 1;
       this.connectionRecycles += 1;
-      console.error(JSON.stringify({ ok: true, component: "operations-database-recovery",
-        generation: this.connectionGeneration, readTimeouts: this.readTimeouts, valuesPrinted: false }));
-      await Promise.race([
-        expiredSql.close({ timeout: 0 }).catch(() => undefined),
-        Bun.sleep(1500),
-      ]);
+      // Bun 1.3.13 treats zero as an unbounded drain when work is pending.
+      // The driver deadline closes sockets. The outer timer only bounds our wait.
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      let retirement = "closed";
+      try {
+        retirement = await Promise.race([
+          expiredSql.close({ timeout: 1 }).then(() => "closed"),
+          new Promise<string>(resolve => { timer = setTimeout(() => resolve("unconfirmed"), 1500); }),
+        ]);
+      } catch {
+        retirement = "failed";
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+      if (retirement !== "closed") this.retirementFailures++;
+      console.error(JSON.stringify({ ok: retirement === "closed", component: "operations-database-recovery",
+        generation: this.connectionGeneration, readTimeouts: this.readTimeouts,
+        retirement, retirementFailures: this.retirementFailures, valuesPrinted: false }));
     })();
     this.recyclePromise = recycle;
     try {

@@ -142,6 +142,77 @@ test("a permanently hung database returns a bounded error and retires the retry 
   } finally { await store.close(); }
 });
 
+test("concurrent failures drain one main pool with a positive driver deadline", async () => {
+  let pools = 0;
+  const closed: number[] = [];
+  const store = new OperationsStore("postgres://fixture", (_url, max) => {
+    const generation = max === 1 ? 0 : ++pools;
+    const client = sqlClient(async () => {
+      if (generation === 1) throw new Error("connection reset");
+      return [];
+    });
+    client.close = async options => {
+      closed.push(generation);
+      if (generation === 1 && !(Number(options?.timeout) > 0)) throw new Error("unbounded close");
+      await Bun.sleep(5);
+    };
+    return client;
+  });
+  try {
+    await Promise.all([store.health(), store.health(), store.health()]);
+    expect(closed).toEqual([1]);
+    expect(pools).toBe(2);
+    expect(store.connectionStatus()).toMatchObject({ connectionRecycles: 1, retirementFailures: 0 });
+  } finally { await store.close(); }
+});
+
+test("failed retirement is visible without replaying a lost write", async () => {
+  let writes = 0;
+  let first = true;
+  const store = new OperationsStore("postgres://fixture", () => {
+    const db = sqlClient(async () => []);
+    if (!first) return db;
+    first = false;
+    const broken = sqlClient(async () => { writes++; throw new Error("connection reset"); });
+    broken.close = async () => { throw new Error("close failed"); };
+    return broken;
+  });
+  try {
+    await expect(store.observeHttp(new Date().toISOString(), "fixture", "/health", 200, 1)).rejects.toThrow("connection reset");
+    expect(writes).toBe(1);
+    expect(store.connectionStatus().retirementFailures).toBe(1);
+    await store.health();
+  } finally { await store.close(); }
+});
+
+test.skipIf(!process.env.TEST_OPERATIONS_POOL)("PostgreSQL drops retired sessions even with an outstanding reservation", async () => {
+  const url = process.env.API2BUSINESS_DATABASE_URL;
+  if (!url) throw new Error("missing test database URL");
+  const store = new OperationsStore(url, undefined, true, 10_000);
+  const lock = await store["priorityOptimizationQueueSql"].reserve();
+  try {
+    const [owner] = await lock`SELECT pg_backend_pid() AS pid`;
+    for (let i = 0; i < 3; i++) {
+      const held = await store["sql"].reserve();
+      const [old] = await held`SELECT pg_backend_pid() AS pid`;
+      let attempts = 0;
+      await store.readWithConnectionRecovery(async () => {
+        if (!attempts++) throw new Error("connection reset");
+        await store.health();
+      });
+      const [result] = await lock`
+        SELECT pg_backend_pid() AS pid,
+               EXISTS (SELECT FROM pg_stat_activity WHERE pid=${old.pid}) AS leaked`;
+      if (result.leaked) held.release();
+      expect(result).toMatchObject({ pid: owner.pid, leaked: false });
+    }
+    expect(store.connectionStatus()).toMatchObject({ connectionRecycles: 3, retirementFailures: 0 });
+  } finally {
+    lock.release();
+    await store.close();
+  }
+}, 10_000);
+
 test("历史费率读取只扫描窗口前 30 天锚点，不扫描全部历史", async () => {
   let queryText = "";
   const store = new OperationsStore("postgres://fixture", () => sqlClient(async (sql) => {
