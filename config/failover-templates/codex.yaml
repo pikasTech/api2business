@@ -182,6 +182,7 @@ rules:
   keywords:
   - upstream service temporarily unavailable
   - service temporarily unavailable
+  - upstream request failed
   - 服务暂时繁忙，请稍后重试
   - overloaded
   - origin web server returned an invalid or incomplete response
@@ -199,7 +200,7 @@ rules:
   - 'error code: 503'
   - 'status code: 503'
   durationMinutes: 3
-  description: 上游服务暂时不可用或流响应异常
+  description: 上游服务暂时不可用、包装层 upstream request failed 或流响应异常
 - errorCode: 504
   keywords:
   - concurrency limit exceeded
