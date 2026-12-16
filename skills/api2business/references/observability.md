@@ -20,9 +20,13 @@
 ## 最短操作
 
 - [巡检执行与交付](../../../docs/specs/operational-observability.md#自动巡检执行与交付)
-  使用 `observability patrol --scope codex,claude,grok,deepseek --start ISO --end ISO --over-api https://api2business.hwpod.com --json`。
-  先用 `observability followup --id UUID --scope codex,claude,grok,deepseek --summary --over-api https://api2business.hwpod.com --json` 补查；
-  摘要最多保留三条充值复核、备付建议和额度供应商记录，并给出真实总数与省略数，缺项时再读取完整模式。
+  使用 `observability patrol --scope codex,ultrafast,claude,grok,deepseek --start ISO --end ISO --over-api https://api2business.hwpod.com --json`。
+  从返回值取 `report.id`，核对 `report.window`、`snapshots`、`probeCosts` 和 `errors`。
+  用 `observability followup --id UUID --scope codex,ultrafast,claude,grok,deepseek --over-api https://api2business.hwpod.com --json` 补查。
+  已有本轮批次时附 `--workflow-id ID`，仅读取一次原额度工作流，见 `results.workflow`。
+  默认返回完整备付与复核线索，已给出钱包测算时按 `walletKey` 关联。
+  `--summary` 只供预览，最多三条充值复核、备付建议和额度供应商记录，另有总数和省略数。
+  其余补查项在 `results` 下。
   `reserves.advice` 列钱包测算，`recharge.review` 列账号复核线索。
   `basis` 区分滚动消耗、完整日峰值和窗口日均。先看 `walletSchedulable` 和近期需求。
   `errors` 非空时继续用 `results` 中成功项，按 `issues` 定位异常钱包，无需重跑全巡。
@@ -31,8 +35,11 @@
   `upstreams status --id <workflow-id> --summary --over-api https://api2business.hwpod.com --json`。
   核对 `terminal`、`targetCount`、`succeeded`、`failed` 和 `quotaWindowCoverage`。
   缺少单项证据时才去掉 `--summary`，用 jq 筛选目标字段后读取。
-  续查主报告用 `observability get --id UUID`，按需加 `--include-records`。
-  快照和成本缺项分别用对应作用域 snapshot 与 probe-costs 补查。
+  整组回执遗失才给 followup 加 `--resume`，返回与 patrol 同形的报告、当前快照和原截止时间的探活成本。
+  仅缺部分来源时单用 `--only snapshot.codex,probeCosts,coverage.claude` 等，按 errors 键选择，
+  不与 `--workflow-id`、`--summary`、`--resume` 合用。工作流单用 status。
+  仅需报告摘要用 `--only report`。明细用 `observability get --id UUID`，按需加 `--include-records`。
+  get 的报告字段直接在顶层，不包含快照、探活成本或实时补查。
   以下是单项入口，不要求逐条重跑。
 
 ```bash

@@ -1,3 +1,5 @@
+import {summarizeWorkflowStatus} from "./workflow-status-summary";
+export {summarizeWorkflowStatus};
 import { addSchedulingScope } from "./configure-scope";
 import { followup, summarizeFollowup } from "./patrol-followup";
 import { collectPatrol } from "./patrol";
@@ -58,6 +60,9 @@ interface Parsed {
   refresh: boolean;
   summary: boolean;
   id: string | null;
+  workflowId: string | null;
+  only: string | null;
+  resume: boolean;
   requestId: string | null;
   component: NativeServiceId | "all" | null;
   limit: number | null;
@@ -276,8 +281,8 @@ export function parseArgs(args: string[]): Parsed {
   }
   const configPath = value(args, "--config");
   if (!configPath) throw new Error("--config is required; run from the Api2Business repository root (where config/api2business.yaml exists) or pass --config <owning-YAML>");
-  const optionNames = new Set(["--over-api", "--config", "--target", "--id", "--request-id", "--limit", "--top", "--draws", "--component", "--tail", "--calls", "--days", "--account", "--accounts", "--group", "--start", "--end", "--since", "--until", "--day", "--period", "--cost-cny", "--unit-cost-cny", "--amount-cny", "--direction", "--category", "--description", "--plan-type", "--scope", "--selection", "--profile", "--session-ttl-seconds", "--burst-count", "--burst-interval", "--manifest", "--click-selector", "--selector", "--model", "--file", "--output", "--priority", "--capacity", "--rate-multiplier", "--groups", "--proxy-id", "--external-costs-json", "--base-url", "--mode", "--account-id", "--stage", "--suffix", "--rate", "--recharge-cny", "--remaining-usd", "--rounds", "--window-minutes", "--page", "--search", "--product", "--quantity", "--format", "--hub-id", "--state", "--before-id", "--idempotency-key", "--platform", "--pool-mode", "--upstream-model"]);
-  const flags = new Set(["--confirm", "--check", "--include-records", "--json", "--cache-only", "--refresh", "--summary", "--affected-only", "--api-key-stdin", "--template-only", "--ticket-stdin", "--code-stdin", "--card-code-stdin", "--full-page"]);
+  const optionNames = new Set(["--over-api", "--config", "--target", "--id", "--workflow-id", "--only", "--request-id", "--limit", "--top", "--draws", "--component", "--tail", "--calls", "--days", "--account", "--accounts", "--group", "--start", "--end", "--since", "--until", "--day", "--period", "--cost-cny", "--unit-cost-cny", "--amount-cny", "--direction", "--category", "--description", "--plan-type", "--scope", "--selection", "--profile", "--session-ttl-seconds", "--burst-count", "--burst-interval", "--manifest", "--click-selector", "--selector", "--model", "--file", "--output", "--priority", "--capacity", "--rate-multiplier", "--groups", "--proxy-id", "--external-costs-json", "--base-url", "--mode", "--account-id", "--stage", "--suffix", "--rate", "--recharge-cny", "--remaining-usd", "--rounds", "--window-minutes", "--page", "--search", "--product", "--quantity", "--format", "--hub-id", "--state", "--before-id", "--idempotency-key", "--platform", "--pool-mode", "--upstream-model"]);
+  const flags = new Set(["--resume", "--confirm", "--check", "--include-records", "--json", "--cache-only", "--refresh", "--summary", "--affected-only", "--api-key-stdin", "--template-only", "--ticket-stdin", "--code-stdin", "--card-code-stdin", "--full-page"]);
   const command: string[] = [];
   flags.add('--no-build');
   for (let index = 0; index < args.length; index += 1) {
@@ -287,6 +292,8 @@ export function parseArgs(args: string[]): Parsed {
     if (item.startsWith("--")) throw new Error(`unknown option ${item}`);
     command.push(item);
   }
+  if (command.join(" ") !== "observability followup" && ["--resume","--workflow-id","--only"].some(flag=>args.includes(flag)))
+    throw new Error("--resume、--workflow-id 和 --only 仅适用于 observability followup");
   if (command.join(" ") === "scores rank" && value(args, "--scope") !== null) {
     throw new Error("scores rank 不支持 --scope；请改用 --group/--account，或用 upstream-scheduling-v2 snapshot --scope <scope>");
   }
@@ -328,6 +335,9 @@ export function parseArgs(args: string[]): Parsed {
     refresh: args.includes("--refresh"),
     summary: args.includes("--summary"),
     id: value(args, "--id"),
+    workflowId: value(args, "--workflow-id"),
+    only: value(args, "--only"),
+    resume: args.includes("--resume"),
     requestId: value(args, "--request-id"),
     component,
     limit: integer("--limit"),
@@ -945,82 +955,6 @@ export function summarizeUsageCache(value: Record<string, unknown>): Record<stri
   };
 }
 
-export function summarizeWorkflowStatus(value: Record<string, unknown>): Record<string, unknown> {
-  const result = record(value.result);
-  const summary: Record<string, unknown> = {
-    target: value.target,
-    transport: value.transport,
-    ok: value.ok,
-    workflowId: value.workflowId,
-    runId: value.runId,
-    state: value.state,
-    terminal: value.terminal,
-    error: value.error,
-  };
-  if (result) {
-    summary.resultOk = result.ok;
-    summary.resultStatus = result.status;
-    summary.refreshedAt = result.refreshedAt;
-    summary.window = result.window;
-    summary.groupCount = Array.isArray(result.groups) ? result.groups.length : null;
-    summary.accountCount = Array.isArray(result.accounts) ? result.accounts.length : null;
-    for (const key of ["targetCount", "appliedCount", "verifiedCount", "failedCount", "misalignedCount", "skippedCount"]) {
-      if (key in result) summary[key] = result[key];
-    }
-    if (result.operation === "usage") {
-      for (const key of ["succeeded", "failed", "providers", "quotaWindowCoverage", "quotaProviderCoverage"]) {
-        if (key in result) summary[key] = result[key];
-      }
-      const warnings = Array.isArray(result.lowQuotaWarnings)
-        ? result.lowQuotaWarnings.map(record).filter((row): row is Record<string, unknown> => row !== null)
-        : [];
-      summary.lowQuotaWarningCount = warnings.length;
-      summary.lowQuotaWarnings = warnings.slice(0, 20);
-      const failedGroups = new Map<string, { provider: string; error: string; errorTruncated: boolean; count: number; accountIds: Array<number> }>();
-      for (const raw of Array.isArray(result.results) ? result.results : []) {
-        const row = record(raw);
-        if (!row || row.ok === true) continue;
-        const provider = String(row.provider ?? "unknown");
-        const rawError = String(row.error ?? "unknown failure");
-        const error = rawError.length > 240 ? `${rawError.slice(0, 240)}…` : rawError;
-        const errorTruncated = error !== rawError;
-        const key = `${provider}\u0000${error}`;
-        const group = failedGroups.get(key) ?? { provider, error, errorTruncated, count: 0, accountIds: [] };
-        group.count += 1;
-        const accountId = Number(row.accountId);
-        if (Number.isSafeInteger(accountId) && accountId > 0 && group.accountIds.length < 10) group.accountIds.push(accountId);
-        failedGroups.set(key, group);
-      }
-      const groups = [...failedGroups.values()].sort((left, right) => right.count - left.count || left.provider.localeCompare(right.provider) || left.error.localeCompare(right.error));
-      summary.failedResultGroupCount = groups.length;
-      summary.failedResultGroups = groups.slice(0, 20).map((group) => ({
-        ...group,
-        omittedAccountIds: Math.max(0, group.count - group.accountIds.length),
-      }));
-    }
-    const onboarding = record(result.onboarding) ?? (result.operation === "initialize" ? result : null);
-    if (onboarding) {
-      summary.onboardingStatus = onboarding.status;
-      summary.configurationVerified = onboarding.verifiedCount;
-      summary.probeVerified = onboarding.probeVerifiedCount;
-      summary.onboardingAccounts = Array.isArray(onboarding.accounts) ? onboarding.accounts.slice(0, 20) : [];
-      summary.omittedAccounts = Array.isArray(onboarding.accounts) ? Math.max(0, onboarding.accounts.length - 20) : 0;
-      summary.probes = Array.isArray(onboarding.probes) ? onboarding.probes.map((value) => {
-        const probe = record(value);
-        return { scope: probe?.scope, verified: probe?.verified, skipped: probe?.skipped, reason: probe?.reason, error: probe?.error };
-      }) : [];
-      summary.onboardingError = onboarding.error;
-      if (onboarding.status === "partial") summary.nextAction = "配置或探活未全部完成；查看 --json，并对原账号执行 upstreams initialize，不要重复创建";
-    }
-    summary.resultFieldCount = Object.keys(result).length;
-    summary.disclosure = "use --json without --summary for the complete workflow result";
-  } else if (value.result !== null && value.result !== undefined) {
-    summary.resultType = Array.isArray(value.result) ? "array" : typeof value.result;
-    summary.disclosure = "add --json for the complete workflow result";
-  }
-  return summary;
-}
-
 export function summarizeLifecycleResponse(value: Record<string, unknown>): Record<string, unknown> {
   const job = record(value.job);
   if (!job) return value;
@@ -1139,7 +1073,12 @@ async function remote(parsed: Parsed, config: ReturnType<typeof loadConfig>, tar
     if (parsed.command[1] === "verify") return await verifyObservationWindow(client, config);
     if (parsed.command[1] === "followup") {
       if (parsed.start || parsed.end) throw new Error("followup 仅使用 --id 的报告窗口");
-      const result=await followup(client,config,parsed.id??"",(parsed.scope??"").split(",").map(s=>s.trim()).filter(Boolean),summarizeUsageCache);
+      if(parsed.only && parsed.summary) throw new Error("--only 已限定来源，无需 --summary");
+      const scopes=(parsed.scope??"").split(",").map(s=>s.trim()).filter(Boolean);
+      const result=await followup(client,config,parsed.id??"",scopes,summarizeUsageCache,{
+        only:parsed.only,resume:parsed.resume,summary:parsed.summary,
+        workflowId:parsed.workflowId,
+      });
       return parsed.summary ? summarizeFollowup(result) : result;
     }
     if (parsed.command[1] === "patrol") {
@@ -2011,7 +1950,8 @@ export async function runCli(args: string[]): Promise<void> {
     const routedResult = target.mode === "http" ? bindRuntimeCommands(result, target.baseUrl) : result;
     const output: Record<string, unknown> = { target: targetId, canonicalUrl: target.mode === "http" ? target.baseUrl : null, transport: target.mode === "embedded" ? "local-dispatcher" : "http", ...routedResult as Record<string, unknown> };
     if (["observability followup", "observability patrol", "accounts idle-probe verify", "upstream-scheduling-v2 verify", "upstreams template"].includes(summaryCommand) && output.ok === false) process.exitCode = 1;
-    if (parsed.command.join(" ") === "scores rank") emitScoreRanking(output, parsed.json, parsed.summary);
+    if (parsed.json && ["observability patrol","observability followup"].includes(summaryCommand)) console.log(JSON.stringify(output));
+    else if (parsed.command.join(" ") === "scores rank") emitScoreRanking(output, parsed.json, parsed.summary);
     else if (parsed.command.join(' ') === 'accounts idle-probe verify' && !parsed.json) printProbeVerification(output);
     else if (summaryCommand === "upstream-scheduling-v2 verify" && !parsed.json) {
       console.log(output.canonicalUrl, "since", output.since, "required", output.required);

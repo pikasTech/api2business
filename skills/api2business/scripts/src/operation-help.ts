@@ -657,6 +657,24 @@ export function observabilityActionHelp(action: string): Record<string, unknown>
     "--over-api": overApiOption,
     "--json": jsonOption,
   };
+  if (action === "patrol" || action === "followup") {
+    const create=action==="patrol";
+    const window=create?"--start ISO --end ISO":"--id UUID [--resume] [--workflow-id ID] [--only SOURCE[,SOURCE...]] [--summary]";
+    return {
+      ok:true,command:`observability ${action}`,
+      usage:`${entry} observability ${action} --scope NAME[,NAME...] ${window} --over-api <absolute-http(s)-URL> [--json]`,
+      options:{...common,"--scope":"必填，逗号分隔的调度域",...(create?{
+        "--start":"窗口起点，含时区","--end":"窗口排他终点，含时区",
+      }:{
+        "--id":"必填，原报告 ID","--resume":"回读原报告并补取当前快照、截至窗口末的七日探活成本",
+        "--workflow-id":"仅读取原额度工作流一次，不提交、不等待",
+        "--only":"按逗号补查 report、probeCosts、snapshot.域名、today、scores、templates、recharge、reserves、quota 或 coverage.域名，不能与 --resume、--workflow-id、--summary 合用",
+        "--summary":"仅预览，充值候选、备付、额度各最多三条",
+      })},
+      behavior:create?"新建一次冻结报告，读取各域快照与七日探活成本。":"按 ID 读取冻结报告，results 为补查，observedAt 为补查开始时间。--resume 或 --only 指定时才补取快照与探活成本。",
+      verification:"核对 report.id、report.window 和 errors。来源失败保留成功结果并非零退出。工作流 terminal 与账号成功数分开判断。",
+    };
+  }
   if (action === "report") return {
     ok: true,
     command: "observability report",
