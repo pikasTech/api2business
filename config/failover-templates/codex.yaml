@@ -218,6 +218,12 @@ rules:
   - '504'
   durationMinutes: 3
   description: 上游网关或请求超时
+- errorCode: 521
+  keywords:
+  - 'error code: 521'
+  - 'status code: 521'
+  durationMinutes: 3
+  description: 上游 521 origin 不可达或网关错误
 - errorCode: 522
   keywords:
   - upstream request failed

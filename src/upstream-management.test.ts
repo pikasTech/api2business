@@ -680,6 +680,15 @@ test("keeps Codex and Claude templates as separate platform files", () => {
     type: "invalid_request_error", message: "max_tokens must be greater than zero",
   } })).toBeUndefined();
   expect(codex.rules.some((rule) => rule.keywords.includes(kiroInvalidRequest.error.message))).toBe(false);
+  const codexOriginDownRule = codex.rules.find((rule) => rule.error_code === 521);
+  expect(codexOriginDownRule?.duration_minutes).toBe(3);
+  expect(codexOriginDownRule?.keywords).toEqual(expect.arrayContaining([
+    "error code: 521",
+    "status code: 521",
+  ]));
+  expect(codex.rules.find((rule) =>
+    rule.error_code === 521 && rule.keywords.some((keyword) =>
+      "error code: 521".includes(keyword.toLowerCase())))).toBe(codexOriginDownRule);
   expect(claude.rules.some((rule) => rule.keywords.includes("local_capacity_exhausted"))).toBe(true);
   expect(claude.rules.find((rule) => rule.error_code === 503)?.keywords).toEqual(expect.arrayContaining([
     "no available accounts",
