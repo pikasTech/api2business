@@ -65,6 +65,11 @@ rules:
   description: 账号限流、并发上限或模型容量暂时不足
 - errorCode: 400
   keywords:
+  - "this server was started without the vision encoder (run setup again and choose 'vision'), so it cannot read images"
+  durationMinutes: 3
+  description: 上游自部署服务未启用 vision encoder、明确无法读取图像时短暂冷却当前账号并切号
+- errorCode: 400
+  keywords:
   - selected model is at capacity
   - our servers are currently overloaded
   - please try again later
