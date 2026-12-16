@@ -39,11 +39,11 @@ test("只恢复原窗口一次，区分两轮自动调度、冻结停滞和当�
   const calls:string[]=[];
   const result=await followup(fixture(calls),config,"frozen",["a","a"],r=>r,{resume:true,workflowId:"usage"});
   expect(result.errors).toEqual({});
-  expect(calls).toEqual(["frozen","snapshot.a","7/"+window.end,"usage","today","scores","templates","recharge","reserves","quota","coverage.a"]);
+  expect(calls).toEqual(["frozen","snapshot.a","7/"+window.end,"today","scores","templates","recharge","reserves","usage","quota","coverage.a"]);
   expect(result.report).toMatchObject({id:"frozen",sub2api:{failed:2},allSub2api:{failed:9}});
   expect(result.snapshots?.a).toMatchObject({priority:{created_at:"b"},previousAutomaticAt:"a",
     stalledNow:[{accountId:7,currentlyAvailable:false}]});
-  expect(result.results.workflow).toMatchObject({terminal:true,targetCount:4,succeeded:3,failed:1});
+  expect(result.results.workflow).toMatchObject({terminal:true,targetCount:4,succeeded:3,failed:1,quotaRefreshGroups:null});
 });
 
 test("只有指定来源被补查，非法选择不发请求",async()=>{
@@ -101,4 +101,24 @@ test("只补指定的失败来源，去重并保留原始分项错误时间",asy
   expect(result.probeCosts?.asOf).toBe(window.end);
   expect(result.report).toBeUndefined();
   expect(Object.keys(result.results)).toEqual(["coverage.b"]);
+});
+
+test("单次补查按全批口径包含失败和未知调度，区分刷新与停调",async()=>{
+  const calls:string[]=[];
+  const client=fixture(calls);
+  const failed={provider:"unknown",baseUrl:"https://opencode.ai/zen/go/v1",ok:false,schedulable:false,status:"active"};
+  client.upstreamJob=(async()=>{
+    calls.push("usage");
+    return {ok:true,terminal:true,workflowId:"usage",result:{operation:"usage",results:[
+      failed,{...failed,error:"x".repeat(130)},{...failed,ok:true,provider:"opencode-go"},
+      {...failed,baseUrl:"https://other.example/v1"},{provider:"command-code",warning:"missing weekly"},
+    ]}};
+  }) as typeof client.upstreamJob;
+  const response=await followup(client,config,"frozen",["a"],r=>r,{workflowId:"usage"});
+  expect(calls.filter(k=>k==="usage")).toHaveLength(1);
+  expect(response.results.workflow.quotaRefreshGroups).toEqual([
+    {provider:"opencode-go",schedulable:false,ok:false,status:"active",count:2,sampleError:"x".repeat(120)+"…",sampleWarning:null},
+    {provider:"opencode-go",schedulable:false,ok:true,status:"active",count:1,sampleError:null,sampleWarning:null},
+    {provider:"command-code",schedulable:null,ok:null,status:null,count:1,sampleError:null,sampleWarning:"missing weekly"},
+  ]);
 });

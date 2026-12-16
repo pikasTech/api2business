@@ -1,5 +1,36 @@
+import { quotaCoverageProvider } from "../../../../src/upstream-usage";
+
 function record(value: unknown): Record<string, unknown> | null {
   return typeof value === "object" && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : null;
+}
+
+// Failed requests may carry "unknown" even for a known quota endpoint.
+function quotaRefreshGroups(rows: unknown[]) {
+  const groups = new Map<string, {
+    provider: string; schedulable: boolean | null; ok: boolean | null; status: string | null;
+    count: number; sampleError: string | null; sampleWarning: string | null;
+  }>();
+  for (const raw of rows) {
+    const row = record(raw);
+    if (!row) continue;
+    const provider = quotaCoverageProvider(row);
+    if (!provider) continue;
+    const schedulable = typeof row.schedulable === "boolean" ? row.schedulable : null;
+    const ok = typeof row.ok === "boolean" ? row.ok : null;
+    const status = typeof row.status === "string" ? row.status : null;
+    const key = JSON.stringify([provider, schedulable, ok, status]);
+    const group = groups.get(key) ?? { provider, schedulable, ok, status, count: 0, sampleError: null, sampleWarning: null };
+    group.count++;
+    group.sampleError ??= sample(row.error);
+    group.sampleWarning ??= sample(row.warning);
+    groups.set(key, group);
+  }
+  return [...groups.values()];
+}
+
+function sample(value: unknown) {
+  if (typeof value !== "string" || !value.trim()) return null;
+  return value.length > 120 ? value.slice(0, 120) + "…" : value;
 }
 
 export function summarizeWorkflowStatus(value: Record<string, unknown>): Record<string, unknown> {
@@ -28,6 +59,7 @@ export function summarizeWorkflowStatus(value: Record<string, unknown>): Record<
       for (const key of ["succeeded", "failed", "providers", "quotaWindowCoverage", "quotaProviderCoverage"]) {
         if (key in result) summary[key] = result[key];
       }
+      summary.quotaRefreshGroups = Array.isArray(result.results) ? quotaRefreshGroups(result.results) : null;
       const warnings = Array.isArray(result.lowQuotaWarnings)
         ? result.lowQuotaWarnings.map(record).filter((row): row is Record<string, unknown> => row !== null)
         : [];

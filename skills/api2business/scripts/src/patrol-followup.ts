@@ -101,13 +101,6 @@ export async function followup(client:Client,config:AppConfig,id:string,scopes:s
       elapsedMs[key]=Date.now()-began;
     }
   }
-  if(workflowId) await read("workflow",()=>client.upstreamJob(workflowId),r=>{
-    if(r.workflowId!==workflowId) throw new Error("额度工作流 ID 不符");
-    if(r.result!=null && r.result.operation!=="usage") throw new Error("非额度工作流");
-    const summary=summarizeWorkflowStatus(r);
-    return presentFields(summary,["ok","workflowId","state","terminal","error","resultOk","resultStatus",
-      "targetCount","succeeded","failed","quotaProviderCoverage","quotaWindowCoverage","lowQuotaWarningCount","failedResultGroupCount"]);
-  });
   await read("today",()=>today(client,config,beijing),r=>r);
   await read("scores",()=>client.rankScores(100,null,null),r=>fields(summarizeScoreRanking(r),
     ["refreshedAt","accountCount","gradeCounts","schedulableCount","currentlyAvailableCount","refreshError"]));
@@ -122,6 +115,14 @@ export async function followup(client:Client,config:AppConfig,id:string,scopes:s
   const reserve=results.reserves;
   if(reserve?.issues.length || reserve?.omittedWallets>0)
     errors.reserves??=[...reserve.issues,`省略钱包 ${reserve.omittedWallets}`].join(" / ");
+  // Give the existing batch time to finish during independent reads.
+  if(workflowId) await read("workflow",()=>client.upstreamJob(workflowId),r=>{
+    if(r.workflowId!==workflowId) throw new Error("额度工作流 ID 不符");
+    if(r.result!=null && r.result.operation!=="usage") throw new Error("非额度工作流");
+    const summary=summarizeWorkflowStatus(r);
+    return presentFields(summary,["ok","workflowId","state","terminal","error","resultOk","resultStatus",
+      "targetCount","succeeded","failed","quotaProviderCoverage","quotaRefreshGroups","quotaWindowCoverage","lowQuotaWarningCount","failedResultGroupCount"]);
+  });
   await read("quota",()=>client.upstreamUsageCacheRead([]),r=>{
     const schedulable=r.results.filter((a:Row)=>a.schedulable===true);
     return fields(usage({...r,results:schedulable}),["cachedAt","providerCoverage"]);

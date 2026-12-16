@@ -906,8 +906,9 @@ export async function queryUpstreamUsageConcurrently(
   return results;
 }
 
-function quotaCoverageProvider(result: UpstreamUsageResult): QuotaProviderCoverage["provider"] | null {
+export function quotaCoverageProvider(result: {provider?: unknown; baseUrl?: unknown}): QuotaProviderCoverage["provider"] | null {
   if (result.provider === "opencode-go" || result.provider === "command-code") return result.provider;
+  if (typeof result.baseUrl !== "string") return null;
   let url: URL;
   try {
     url = new URL(result.baseUrl);

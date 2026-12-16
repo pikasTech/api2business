@@ -52,6 +52,7 @@ bun scripts/cli.ts messages sources
 
 采集后立即用下列命令记进度，交付后再记一次。替换摘要和证据，写明 report.id、
 report.window、五域、缺口、额度 workflowId、邮件 job、实收、处置和下一步，分开记录交付与事故。
+写入成功直接复用回执中的检查点 ID，不再 list 验证，只有回执缺失才查原看板。
 
 ```bash
 bun /root/unidesk/scripts/cli.ts tasktree checkpoint write --task tt_44768d47-cd96-4ce8-a4bb-9fe626d1d2cd --status in_progress --progress 99 --summary '本轮摘要' --reasoning '- 本轮实际证据'
@@ -74,6 +75,9 @@ bun skills/api2business/scripts/api2business-cli.ts observability followup --id 
 ```
 
 钱包从 Q 一次取齐，不用 --summary。若显示不全，分读 .results.recharge 和 .results.reserves。
+按列读即可。确需转对象时在进入 rows 前绑定列名，示例
+`jq -c '.results.recharge.review | .columns as $c | .rows[] | . as $r | [range($c|length) as $i | {key:$c[$i],value:$r[$i]}] | from_entries' Q`。
+空表 [] 无需转换。
 
 ```bash
 jq -c '.results | {recharge,reserves}' Q
@@ -82,7 +86,12 @@ jq -c '.results | {recharge,reserves}' Q
 - 读 beijing.start/end 和 results。今日用量 today 由排队汇总排除管理员、监控、探活，
   统计北京时间零点至窗口末，不披露个人明细。其余实时补查看 observedAt 和各来源时间。
 - results.workflow 核对 terminal、state、targetCount、succeeded、failed、quotaProviderCoverage。
-  只有未终态、读取失败或缺具体分组时沿原 ID 等待或下钻，不重开批次。
+  同一回执的 quotaRefreshGroups 已按两家供应商、schedulable、ok、status 分组。
+  各组 count 对账 quotaProviderCoverage，失败时也按已知端点归属。不可只筛原始 provider。
+  sampleError 和 sampleWarning 仅为组内样例。刷新错误不能证明停调原因，
+  active 也可能不可调度，缺原因写未知。已终态且分组完整就用此结果，失败数非零无需重查。
+  仅未终态、读取失败或分组缺失时沿原 ID 用下方摘要，未终态先做其他独立工作。
+  不重开批次，不用全量状态探字段。
   ```bash
   bun skills/api2business/scripts/api2business-cli.ts upstreams status --id WORKFLOW_ID --summary --over-api https://api2business.hwpod.com --json
   ```
@@ -124,8 +133,10 @@ jq -c '.results | {recharge,reserves}' Q
   UltraFast 单列用量、成本、首字延迟及可用供应商，缺独立样本就标缺，不挪用 OpenAI 汇总。
   停滞按 stalledAccounts 的账号和 stalledNow 的当前状态核查两窗需求、余额、调度与自然流量，
   在发现的问题中用“余额与消耗停滞”分开记强触发账号数和钱包告警数。watch、需求不足和冷却解除均不能直接判恢复。
-- 低分、陈旧、无样本、自动调度失败按 skills/api2business/references/upstream-scheduling.md
-  自愈、回读和五域复验。低成功率查响应提交阶段、精确正文、模板匹配、切号和候选耗尽。
+- 低分、陈旧、无样本、自动调度失败先区分供给、调度和证据不足。
+  排查健康候选误筛、评分过期、优先级生效、容量和冷却。单个上游波动交调度器。
+  需实际修复才按 skills/api2business/references/upstream-scheduling.md 对应小节
+  自愈、回读和五域复验，无自然流量保持待观察。低成功率查响应提交阶段、精确正文、模板匹配、切号和候选耗尽。
   确有漏配按授权精确修复、全范围同步并核验，禁止泛化 400 和逐账号手工分流。
 - 核对钱包新鲜度、冲突、滚动消耗和近期需求。用完整 results.reserves.advice 和
   recharge.review 按 walletKey 合并，别用只给三条的 --summary 写两表。
@@ -137,10 +148,16 @@ jq -c '.results | {recharge,reserves}' Q
 - 正文用同级二级标题“概述”“发现的问题”“目前处理情况”、按需的“需外部协助”、最后“充值建议”。
   短要点说明北京时间窗口、两系统、影响、今日用量、三窗口、处理收益、缺口与下一步。
   探活成本写今日、七日趋势、主要分布和覆盖率，按最近完整日预算与趋势判定。
-  超阈值给至少三条建议与节省估算，未配置预算列基线和待裁决建议值。
+  当日部分日只展示。成本缺失保留未知，已知下限超阈值即可判高，折算上限达标才判达标。
+  超阈值给至少三条建议与节省估算，不相加重叠收益，不用失败次数乘均价。
+  未配置预算列基线和待裁决建议值。
   只在末节放“强烈建议充值表”“一般储备充值表”。余额新鲜度、成本覆盖和假设放表外。
   一条要点一个结论，不需用户操作明说。报告可用证据和缺口，正文不堆字段或另加表。
-- 每轮都向默认收件人发一次，主题用北京时间窗口终点。按 UniDesk 邮件技能在 /root/unidesk 执行。
+- 下游欠费仅排除误报，供应商余额不可读保留最近成功值和时间，缺值保持未知，
+  不索要凭据或仅因此建议备付。整体供给不足或公共故障经处置仍需外部动作，才列协助人、动作和时间。
+- 每轮都向默认收件人发一次，主题用北京时间窗口终点。以下为常规通知完整入口，
+  在 /root/unidesk 执行，无需为确认格式重读手册。首段写结论与是否需操作，正文不放命令、
+  长回执或裸 ID，不附文件。定期报告与事故收口、审批分开。
   ```bash
   bun scripts/cli.ts email send --subject '【通知】【两小时巡检】Sub2API 与 Api2Business｜北京时间END' --body-file BODY_ABSOLUTE_PATH --wait --timeout 5m --progress --json
   ```
