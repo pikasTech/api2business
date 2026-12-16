@@ -24,6 +24,12 @@
   从返回值取 `report.id`，核对 `report.window`、`snapshots`、`probeCosts` 和 `errors`。
   用 `observability followup --id UUID --scope codex,ultrafast,claude,grok,deepseek --over-api https://api2business.hwpod.com --json` 补查。
   已有本轮批次时附 `--workflow-id ID`，仅读取一次原额度工作流，见 `results.workflow`。
+  自动任务使用 [固定命令](../../../docs/specs/sub2api-patrol.md#新全巡首批) 的 `--brief --json`。
+  对象列表用 `columns` 和 `rows` 表示，空列表保留 `[]`，没有可读值用 null。
+  `snapshots` 下按 scope 关联 summary、pool、priority、cache，缺自动轮时没有对应 priority 行。
+  `details` 以域名为键，保留失败来源、账号样本、省略数、探活与停滞现状。
+  探活成本始终在顶层 `probeCosts`，原始报告摘要在 `report`。这两项只在请求相应来源时出现。
+  显示被截断时分读同一份内存投影，不重采。不得保存原始响应，使用后清理本轮临时文件。
   默认返回完整备付与复核线索，已给出钱包测算时按 `walletKey` 关联。
   `--summary` 只供预览，最多三条充值复核、备付建议和额度供应商记录，另有总数和省略数。
   其余补查项在 `results` 下。
@@ -31,7 +37,7 @@
   `basis` 区分滚动消耗、完整日峰值和窗口日均。先看 `walletSchedulable` 和近期需求。
   `errors` 非空时继续用 `results` 中成功项，按 `issues` 定位异常钱包，无需重跑全巡。
   交叉核对原币种、近期需求与可调度状态，按[钱包口径](../../../docs/specs/operational-observability.md#钱包与实际成本)分表。
-  批量额度刷新沿原工作流查询终态，使用
+  批量额度刷新已在 results.workflow 核实终态和覆盖时无需再查。仅未终态、缺项或读取失败时沿原 ID 使用
   `upstreams status --id <workflow-id> --summary --over-api https://api2business.hwpod.com --json`。
   核对 `terminal`、`targetCount`、`succeeded`、`failed` 和 `quotaWindowCoverage`。
   缺少单项证据时才去掉 `--summary`，用 jq 筛选目标字段后读取。

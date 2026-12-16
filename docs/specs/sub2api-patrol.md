@@ -14,18 +14,33 @@
   automatic-tasks.message 按 /root/unidesk/docs/reference/email-event-routing.md
   核对持久原文、决策版本、选项与授权对象。事件不启动全巡或定期邮件。
 
-直接复用运行配置和以下命令。无需查任务列表、自身 trace、模型费用、通用帮助或重读整本手册。
+以下首批、补查、QQ 和邮件命令已含常用规则，直接执行。不要例行翻技能、查帮助、
+任务列表、自身 trace、模型费用或 Git 状态。有具体冲突才查相关段落。
 只用正式 CLI/API，不回显敏感信息，不另存原始回包。缺专项依据再定向查
 /root/api2business/docs/specs/operational-observability.md 和 skills/api2business/SKILL.md 对应章节。
 
 ## 新全巡首批
 
 在 /root/api2business 取一次时间，固定两小时半开窗口。产品命令均在此目录执行。
-每个 shell 独立，直接用完整命令，后续用本轮真实值替换大写占位符。
+每个 shell 独立，用本轮真实值替换大写占位符。长回执会被工具截断，提高输出上限也可能无效。
+以下命令只把 --brief 投影暂存于本机私有内存文件，不存原始响应。记下打印的 P、Q 路径。
+每个 jq 单独调用，直接按 columns 顺序读 rows，空数组表示无记录，null 表示未知。
+若显示仍被截断，在同一文件按键或行切片，不为排版或找字段再采集。
 
 ```bash
+set -o pipefail
+p=$(mktemp /dev/shm/patrol.XXXXXXXX) || exit 1
+printf 'P=%s\n' "$p"
 end=$(date -u +%s)
-bun skills/api2business/scripts/api2business-cli.ts observability patrol --scope codex,ultrafast,claude,grok,deepseek --start "$(date -u -d "@$((end-7200))" +%FT%TZ)" --end "$(date -u -d "@$end" +%FT%TZ)" --over-api https://api2business.hwpod.com --json
+bun skills/api2business/scripts/api2business-cli.ts observability patrol --scope codex,ultrafast,claude,grok,deepseek --start "$(date -u -d "@$((end-7200))" +%FT%TZ)" --end "$(date -u -d "@$end" +%FT%TZ)" --over-api https://api2business.hwpod.com --json --brief | tee "$p" | jq -c 'del(.snapshots.details,.probeCosts)'
+```
+
+主报告先看 errors、report 与 snapshots 的 summary、pool、priority、cache 四表。
+再分别读下面两段，和额度等待并行。probeCosts 在顶层，含 days、budget、top 和 omitted。
+
+```bash
+jq -c '.snapshots.details' P
+jq -c '.probeCosts' P
 ```
 
 等待时在 /root/unidesk 读常驻看板和授权消息源。看板失败不阻断采集，无需查 owner、登记或接管。
@@ -44,12 +59,24 @@ bun /root/unidesk/scripts/cli.ts tasktree checkpoint write --task tt_44768d47-cd
 
 ## 额度和补查
 
-本轮无已提交批次时只执行第一条一次，记下 workflowId。利用等待查 QQ，再执行第二条。
-仅额度提交失败且没有 ID 时去掉第二条的 --workflow-id WORKFLOW_ID，保留其余补查。
+本轮无已提交批次时只执行 usage 一次，记下 workflowId。利用等待查 QQ、读 P，再执行补查块。
+仅额度提交失败且没有 ID 时去掉补查块的 --workflow-id WORKFLOW_ID，保留其余补查。
 
 ```bash
 bun skills/api2business/scripts/api2business-cli.ts upstreams usage --over-api https://api2business.hwpod.com --json
-bun skills/api2business/scripts/api2business-cli.ts observability followup --id REPORT_ID --scope codex,ultrafast,claude,grok,deepseek --workflow-id WORKFLOW_ID --over-api https://api2business.hwpod.com --json
+```
+
+```bash
+set -o pipefail
+q=$(mktemp /dev/shm/followup.XXXXXXXX) || exit 1
+printf 'Q=%s\n' "$q"
+bun skills/api2business/scripts/api2business-cli.ts observability followup --id REPORT_ID --scope codex,ultrafast,claude,grok,deepseek --workflow-id WORKFLOW_ID --over-api https://api2business.hwpod.com --json --brief | tee "$q" | jq -c 'del(.results.reserves,.results.recharge)'
+```
+
+钱包从 Q 一次取齐，不用 --summary。若显示不全，分读 .results.recharge 和 .results.reserves。
+
+```bash
+jq -c '.results | {recharge,reserves}' Q
 ```
 
 - 读 beijing.start/end 和 results。今日用量 today 由排队汇总排除管理员、监控、探活，
@@ -60,24 +87,27 @@ bun skills/api2business/scripts/api2business-cli.ts observability followup --id 
   bun skills/api2business/scripts/api2business-cli.ts upstreams status --id WORKFLOW_ID --summary --over-api https://api2business.hwpod.com --json
   ```
   分开核对全批和 quota.providerCoverage 可调度缓存的 OpenCode Go、CommandCode
-  五小时、周、月三窗口，缺失列替代证据或未知。旧成功缓存不证明本轮刷新成功。
+  五小时、周、月三窗口。邮件在概述写“OpenCode Go 与 CommandCode 三窗口额度”，
+  分列可调度合计、最早重置与未知数，不可调度单列原因。旧成功缓存不证明本轮刷新成功。
 - scores 已按 100 次采样，templates 核对漂移，coverage.域名 是 120 分钟探活覆盖。
   区分可处置缺口、豁免和读取错误。不要重复查已有字段。
 - 在 /root/unidesk 以本轮起止替换 START、END，按授权执行私聊与群聊两次，补具体供应商和目标模型。
   ```bash
-  bun scripts/cli.ts messages search --wait --platform qq --kind KIND --since START --until END --match any --keyword 上游 --keyword API --keyword 额度 --keyword 余额 --keyword 充值 --keyword 试用 --keyword Key
+  bun scripts/cli.ts messages search --wait --platform qq --kind KIND --since START --until END --match any --keyword 上游 --keyword API --keyword 额度 --keyword 余额 --keyword 充值 --keyword 试用 --keyword Key --keyword OpenCode --keyword CommandCode --keyword Codex --keyword Claude --keyword Grok --keyword DeepSeek
   ```
-  KIND 分别用 private、group。沿 next_command 续页。按调度权威“QQ 渠道上游发现与零余额复活建议”
-  保留可核验线索并核对官方依据，禁止发聊天、运行附件或把广告当事实。
+  KIND 分别用 private、group。沿 next_command 续页。线索记消息 ID、会话、发送者、时间、
+  摘要和链接，以官网、价目、状态页或受控 API 核验，其余标未知。禁止发聊天或运行附件。
+  确有新增候选才查调度权威“QQ 渠道上游发现与零余额复活建议”。
 
 ## 缺项与恢复
 
 - 非零退出先看 errors 和成功项。只有主报告未生成才沿原窗口单补 observability report。
-  主报告已生成禁止重建。仅缺来源时，第二条补查命令去掉 --workflow-id WORKFLOW_ID，
+  主报告已生成禁止重建。只在来源失败、证据确实缺失或修复后才补查。
+  用 followup 命令去掉 --workflow-id WORKFLOW_ID 及 tee、jq 管道，保留 --json --brief，
   改加 --only 后跟逗号分隔的缺项，如 --only snapshot.grok,probeCosts,coverage.claude。
   可选 report、snapshot.域名、probeCosts、today、scores、templates、quota、recharge、reserves。
-  workflow 单独按上面的 status 追。已确认不可用就报告影响和下一步，禁止循环重试。
-- 中断后仅剩报告 ID、整组结果丢失时，第二条加 --resume，一次找回 report、当前 snapshots、
+  快照看顶层 snapshots，探活看顶层 probeCosts，其余在 results。workflow 单独按上面的 status 追。已确认不可用就报告影响和下一步，禁止循环重试。
+- 中断后仅剩报告 ID、整组结果丢失时，补查块加 --resume 并从 Q 另读 .snapshots.details 和 .probeCosts，一次找回 report、当前 snapshots、
   截至原窗口末的七日 probeCosts 和补查。快照与补查均不能追认为原窗口事实。
   仅缺冻结明细才一次合并 jq 投影。observability get --id REPORT_ID 的 id、window、
   sub2api.taskScope、consumptionStalls.records、walletRecords、cost.accountRecords 在顶层，
@@ -87,11 +117,13 @@ bun skills/api2business/scripts/api2business-cli.ts observability followup --id 
 
 - 分开核对 report.sub2api 的排除 Luna 口径与 report.api2business 的管理接口 SLO、样本和覆盖，
   排除语音、探活和内部请求。allSub2api 是全平台归因，不能套到排除口径。
-  五域逐一对照池分、承流、可用账号、priority 与 previousAutomaticAt。
-  查看 cache.state、failedSources、sampleStale。完整性与新鲜度分开判定。
+  按各 SLO.status 判定，coverage.complete=false 时即使零失败也不能宣称达标。
+  五域按 scope 关联四表和 details，核对池分、承流、可用账号、priority 与 previousAutomaticAt。
+  查看 cache.state、details 各域的 failedSources、pool.sampleStale。完整性与新鲜度分开判定。
+  complete 但 stale 时标出缓存年龄，单凭此状态不循环补查，不能声明已刷新。
   UltraFast 单列用量、成本、首字延迟及可用供应商，缺独立样本就标缺，不挪用 OpenAI 汇总。
   停滞按 stalledAccounts 的账号和 stalledNow 的当前状态核查两窗需求、余额、调度与自然流量，
-  分开记强触发账号数和钱包告警数。watch、需求不足和冷却解除均不能直接判恢复。
+  在发现的问题中用“余额与消耗停滞”分开记强触发账号数和钱包告警数。watch、需求不足和冷却解除均不能直接判恢复。
 - 低分、陈旧、无样本、自动调度失败按 skills/api2business/references/upstream-scheduling.md
   自愈、回读和五域复验。低成功率查响应提交阶段、精确正文、模板匹配、切号和候选耗尽。
   确有漏配按授权精确修复、全范围同步并核验，禁止泛化 400 和逐账号手工分流。
@@ -99,18 +131,22 @@ bun skills/api2business/scripts/api2business-cli.ts observability followup --id 
   recharge.review 按 walletKey 合并，别用只给三条的 --summary 写两表。
   可靠余额有缺口且影响当前主力才列强烈建议，历史峰值、备选或待核金额列一般储备，注明条件和动作。
   停用或包月先核对供给与套餐。按规格用可得证据逐钱包估算，缺数据不能写零或交两张空表。
+  按 basis 取滚动 24 小时、完整日峰值和窗口日均中可得最大值 forecastCny，加 25% 得预算。
+  可靠余额列正差 gapCny，未知或陈旧列 provisionalReserveCny 待核，partial 标明覆盖缺口。
   同一钱包只列一次，区分实际 24 小时、预计 24 小时、建议充值。确无需求写依据。
 - 正文用同级二级标题“概述”“发现的问题”“目前处理情况”、按需的“需外部协助”、最后“充值建议”。
   短要点说明北京时间窗口、两系统、影响、今日用量、三窗口、处理收益、缺口与下一步。
   探活成本写今日、七日趋势、主要分布和覆盖率，按最近完整日预算与趋势判定。
   超阈值给至少三条建议与节省估算，未配置预算列基线和待裁决建议值。
-  只在末节放“强烈建议充值表”“一般储备充值表”。按规格“巡检邮件呈现”核对实际正文。
+  只在末节放“强烈建议充值表”“一般储备充值表”。余额新鲜度、成本覆盖和假设放表外。
+  一条要点一个结论，不需用户操作明说。报告可用证据和缺口，正文不堆字段或另加表。
 - 每轮都向默认收件人发一次，主题用北京时间窗口终点。按 UniDesk 邮件技能在 /root/unidesk 执行。
   ```bash
   bun scripts/cli.ts email send --subject '【通知】【两小时巡检】Sub2API 与 Api2Business｜北京时间END' --body-file BODY_ABSOLUTE_PATH --wait --timeout 5m --progress --json
   ```
   只认 data.job.receiveVerified=true。超时沿 data.next 或 bun scripts/cli.ts email wait JOB_ID --progress，
-  禁止重发。交付检查点后，最终列报告 ID、邮件 job 和实收、检查点 ID。不得引用旧轮回执。
+  禁止重发。清理本轮实际创建的两个临时文件，用 rm -- P Q 替换为打印的精确路径，禁用通配符。
+  交付检查点后，最终列报告 ID、邮件 job 和实收、检查点 ID。不得引用旧轮回执。
 
 ## 授权边界
 

@@ -235,8 +235,9 @@ bun skills/api2business/scripts/api2business-cli.ts --config config/api2business
   自动探活的首次启用、换题和跨域验收走[自动选题与验收清单](references/upstream-scheduling.md#自动空闲探活选题)。
   V2 是唯一调度运行面；旧全局页面、工作流、写入 API、CLI 命令和
   配置字段已经删除，配置加载会拒绝这些退役字段，禁止兼容复活。
-- 批量额度刷新按[巡检最短操作](references/observability.md#最短操作)用 `upstreams status --summary --json` 核对。
-- 两小时巡检优先使用
+- 两小时巡检按[巡检最短操作](references/observability.md#最短操作)合并五域和额度核对。
+  仅原工作流未终态、读取失败或证据不足时用 `upstreams status --summary --json` 追原 ID。
+- 仅需单域下钻时用
   `upstream-scheduling-v2 snapshot --scope <scope> --summary --over-api <absolute-http(s)-URL>`
   获取有界状态、池分、账号计数、覆盖和最近历史；需要完整审计明细时去掉 `--summary`，不要先把完整快照灌入上下文。
 - 作用域自动探活周期配置在
@@ -455,7 +456,7 @@ bun skills/api2business/scripts/api2business-cli.ts \
   [运维观测规格](../../docs/specs/operational-observability.md#余额存在但消耗停滞)。
 - QQ 渠道的新上游发现、零余额上游复活建议和官方核验见
   [上游与调度](references/upstream-scheduling.md#qq-渠道上游发现与零余额复活建议)。
-- `accounts idle-probe coverage` 默认窗口为 20 分钟；两小时巡检必须显式传 `--window-minutes 120`，否则手动补跑刚完成的账号会被误判为覆盖缺口。
+- `accounts idle-probe coverage` 默认窗口为 20 分钟，followup 已按 120 分钟读取。单独补查时传 `--window-minutes 120`，否则手动补跑刚完成的账号会被误判为覆盖缺口。
 - 两小时报告固定包含“OpenCode Go 与 CommandCode 三窗口额度”一节，按平台聚合。
   - 用 `upstreams usage` 或 `upstreams usage-cache` 一次批量取账号、分组、五小时/周/月剩余百分比与重置时间。
   - 只报可调度账号的合计供给和最早重置；不可调度账号单列原因，不并入可承流额度。

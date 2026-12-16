@@ -662,8 +662,8 @@ export function observabilityActionHelp(action: string): Record<string, unknown>
     const window=create?"--start ISO --end ISO":"--id UUID [--resume] [--workflow-id ID] [--only SOURCE[,SOURCE...]] [--summary]";
     return {
       ok:true,command:`observability ${action}`,
-      usage:`${entry} observability ${action} --scope NAME[,NAME...] ${window} --over-api <absolute-http(s)-URL> [--json]`,
-      options:{...common,"--scope":"必填，逗号分隔的调度域",...(create?{
+      usage:`${entry} observability ${action} --scope NAME[,NAME...] ${window} --over-api <absolute-http(s)-URL> [--json [--brief]]`,
+      options:{...common,"--brief":"配合 --json 按 columns 与 rows 紧凑显示，不与 --summary 合用","--scope":"必填，逗号分隔的调度域",...(create?{
         "--start":"窗口起点，含时区","--end":"窗口排他终点，含时区",
       }:{
         "--id":"必填，原报告 ID","--resume":"回读原报告并补取当前快照、截至窗口末的七日探活成本",

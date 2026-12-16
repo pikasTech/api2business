@@ -1,3 +1,4 @@
+import {formatPatrolBrief} from "./patrol-brief";
 import {summarizeWorkflowStatus} from "./workflow-status-summary";
 export {summarizeWorkflowStatus};
 import { addSchedulingScope } from "./configure-scope";
@@ -63,6 +64,7 @@ interface Parsed {
   workflowId: string | null;
   only: string | null;
   resume: boolean;
+  brief: boolean;
   requestId: string | null;
   component: NativeServiceId | "all" | null;
   limit: number | null;
@@ -282,7 +284,7 @@ export function parseArgs(args: string[]): Parsed {
   const configPath = value(args, "--config");
   if (!configPath) throw new Error("--config is required; run from the Api2Business repository root (where config/api2business.yaml exists) or pass --config <owning-YAML>");
   const optionNames = new Set(["--over-api", "--config", "--target", "--id", "--workflow-id", "--only", "--request-id", "--limit", "--top", "--draws", "--component", "--tail", "--calls", "--days", "--account", "--accounts", "--group", "--start", "--end", "--since", "--until", "--day", "--period", "--cost-cny", "--unit-cost-cny", "--amount-cny", "--direction", "--category", "--description", "--plan-type", "--scope", "--selection", "--profile", "--session-ttl-seconds", "--burst-count", "--burst-interval", "--manifest", "--click-selector", "--selector", "--model", "--file", "--output", "--priority", "--capacity", "--rate-multiplier", "--groups", "--proxy-id", "--external-costs-json", "--base-url", "--mode", "--account-id", "--stage", "--suffix", "--rate", "--recharge-cny", "--remaining-usd", "--rounds", "--window-minutes", "--page", "--search", "--product", "--quantity", "--format", "--hub-id", "--state", "--before-id", "--idempotency-key", "--platform", "--pool-mode", "--upstream-model"]);
-  const flags = new Set(["--resume", "--confirm", "--check", "--include-records", "--json", "--cache-only", "--refresh", "--summary", "--affected-only", "--api-key-stdin", "--template-only", "--ticket-stdin", "--code-stdin", "--card-code-stdin", "--full-page"]);
+  const flags = new Set(["--brief", "--resume", "--confirm", "--check", "--include-records", "--json", "--cache-only", "--refresh", "--summary", "--affected-only", "--api-key-stdin", "--template-only", "--ticket-stdin", "--code-stdin", "--card-code-stdin", "--full-page"]);
   const command: string[] = [];
   flags.add('--no-build');
   for (let index = 0; index < args.length; index += 1) {
@@ -292,6 +294,8 @@ export function parseArgs(args: string[]): Parsed {
     if (item.startsWith("--")) throw new Error(`unknown option ${item}`);
     command.push(item);
   }
+  if (args.includes("--brief") && (!["observability patrol","observability followup"].includes(command.join(" ")) ||
+    !args.includes("--json") || args.includes("--summary"))) throw new Error("--brief 仅用于 observability patrol/followup --json，不与 --summary 合用");
   if (command.join(" ") !== "observability followup" && ["--resume","--workflow-id","--only"].some(flag=>args.includes(flag)))
     throw new Error("--resume、--workflow-id 和 --only 仅适用于 observability followup");
   if (command.join(" ") === "scores rank" && value(args, "--scope") !== null) {
@@ -338,6 +342,7 @@ export function parseArgs(args: string[]): Parsed {
     workflowId: value(args, "--workflow-id"),
     only: value(args, "--only"),
     resume: args.includes("--resume"),
+    brief: args.includes("--brief"),
     requestId: value(args, "--request-id"),
     component,
     limit: integer("--limit"),
@@ -1950,7 +1955,7 @@ export async function runCli(args: string[]): Promise<void> {
     const routedResult = target.mode === "http" ? bindRuntimeCommands(result, target.baseUrl) : result;
     const output: Record<string, unknown> = { target: targetId, canonicalUrl: target.mode === "http" ? target.baseUrl : null, transport: target.mode === "embedded" ? "local-dispatcher" : "http", ...routedResult as Record<string, unknown> };
     if (["observability followup", "observability patrol", "accounts idle-probe verify", "upstream-scheduling-v2 verify", "upstreams template"].includes(summaryCommand) && output.ok === false) process.exitCode = 1;
-    if (parsed.json && ["observability patrol","observability followup"].includes(summaryCommand)) console.log(JSON.stringify(output));
+    if (parsed.json && ["observability patrol","observability followup"].includes(summaryCommand)) console.log(parsed.brief?formatPatrolBrief(output):JSON.stringify(output));
     else if (parsed.command.join(" ") === "scores rank") emitScoreRanking(output, parsed.json, parsed.summary);
     else if (parsed.command.join(' ') === 'accounts idle-probe verify' && !parsed.json) printProbeVerification(output);
     else if (summaryCommand === "upstream-scheduling-v2 verify" && !parsed.json) {
