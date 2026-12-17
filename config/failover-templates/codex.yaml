@@ -31,6 +31,7 @@ rules:
   description: 上游无法提供预期模型能力（包括 gpt-6.1-sol）时短暂冷却当前账号并切号
 - errorCode: 404
   keywords:
+  - Upstream request failed
   - upstream request failed
   durationMinutes: 3
   description: 上游 404 且正文为统一包装 upstream request failed 时短暂冷却当前账号并切号
