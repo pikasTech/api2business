@@ -362,6 +362,12 @@ test("upstream operation help stays scoped instead of returning the root command
     .toThrow("unknown upstreams operation not-an-action");
   const group = operationHelp(["upstreams", "--help"]);
   expect(group?.operationHelp as string[]).toContain("upstreams initialize --help");
+
+  const workflow = operationHelp(["workflow", "status", "--help"]);
+  expect(workflow).toMatchObject({ ok: true, command: "workflow status" });
+  expect(String((workflow?.options as Record<string, unknown>)["--id"])).toContain("必填");
+  expect(String(workflow?.behavior)).toContain("terminal=true");
+  expect(workflow?.commands).toBeUndefined();
 });
 
 test("secret stdin accepts one line and rejects empty or ambiguous input", async () => {

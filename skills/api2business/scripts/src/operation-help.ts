@@ -23,6 +23,22 @@ export function priorityHistoryHelp(): Record<string, unknown> {
   };
 }
 
+export function workflowStatusHelp(): Record<string, unknown> {
+  return {
+    ok: true,
+    command: "workflow status",
+    usage: `${entry} --config <owning-YAML> workflow status --id <workflow-id> --over-api <absolute-http(s)-URL> [--json]`,
+    options: {
+      "--config": configOption,
+      "--id": "必填；异步作业回执返回的完整 workflowId",
+      "--over-api": overApiOption,
+      "--json": "展开完整 workflow 终态与 result；人类输出默认给出有界摘要",
+    },
+    behavior: "只读按 workflow ID 查询时序作业；submitted 或 running 不是成功，只有 terminal=true 才是终态。",
+    verification: "核对 state、terminal、result.ok、操作专属计数与真实持久化回读；空闲探活轮次再回读 accounts idle-probe history。",
+  };
+}
+
 export function nativeHelp(action?: string): Record<string, unknown> {
   const actions = ["start", "stop", "status", "logs"];
   const selected = !action || action.startsWith("-") ? null : action;
@@ -793,6 +809,7 @@ export function operationHelp(args: string[]): Record<string, unknown> | null {
     return observabilityActionHelp(args[observability + 1]!);
   }
   if (position("accounts", "inspect") >= 0) return accountInspectHelp();
+  if (position("workflow", "status") >= 0) return workflowStatusHelp();
   if (position("reads", "runtime") >= 0) return readsRuntimeHelp();
   if (position("reads", "query") >= 0) return readsQueryHelp();
   if (position("config","add-scope") >= 0) return {ok:true, command:"config add-scope", usage:"config add-scope --scope <name> --file <YAML> [--confirm]", behavior:"从 YAML 预览新增指定作用域，确认后仅写本地 owning YAML。已存在的不同策略不覆盖。"};
