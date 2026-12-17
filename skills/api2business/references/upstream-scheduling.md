@@ -461,7 +461,10 @@
     `planWrite=false` 时 plan 必须返回 `mutation=false`，不创建写入计划。
   - 首次启用或换题，见[自动空闲探活选题](#自动空闲探活选题)。
   - 探活候选必须按作用域平台和分组查询，模型白名单动态选择
-    `sub2api.idleProbe.platformModels` 中的候选；Codex 默认按 `gpt-6.1-sol`、
+    `operations.upstreamSchedulingV2.scopes.<scope>.idleProbeModels`；未声明时才使用
+    `sub2api.idleProbe.platformModels`。作用域候选按新到旧排列，后续元素就是允许的
+    有界降级候选；只列一个模型时不存在下一候选，不能假定代码知道业务降级顺序。
+    Codex 默认按 `gpt-6.1-sol`、
     以 owning YAML 的 `platformModels.openai` 顺序为准，首选 `gpt-6.1-sol`；Grok 使用自己的模型目录。
     白名单必须按新到旧排列；OpenCode Go 按 `deepseek-v4.1-flash`、`glm-5.3`、`glm-5.2`、
     `kimi-k3`、`hy3`；CommandCode 按 `deepseek/deepseek-v4.1-flash`、`gpt-6.1-sol`、
@@ -1115,13 +1118,21 @@
 
 ## 新上游初始化
 
-- `upstreams create` 在同一个 Temporal 作业中完成账号创建、倍率探测和初始化。
+- `upstreams create` 在同一个 Temporal 作业中完成账号创建、倍率探测、模型发现与
+  `model_mapping` 同步和初始化。
   - 动作参数和 Secret stdin 的共同合同以
     [CLI 工作区合同](../SKILL.md#工作区) 为准；先执行 `upstreams create --help`。
   - CLI 必须显式传入平台、实时解析的业务分组及 `--api-key-stdin`。
   - 预览不读取 Secret；只有 `--confirm` 才从标准输入读取密钥。
   - 创建所需占位费率来自 owning YAML，省略 `--rate` 后自动探测并回写。
   - 最终费率以排队回读为准，不以创建初始快照或 `detectionOk` 判定。
+- 新账号的模型映射同步必须先于切号模板、探活绑定和手动探活执行。
+  - worker 复用 `syncModels([accountId])`，只把 `modelSync.results[].persisted=true`
+    且存在有效模型的结果计为成功。
+  - 模型发现为空、同步异常或回读不一致时保留账号稳定 ID，在 `modelSync` 和
+    `warnings` 中披露原因，并把创建终态标为 `partial`；不得静默写成 `ready`。
+  - 显式 `upstreams initialize` 只补齐既有账号的模板、私有探活绑定、Codex 强制 Responses
+    并执行手动探活，不替代模型映射同步；需要补映射时单独执行 `upstreams models sync`。
 - 每个新上游都要配置并核验同平台切号模板及私有探活绑定。
   - 模板仅由 `operations.upstreamManagement.templateFiles` 声明。
   - OpenAI、Anthropic、Grok、DeepSeek、OpenCode、CommandCode 和 Gemini 各自使用同平台模板。

@@ -250,7 +250,13 @@ async function executeWorkerOperation(operation: OperationRequest): Promise<unkn
           ];
         }
       }
-      result = await finishUpstreamCreation(result, (ids) => upstreams.initialize(ids), operations, command.operationId);
+      result = await finishUpstreamCreation(
+        result,
+        (ids) => upstreams.initialize(ids),
+        operations,
+        command.operationId,
+        (ids) => upstreams.syncModels(ids),
+      );
     } else if (pending.action === "initialize") result = await verifyOnboardingProbes(
       await upstreams.initialize(pending.input.accountIds), operations, command.operationId);
     else if (pending.action === "update") result = await upstreams.update(pending.input.id, pending.input);

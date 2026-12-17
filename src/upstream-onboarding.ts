@@ -47,6 +47,12 @@ export interface OnboardingResult extends Row {
   accounts: OnboardingAccount[];
 }
 
+function boundedError(error: unknown): string {
+  return (error instanceof Error ? error.message : String(error))
+    .replace(/sk-[A-Za-z0-9_-]+/gu, "[REDACTED]")
+    .slice(0, 500);
+}
+
 // One shared path for new accounts and explicit repair; never reads supplier keys.
 export async function initializeUpstreams(
   config: AppConfig, reads: Pick<Sub2ApiReadClient, "query">,
@@ -174,17 +180,66 @@ export async function verifyOnboardingProbes(
 }
 
 export async function finishUpstreamCreation(
-  result: Row, initialize: (ids: number[]) => Promise<OnboardingResult>,
-  operations: Pick<OperationsService, "runIdleProbe">, operationId: string,
+  result: Row,
+  initialize: (ids: number[]) => Promise<OnboardingResult>,
+  operations: Pick<OperationsService, "runIdleProbe">,
+  operationId: string,
+  syncModels: (ids: number[]) => Promise<Row>,
 ): Promise<Row> {
   const account = result.account as { id?: unknown } | undefined;
   const accountId = Number(account?.id);
   if (!Number.isSafeInteger(accountId) || accountId <= 0) throw new Error("上游创建未返回稳定账号 ID");
+  let modelSync: Row;
+  try {
+    const synced = await syncModels([accountId]);
+    const syncResults = Array.isArray(synced.results) ? synced.results as Row[] : [];
+    const accountSync = syncResults.find((item) => Number(item.accountId) === accountId);
+    const failure = Array.isArray(synced.failures)
+      ? synced.failures as Row[] : [];
+    const accountFailure = failure.find((item) => Number(item.accountId) === accountId);
+    const persisted = synced.ok === true
+      && accountSync?.persisted === true
+      && Number(accountSync.persistedModelCount ?? 0) > 0;
+    modelSync = persisted
+      ? { ...synced, accountId, ok: true }
+      : {
+          ...synced,
+          accountId,
+          ok: false,
+          error: typeof accountFailure?.error === "string" && accountFailure.error
+            ? accountFailure.error
+            : accountSync?.persisted === true
+              ? "上游模型映射同步未返回有效模型"
+              : "上游模型映射同步未确认 persisted=true",
+        };
+  } catch (error) {
+    modelSync = { accountId, ok: false, error: boundedError(error) };
+  }
+  const modelSyncOk = modelSync.ok === true;
+  const modelSyncError = String(modelSync.error ?? "上游模型映射同步失败");
+  const warnings = modelSyncOk
+    ? result.warnings
+    : [...(Array.isArray(result.warnings) ? result.warnings : []), `模型映射同步未完成：${modelSyncError}`];
   try {
     const onboarding = await verifyOnboardingProbes(await initialize([accountId]), operations, operationId);
-    return { ...result, ok: result.ok === true && onboarding.ok === true, status: onboarding.status, onboarding };
+    const ok = result.ok === true && modelSyncOk && onboarding.ok === true;
+    return {
+      ...result,
+      ok,
+      status: ok ? "ready" : "partial",
+      modelSync,
+      onboarding,
+      ...(warnings === undefined ? {} : { warnings }),
+    };
   } catch (error) {
-    return { ...result, ok: false, status: "partial", onboarding: { accountId, status: "failed",
-      error: error instanceof Error ? error.message : String(error) } };
+    const onboardingError = boundedError(error);
+    return {
+      ...result,
+      ok: false,
+      status: "partial",
+      modelSync,
+      warnings: [...(Array.isArray(result.warnings) ? result.warnings : []), `上游初始化未完成：${onboardingError}`],
+      onboarding: { accountId, status: "failed", error: onboardingError },
+    };
   }
 }

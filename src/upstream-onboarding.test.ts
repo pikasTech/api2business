@@ -142,7 +142,45 @@ test("in-flight skip is visible and never counts as verified probe", async () =>
   }, "operation");
   expect(result).toMatchObject({ ok: false, status: "partial", probeVerifiedCount: 0,
     probes: [{ verified: false, skipped: true, reason: "in-flight" }] });
-  const created = await finishUpstreamCreation({ ok: true, account: { id: 10 }, skipDetection: true },
-    async () => initialized, { runIdleProbe: async () => ({ attempted: 1, succeeded: 1, failed: 0 }) }, "retry");
-  expect(created).toMatchObject({ ok: true, status: "ready", onboarding: { probeVerifiedCount: 1 } });
+  const order: string[] = [];
+  const created = await finishUpstreamCreation(
+    { ok: true, account: { id: 10 }, skipDetection: true },
+    async () => { order.push("initialize"); return initialized; },
+    { runIdleProbe: async () => ({ attempted: 1, succeeded: 1, failed: 0 }) },
+    "retry",
+    async (ids) => {
+      order.push("model-sync");
+      expect(ids).toEqual([10]);
+      return { ok: true, persisted: true, results: [{ accountId: 10, persisted: true, persistedModelCount: 18 }] };
+    },
+  );
+  expect(order).toEqual(["model-sync", "initialize"]);
+  expect(created).toMatchObject({
+    ok: true, status: "ready", modelSync: { accountId: 10, ok: true },
+    onboarding: { probeVerifiedCount: 1 },
+  });
+});
+
+test("creation reports model mapping sync failure and keeps onboarding evidence", async () => {
+  const initialized: OnboardingResult = { ok: true, operation: "initialize", targetCount: 1, verifiedCount: 1,
+    failedCount: 0, accounts: [{ accountId: 10, platform: "openai", scope: "codex", automaticProbeEnabled: true,
+      ok: true, convertedApiKeyPolicy: false, templateVerified: true, responsesMode: "force_responses",
+      responsesVerified: true, probeReady: true, groupId: 200 }] };
+  let initializeCalled = false;
+  const created = await finishUpstreamCreation(
+    { ok: true, account: { id: 10 }, skipDetection: true },
+    async () => { initializeCalled = true; return initialized; },
+    { runIdleProbe: async () => ({ attempted: 1, succeeded: 1, failed: 0 }) },
+    "model-sync-failure",
+    async () => ({ ok: false, failures: [{ accountId: 10, error: "upstream /models unavailable" }] }),
+  );
+
+  expect(initializeCalled).toBeTrue();
+  expect(created).toMatchObject({
+    ok: false,
+    status: "partial",
+    modelSync: { accountId: 10, ok: false, error: "upstream /models unavailable" },
+    onboarding: { ok: true, probeVerifiedCount: 1 },
+  });
+  expect((created.warnings as string[]).join(" ")).toContain("模型映射同步未完成");
 });

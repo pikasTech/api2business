@@ -294,7 +294,9 @@ bun skills/api2business/scripts/api2business-cli.ts --config config/api2business
 - 新增上游、探活、切号和 Codex 强制 Responses 使用
   [新上游初始化](references/upstream-scheduling.md#新上游初始化)。
   - 首次执行前用 `upstreams create --help` 查看动作参数和 Secret stdin 合同。
-  - 创建自动执行；补齐使用 `upstreams initialize --accounts <id,id,...> [--confirm]`。
+  - 创建自动执行模型发现与 `model_mapping` 同步、切号模板、探活绑定和手动探活。
+  - 既有账号补齐使用 `upstreams initialize --accounts <id,id,...> [--confirm]`；
+    该命令不替代 `upstreams models sync`。
   - 两者都显式携带 `--over-api <绝对 http(s) URL>`；终态使用 `upstreams status`。
   - 状态默认显示配置与探活摘要；追加 `--json` 查看完整结果。
 - 新增上游省略 `--rate`；占位费率与最终费率回读也只以该参考为准。
@@ -369,7 +371,8 @@ bun skills/api2business/scripts/api2business-cli.ts --config config/api2business
   - 账号历史：`upstreams benchmark-history --id <account-id> --limit 20 --over-api <absolute-http(s)-URL>`；
   - 评测只复用持久化探活专用 API Key，不读取供应商原始 Key，也不轮换探活 Key。
 - 上游模型同步使用 `upstreams models sync --accounts <id-or-range,...> --confirm --over-api <absolute-http(s)-URL>`；
-  读取、原生 bulk merge、单账号失败边界和写后回读唯一见
+  新上游创建也会在同一作业中执行单账号同步；读取、原生 bulk merge、单账号失败边界、
+  `modelSync` 回执和写后回读唯一见
   [上游与调度](references/upstream-scheduling.md)。
 - V2 作用域模型同步使用以下 CLI：
   - `upstream-scheduling-v2 model-sync plan --scope <configured-scope> --over-api <absolute-http(s)-URL>` 只读生成下一批计划；

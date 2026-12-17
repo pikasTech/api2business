@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import type { AppConfig } from "./config";
+import { loadConfig } from "./config";
 import { IdleAccountProbeService, idleProbeCandidatesSql, idleProbeCoverageSql, idleProbeRequestJitterMs, idleProbeRollingUsageSql, PROBE_COMPACT_CACHE_MIN_KNOWN_SAMPLES, selectIdleProbeModel, selectIdleProbeModels, selectProbeCacheMode } from "./idle-account-probe";
 import type { Sub2ApiReadClient } from "./sub2api-read-executor";
 
@@ -433,6 +434,64 @@ test("idle probe does not burn alternate models on rate limits or upstream failu
 
   expect(await service.run([369], 1)).toMatchObject({ ok: false, attempted: 1, succeeded: 0, failed: 1 });
   expect(attempts).toEqual(["gpt-6.1-sol"]);
+});
+
+test("UltraFast selects gpt-6.2-sol when an account does not map gpt-6.3-astra", async () => {
+  const ultraConfig = loadConfig("config/api2business.example.yaml");
+  const attempts: string[] = [];
+  const isolation = {
+    get: () => ({ accountId: 1660, groupId: 737, keyCreated: false }),
+    probe: async (_accountId: number, model: string) => {
+      attempts.push(model);
+      return { classification: "alive", ordinaryLogRecorded: true, qualityOk: true, httpStatus: 200 };
+    },
+  };
+  const service = new IdleAccountProbeService(ultraConfig, reads([{
+    account_id: 1660, account_name: "https://zoowyoo.xyz uf 0.2", platform: "openai",
+    priority: 300, account_status: "active", schedulable: true, group_ids: [727, 737],
+    model_mapping_keys: ["gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-sol"],
+  }]), {} as never, isolation as never);
+
+  const plan = await service.plan([], "manual", "ultrafast");
+  expect(plan).toMatchObject({
+    model: "gpt-6.3-astra",
+    candidates: [{ accountId: 1660, probeModel: "gpt-6.2-sol", probeModels: ["gpt-6.2-sol"] }],
+  });
+  expect(await service.run([1660], 1, "ultrafast")).toMatchObject({
+    ok: true, attempted: 1, succeeded: 1, failed: 0,
+    results: [{ accountId: 1660, model: "gpt-6.2-sol" }],
+  });
+  expect(attempts).toEqual(["gpt-6.2-sol"]);
+});
+
+test("UltraFast falls back from gpt-6.3-astra to gpt-6.2-sol on a model-scoped 404", async () => {
+  const ultraConfig = loadConfig("config/api2business.example.yaml");
+  const attempts: string[] = [];
+  const isolation = {
+    get: () => ({ accountId: 1661, groupId: 738, keyCreated: false }),
+    probe: async (_accountId: number, model: string) => {
+      attempts.push(model);
+      return model === "gpt-6.3-astra"
+        ? { classification: "error", httpStatus: 404, ordinaryLogRecorded: true, qualityOk: false }
+        : { classification: "alive", httpStatus: 200, ordinaryLogRecorded: true, qualityOk: true };
+    },
+  };
+  const service = new IdleAccountProbeService(ultraConfig, reads([{
+    account_id: 1661, account_name: "https://xixiapi.cc uf 0.2", platform: "openai",
+    priority: 128, account_status: "active", schedulable: true, group_ids: [727, 738],
+    model_mapping_keys: ["gpt-6.3-astra", "gpt-6.2-sol"],
+  }]), {} as never, isolation as never);
+
+  const output = await service.run([1661], 1, "ultrafast");
+  expect(output).toMatchObject({ ok: true, attempted: 1, succeeded: 1, failed: 0 });
+  expect(attempts).toEqual(["gpt-6.3-astra", "gpt-6.2-sol"]);
+  expect((output.results as Array<Record<string, unknown>>)[0]).toMatchObject({
+    model: "gpt-6.2-sol",
+    modelAttempts: [
+      { attempt: 1, model: "gpt-6.3-astra", ok: false, httpStatus: 404 },
+      { attempt: 2, model: "gpt-6.2-sol", ok: true, httpStatus: 200 },
+    ],
+  });
 });
 
 test("idle probe reconciles the monitor wallet before a round", async () => {

@@ -336,7 +336,15 @@ test("upstream operation help stays scoped instead of returning the root command
   expect(create).toMatchObject({ ok: true, command: "upstreams create" });
   expect(create?.secretInput).toMatchObject({ flag: "--api-key-stdin" });
   expect(JSON.stringify(create)).toContain("恰好一行非空");
+  expect(String(create?.behavior)).toContain("model_mapping");
+  expect(String(create?.verification)).toContain("modelSync");
   expect(create?.commands).toBeUndefined();
+
+  const initialize = operationHelp(["upstreams", "initialize", "--help"]);
+  expect(initialize).toMatchObject({ ok: true, command: "upstreams initialize" });
+  expect(String((initialize?.options as Record<string, unknown>)["--accounts"])).toContain("必填");
+  expect(String(initialize?.behavior)).toContain("不替代 upstreams models sync");
+  expect(initialize?.commands).toBeUndefined();
 
   const template = operationHelp(["upstreams", "template", "-h"]);
   expect(template).toMatchObject({ ok: true, command: "upstreams template" });
@@ -352,6 +360,8 @@ test("upstream operation help stays scoped instead of returning the root command
   expect(list?.commands).toBeUndefined();
   expect(() => operationHelp(["upstreams", "not-an-action", "--help"]))
     .toThrow("unknown upstreams operation not-an-action");
+  const group = operationHelp(["upstreams", "--help"]);
+  expect(group?.operationHelp as string[]).toContain("upstreams initialize --help");
 });
 
 test("secret stdin accepts one line and rejects empty or ambiguous input", async () => {

@@ -22,6 +22,8 @@ function services(overrides: Record<string, unknown> = {}) {
     initialize: async () => ({ ok: true, operation: "initialize", targetCount: 1, verifiedCount: 1, failedCount: 0,
       accounts: [{ accountId: 42, platform: "openai", scope: "codex", automaticProbeEnabled: true, ok: true,
         templateVerified: true, responsesMode: "force_responses", responsesVerified: true, probeReady: true, groupId: 99 }] }),
+    syncModels: async (ids: number[]) => ({ ok: true, persisted: true, accountIds: ids,
+      results: ids.map((accountId) => ({ accountId, persisted: true, persistedModelCount: 18 })), failures: [] }),
     ...overrides,
   };
   const operations = {
@@ -59,7 +61,8 @@ test("worker executor preserves create detection, rate synchronization, and comp
   const execute = createWorkerOperationExecutor(fixture.value as never);
   const result = await execute({ operationId: "create-1", command: { kind: "upstream.operation", operationId: "create-1" } }) as Record<string, unknown>;
   expect(result.detection).toBeTruthy();
-  expect(result).toMatchObject({ ok: true, status: "ready", onboarding: { verifiedCount: 1, probeVerifiedCount: 1 } });
+  expect(result).toMatchObject({ ok: true, status: "ready", modelSync: { ok: true },
+    onboarding: { verifiedCount: 1, probeVerifiedCount: 1 } });
   expect(fixture.synchronized).toEqual([{ fallbackRateCnyPerApiUsd: 0.1 }]);
   expect(fixture.cached).toHaveLength(1);
   expect(fixture.completed).toEqual(["create-1"]);
@@ -94,6 +97,28 @@ test("recovered creation skips quota detection but still completes initializatio
   expect(result).toMatchObject({ ok: true, status: "ready", onboarding: { probeVerifiedCount: 1 } });
   expect(result).not.toHaveProperty("detection");
   expect(fixture.completed).toEqual(["recovered"]);
+});
+
+test("worker executor surfaces model mapping sync failure as partial", async () => {
+  const fixture = services({
+    claimOperation: () => ({ action: "create", input: { rateWasSpecified: true } }),
+    syncModels: async () => ({
+      ok: false,
+      failures: [{ accountId: 42, error: "upstream /models unavailable" }],
+    }),
+  });
+  const result = await createWorkerOperationExecutor(fixture.value as never)({
+    operationId: "model-sync-failure",
+    command: { kind: "upstream.operation", operationId: "model-sync-failure" },
+  }) as Record<string, unknown>;
+  expect(result).toMatchObject({
+    ok: false,
+    status: "partial",
+    modelSync: { accountId: 42, ok: false, error: "upstream /models unavailable" },
+    onboarding: { probeVerifiedCount: 1 },
+  });
+  expect((result.warnings as string[]).join(" ")).toContain("模型映射同步未完成");
+  expect(fixture.completed).toEqual(["model-sync-failure"]);
 });
 
 test("successful OpenAI OAuth imports do not submit an automatic API Key cutoff", async () => {

@@ -473,8 +473,26 @@ export function upstreamCreateHelp(): Record<string, unknown> {
       terminal: "按 Enter 提交；没有换行时用 Ctrl-D 结束输入",
       boundary: "密钥不得进入 argv、帮助输出、日志或回执",
     },
-    behavior: "默认预览；--confirm 只读取一次 stdin 密钥并提交上游创建、费率探测、分组、切号模板和探活初始化。",
-    verification: "保留 workflow ID，使用 upstreams status --id <workflow-id> 追到终态，再分别回读配置、Secret presence 和实际探活结果。",
+    behavior: "默认预览；--confirm 只读取一次 stdin 密钥并提交上游创建、费率探测、分组、模型发现与 model_mapping 同步、切号模板和探活初始化。",
+    verification: "保留 workflow ID，使用 upstreams status --id <workflow-id> 追到终态；分别核对 modelSync.results[].persisted=true、配置回读、Secret presence 和实际探活结果。",
+  };
+}
+
+export function upstreamInitializeHelp(): Record<string, unknown> {
+  return {
+    ok: true,
+    command: "upstreams initialize",
+    usage: `${entry} --config <owning-YAML> upstreams initialize --accounts <id-or-range,...> [--confirm] --over-api <absolute-http(s)-URL> [--json]`,
+    options: {
+      "--config": configOption,
+      "--accounts": "必填；正整数账号 ID、逗号列表或闭区间范围；执行前去重并排序",
+      "--confirm": "执行确认；省略时只返回账号 ID 和 mutation=false 计划",
+      "--over-api": overApiOption,
+      "--json": jsonOption,
+    },
+    behavior: "默认预览；--confirm 仅补齐既有账号的同平台切号模板、私有探活绑定和 Codex 强制 Responses，并执行一次手动探活；不重建账号、不读取供应商密钥，也不替代 upstreams models sync。",
+    verification: "使用 upstreams status --id <workflow-id> --summary --json 和同一绝对 URL 追到终态，核对 targetCount、verifiedCount、probeVerifiedCount 与 status；partial 不代表全部完成。",
+    retry: "重试复用原账号 ID，不重新创建账号、不并入默认业务分组，也不重复写入已对齐资源。",
   };
 }
 
@@ -520,6 +538,7 @@ export function upstreamsGroupHelp(): Record<string, unknown> {
     usage: `${entry} --config <owning-YAML> upstreams <operation> [options] --over-api <absolute-http(s)-URL> [--json]`,
     operationHelp: [
       "upstreams create --help",
+      "upstreams initialize --help",
       "upstreams template --help",
       "upstreams list --help",
       "upstreams update --help",
@@ -835,8 +854,9 @@ export function operationHelp(args: string[]): Record<string, unknown> | null {
     if (firstAction && !firstAction.startsWith("-") && !knownActions.has(firstAction)) {
       throw new Error(`unknown upstreams operation ${firstAction}; run upstreams --help to choose a supported operation`);
     }
-    const action = actionAfter(upstreams, ["create", "template", "list"] as const);
+    const action = actionAfter(upstreams, ["create", "initialize", "template", "list"] as const);
     if (action === "create") return upstreamCreateHelp();
+    if (action === "initialize") return upstreamInitializeHelp();
     if (action === "template") return upstreamTemplateHelp();
     if (action === "list") return upstreamListHelp();
     return upstreamsGroupHelp();

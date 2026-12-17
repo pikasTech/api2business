@@ -16,7 +16,7 @@ test("UltraFast scope preview, apply and repeat keep existing scopes and all oth
     expect(addSchedulingScope(file,example,"ultrafast",true).applied).toBe(true);
     const { ultrafast,...others } = loadConfig(file).operations.upstreamSchedulingV2!.scopes;
     expect(others).toEqual(before);
-    expect(ultrafast).toMatchObject({platform:"openai",eligibleGroupIds:[727],idleProbeModels:["gpt-6.3-astra"],
+    expect(ultrafast).toMatchObject({platform:"openai",eligibleGroupIds:[727],idleProbeModels:["gpt-6.3-astra","gpt-6.2-sol"],
       priorityPlan:{eligibleGroupIds:[727]}, features:{idleProbe:true,scoreRead:true,priorityAutomation:true}});
     expect(addSchedulingScope(file,example,"ultrafast",true).changed).toBe(false);
   } finally { unlinkSync(file); }

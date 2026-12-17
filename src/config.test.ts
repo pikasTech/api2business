@@ -127,6 +127,13 @@ describe("upstream scheduling v2 platform validation", () => {
     });
   });
 
+  test("configures UltraFast with an explicit probe fallback from Astra to Sol", () => {
+    const config = loadConfig(join(configDir, "api2business.example.yaml"));
+    expect(config.operations.upstreamSchedulingV2?.scopes.ultrafast.idleProbeModels).toEqual([
+      "gpt-6.3-astra", "gpt-6.2-sol",
+    ]);
+  });
+
   test("validates idleProbeCacheMode values", () => {
     const config = loadExampleWithMutation((raw) => {
       raw.operations.upstreamSchedulingV2.scopes.codex.idleProbeCacheMode = "compact";

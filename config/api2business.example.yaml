@@ -780,7 +780,7 @@ operations:
         idleProbeIntervalSeconds: 300
         idleProbeCacheMode: full
         idleProbeCandidateLimit: 5
-        idleProbeModels: [ gpt-6.3-astra ]
+        idleProbeModels: [ gpt-6.3-astra, gpt-6.2-sol ]
         features:
           scoreRead: true
           planRead: true

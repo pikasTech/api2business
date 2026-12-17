@@ -158,7 +158,13 @@ export function createWorkerOperationExecutor(services: WorkerOperationServices)
             ];
           }
         }
-        result = await finishUpstreamCreation(result, (ids) => services.upstreams.initialize(ids), services.operations, command.operationId);
+        result = await finishUpstreamCreation(
+          result,
+          (ids) => services.upstreams.initialize(ids),
+          services.operations,
+          command.operationId,
+          (ids) => services.upstreams.syncModels(ids),
+        );
       }
       else if (pending.action === "initialize") result = await verifyOnboardingProbes(
         await services.upstreams.initialize(pending.input.accountIds), services.operations, command.operationId);
