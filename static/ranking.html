@@ -8,8 +8,8 @@
   <link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png" />
   <link rel="apple-touch-icon" href="/favicon-192.png" />
   <title>用户用量 | Api2Business</title>
-  <link rel="stylesheet" href="/styles.css?v=ranking-trend-v5" />
-  <script src="/app.js?v=ranking-window-v6" type="module"></script>
+  <link rel="stylesheet" href="/styles.css?v=ranking-self-v1" />
+  <script src="/app.js?v=ranking-self-v1" type="module"></script>
 </head>
 <body data-page="ranking">
   <div data-shell></div>
@@ -28,9 +28,9 @@
     </section>
     <section class="ranking-trend" aria-label="每日用户用量">
       <div class="table-toolbar ranking-trend-toolbar">
-        <div><h2>每日用量与毛利</h2><p id="ranking-trend-state" class="section-state" aria-live="polite">最近 7 天 · 今日尚未结束</p></div>
+        <div><h2>每日收入、毛利与自用成本</h2><p id="ranking-trend-state" class="section-state" aria-live="polite">最近 7 天 · 今日尚未结束</p></div>
         <div class="ranking-trend-controls">
-          <label class="ranking-internal-filter"><input id="ranking-exclude-internal" type="checkbox" checked>排除内部测试账号</label>
+          <label class="ranking-internal-filter"><input id="ranking-exclude-internal" type="checkbox" checked>列表排除测试账号</label>
           <div class="ranking-trend-ranges" role="group" aria-label="每日用量时间范围">
             <button id="ranking-days-7" class="query-command" type="button" aria-pressed="true">7 天</button>
             <button id="ranking-days-30" class="query-command" type="button" aria-pressed="false">30 天</button>
@@ -41,9 +41,10 @@
         <div>日期<b id="trend-date"></b></div>
         <div>折算收入<b id="trend-revenue"></b></div>
         <div>毛利<b id="trend-profit"></b></div>
+        <div>自用成本<b id="trend-self"></b></div>
         <div>毛利率<b id="trend-rate"></b></div>
       </div>
-      <figure class="ranking-trend-figure"><svg id="ranking-trend-chart" role="slider" tabindex="0" aria-valuemin="0" viewBox="0 0 1000 260" aria-label="按日期查看收入和毛利，可用左右方向键"></svg><figcaption id="trend-detail"></figcaption></figure>
+      <figure class="ranking-trend-figure"><svg id="ranking-trend-chart" role="slider" tabindex="0" aria-valuemin="0" viewBox="0 0 1000 260" aria-label="按日期查看收入、毛利和自用成本，可用左右方向键"></svg><figcaption id="trend-detail"></figcaption></figure>
     </section>
     <section class="table-section" aria-label="活跃用户用量列表">
       <div class="table-toolbar ranking-toolbar">

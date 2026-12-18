@@ -84,8 +84,9 @@ export class LotteryService {
   async ranking(now = new Date(), options: { trendDays?: 7 | 30; excludeInternal?: boolean } = {}) {
     const excludeInternal = options.excludeInternal !== false;
     const internal = new Set(this.config.ranking.internalIdentities.map(normalized));
-    const excluded = (user: Sub2ApiUser) => this.excluded(user) || (excludeInternal
-      && identityValues(user, ["username", "email", "emailLocalPart"]).some((value) => internal.has(value)));
+    const isSelf = (user: Sub2ApiUser) => identityValues(user, ["username", "email", "emailLocalPart"])
+      .some(value => internal.has(value));
+    const excluded = (user: Sub2ApiUser) => this.excluded(user) || (excludeInternal && isSelf(user));
     const local = DateTime.fromJSDate(now, { zone: this.config.ranking.timezone });
     const startDate = local.minus({ days: this.config.ranking.windowDays - 1 }).toISODate();
     const endDate = local.toISODate();
@@ -135,7 +136,7 @@ export class LotteryService {
           rates.push({account_id, at, rate_cny, wallet_rate_cny: null});
         }
       }
-      const query = await collectUserRanking(this.reads, start, end, todayStart, "manual", rates);
+      const query = await collectUserRanking(this.reads, start, end, todayStart, "manual", rates, this.config.ranking.relayApiKeyIds);
       const sourceRows = query.rows.map((row) => ({
         amounts: usageAmounts(row),
         user: {
@@ -145,14 +146,16 @@ export class LotteryService {
         actualCost: Number(row.actual_cost ?? 0), requests: Number(row.requests ?? 0),
         tokens: Number(row.tokens ?? 0), rechargeCny: Number(row.recharge_cny ?? 0),
       })).filter(({ user }) => !excluded(user));
-      const economics = usageMargin(sourceRows.map(row => row.amounts), unit);
+      const sales = sourceRows.filter(row => !isSelf(row.user));
+      const economics = usageMargin(sales.map(row => row.amounts), unit);
       const rows = sourceRows.map((row, index) => ({
-        economics: usageMargin([row.amounts], unit, economics.matchedRate),
+        selfUse: isSelf(row.user),
+        economics: isSelf(row.user) ? usageMargin([row.amounts]) : usageMargin([row.amounts], unit, economics.matchedRate),
         rank: index + 1, displayName: rankingDisplayName(row.user), actualCost: row.actualCost,
         requests: row.requests, tokens: row.tokens, balanceUsd: row.user.balance, rechargeCny: row.rechargeCny,
       }));
       const trend = options.trendDays === undefined ? undefined : await collectUserUsageTrend(
-        this.reads, now, this.config.ranking.timezone, options.trendDays, excluded, rates, unit,
+        this.reads, now, this.config.ranking.timezone, options.trendDays, excluded, rates, unit, isSelf, this.config.ranking.relayApiKeyIds,
       );
       const totals = sourceRows.reduce((totals, row) => {
         totals.actualCost += row.actualCost;
@@ -165,7 +168,9 @@ export class LotteryService {
       // New requests can arrive between the ranking and trend queries.
       const today = trend?.points.at(-1);
       if (today && this.config.ranking.windowDays === 1 && today.date === endDate) {
-        const { actualCost, requests, tokens } = totals;
+        const actualCost = sales.reduce((sum,row) => sum + row.actualCost, 0);
+        const requests = sales.reduce((sum,row) => sum + row.requests, 0);
+        const tokens = sales.reduce((sum,row) => sum + row.tokens, 0);
         const { revenueCny, profitCny, margin, missingRecords, records } = economics;
         Object.assign(today, { actualCost, requests, tokens, revenueCny, profitCny, margin, missingRecords, records });
       }

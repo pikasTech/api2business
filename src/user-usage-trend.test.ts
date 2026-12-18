@@ -20,7 +20,7 @@ test("user trend fills local calendar days and applies the same precise identity
     (user) => user.username.trim().toLowerCase() === "test_user" || user.email.split("@", 1)[0].trim().toLowerCase() === "test_user", [], 0.25,
   );
   expect(request.kind).toBe("users.usage-trend");
-  expect(request.parameters).toEqual(["2026-11-24T16:00:00.000Z", "2026-12-01T16:00:00.000Z", "[]", "Asia/Shanghai"]);
+  expect(request.parameters).toEqual(["2026-11-24T16:00:00.000Z", "2026-12-01T16:00:00.000Z", "[]", "Asia/Shanghai", "[]"]);
   expect(result.points).toHaveLength(7);
   expect(result.points[0]).toMatchObject({ date: "2026-11-25", actualCost: 2.5, profitCny: -0.125, missingRecords: 1, requests: 2, tokens: 20 });
   expect(result.points.slice(1, -1).every((point) => point.actualCost === 0 && point.requests === 0 && point.tokens === 0)).toBe(true);
@@ -33,4 +33,18 @@ test("user trend creates a complete 30-day local-date window", async () => {
   expect(result.points).toHaveLength(30);
   expect(result.startDate).toBe("2026-01-31");
   expect(result.endDate).toBe("2026-03-01");
+});
+
+test("self procurement is isolated from sales, including selected admin and unpriced days", async () => {
+  const base = {date:"2026-12-01",role:"user",status:"active",usage_records:1,matched_records:1,requests:1,actual_cost:20,matched_billed:20,known_cost:2};
+  const reads = {query: async (q: {parameters:unknown[]}) => {
+    expect(q.parameters[4]).toBe("[71,72]");
+    return {rows:[{...base,id:1,role:"admin"}, {...base,id:2}, {...base,id:3,role:"admin"},
+      {...base,id:4,known_cost:1}, {...base,id:1,date:"2026-11-30",matched_records:0,matched_billed:0,known_cost:null}]};
+  }};
+  const trend = await collectUserUsageTrend(reads as never, new Date("2026-12-01T01:00:00Z"),"Asia/Shanghai",7,
+    user=>user.role==="admin",[],0.25,user=>[1,2].includes(user.id),[71,72]);
+  expect(trend.points.at(-1)).toMatchObject({selfCostCny:4,selfRecords:2,revenueCny:5,profitCny:4});
+  expect(trend.points.at(-2)).toMatchObject({selfCostCny:null,selfMissingRecords:1});
+  expect(trend.points[0]?.selfCostCny).toBe(0);
 });

@@ -11,7 +11,8 @@ WITH ${observedRateEventsSql}, intervals AS MATERIALIZED (
   FROM rate_events
 ), priced AS (
   SELECT l.created_at,l.user_id,l.request_id,l.id,l.input_tokens,l.output_tokens,l.actual_cost,
-    CASE WHEN l.actual_cost>=0 AND l.rate_multiplier>0
+    CASE WHEN r.rate_cny=0 THEN 0
+      WHEN l.actual_cost>=0 AND l.rate_multiplier>0
       AND COALESCE(r.rate_cny,l.rate_multiplier*r.wallet_rate_cny)>0
       THEN l.actual_cost / NULLIF(l.rate_multiplier,0)*COALESCE(r.rate_cny,l.rate_multiplier*r.wallet_rate_cny)
     END AS cost_cny
@@ -22,6 +23,7 @@ WITH ${observedRateEventsSql}, intervals AS MATERIALIZED (
   LEFT JOIN groups g ON g.id=l.group_id
   WHERE l.created_at >= $1::timestamptz AND l.created_at < $2::timestamptz
     AND l.user_id IS NOT NULL
+    AND (l.api_key_id IS NULL OR l.api_key_id NOT IN (SELECT value::bigint FROM jsonb_array_elements_text($5::jsonb)))
     AND LOWER(COALESCE(k.name,'')) NOT LIKE 'api2business-probe-%'
     AND LOWER(COALESCE(g.name,'')) NOT LIKE 'api2business-probe-%'
 )`;
@@ -80,12 +82,13 @@ export async function collectUserRanking(
   todayStartUtc: string,
   priority: Sub2ApiReadPriority = "manual",
   rates: Row[] = [],
+  relayIds: number[] = [],
 ) {
   return await reads.query<Row>({
     key: JSON.stringify(["users.daily-ranking", startUtc, endUtc, todayStartUtc]),
     kind: "users.daily-ranking",
     sql: userRankingSql,
-    parameters: [startUtc, endUtc, JSON.stringify(rates), todayStartUtc],
+    parameters: [startUtc, endUtc, JSON.stringify(rates), todayStartUtc, JSON.stringify(relayIds)],
     priority,
     cacheMode: "bypass-cache",
   });

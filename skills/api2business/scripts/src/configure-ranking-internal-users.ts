@@ -4,7 +4,8 @@ import { loadConfig } from "../../../../src/config";
 import { parseDocument } from "yaml";
 
 export function configureRankingInternalUsers(configPath: string, identitiesFile: string, confirm: boolean) {
-  const input: unknown = JSON.parse(readFileSync(identitiesFile, "utf8"));
+  const payload = JSON.parse(readFileSync(identitiesFile, "utf8"));
+  const input: unknown = Array.isArray(payload) ? payload : payload?.identities;
   if (!Array.isArray(input) || input.some((item) => typeof item !== "string" || !item.trim())) {
     throw new Error("ranking internal identities must be a JSON array of non-empty strings");
   }
@@ -13,13 +14,16 @@ export function configureRankingInternalUsers(configPath: string, identitiesFile
   const previous = loadConfig(configPath).ranking.internalIdentities;
   const mode = statSync(configPath).mode & 0o777;
   document.setIn(["ranking", "internalIdentities"], identities);
+  if (!Array.isArray(payload) && payload.relayApiKeyIds !== undefined) {
+    document.setIn(["ranking", "relayApiKeyIds"], payload.relayApiKeyIds);
+  }
   const temporary = `${configPath}.${randomUUID()}.tmp`;
   try {
     writeFileSync(temporary, String(document), { flag: "wx", mode });
-    const validated = loadConfig(temporary).ranking.internalIdentities;
+    const {internalIdentities: validated, relayApiKeyIds} = loadConfig(temporary).ranking;
     if (confirm) renameSync(temporary, configPath);
     return {
-      ok: true, applied: confirm, internalIdentityCount: validated.length,
+      ok: true, applied: confirm, internalIdentityCount: validated.length, relayKeyCount: relayApiKeyIds?.length,
       changes: JSON.stringify(previous) === JSON.stringify(validated) ? [] : [{ beforeCount: previous.length, afterCount: validated.length }],
       restartRequired: confirm, valuesPrinted: false,
     };

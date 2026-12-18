@@ -280,7 +280,7 @@ function renderRankingRows() {
   const rows = rankingSnapshot.rows.slice((rankingPageNumber - 1) * pageSize, rankingPageNumber * pageSize)
   renderPager('ranking', { page: rankingPageNumber, totalPages, total })
   $('#ranking-list-state').textContent = total ? `第 ${(rankingPageNumber - 1) * pageSize + 1}–${Math.min(rankingPageNumber * pageSize, total)} 名 · 每页 ${pageSize} 人` : '当前窗口暂无活跃用户'
-  $('#ranking-body').innerHTML = rows.length ? rows.map((row) => `<tr><td class="ranking-rank">${String(row.rank).padStart(2, '0')}</td><td class="account-cell ranking-user"><b title="${escapeHtml(row.displayName)}">${escapeHtml(row.displayName)}</b></td><td class="usd-cell">${usd(row.actualCost)}</td><td class="usd-cell">${usd(row.balanceUsd)}</td>${marginCells(row.economics)}<td class="ranking-recharge usd-cell">${cny(row.rechargeCny)}</td><td class="ranking-number">${compact(row.requests)}</td><td class="ranking-number">${compact(row.tokens)}</td></tr>`).join('') : '<tr><td colspan="11" class="empty">当前窗口暂无用量</td></tr>'
+  $('#ranking-body').innerHTML = rows.length ? rows.map((row) => `<tr><td class="ranking-rank">${String(row.rank).padStart(2, '0')}</td><td class="account-cell ranking-user"><b title="${escapeHtml(row.displayName)}">${escapeHtml(row.displayName)}</b>${row.selfUse ? ' · 自用' : ''}</td><td class="usd-cell">${usd(row.actualCost)}</td><td class="usd-cell">${usd(row.balanceUsd)}</td>${marginCells(row.economics)}<td class="ranking-recharge usd-cell">${cny(row.rechargeCny)}</td><td class="ranking-number">${compact(row.requests)}</td><td class="ranking-number">${compact(row.tokens)}</td></tr>`).join('') : '<tr><td colspan="11" class="empty">当前窗口暂无用量</td></tr>'
   const url = new URL(location.href)
   if (rankingSnapshot.trend?.days === 30) url.searchParams.set('days', '30')
   else url.searchParams.delete('days')
@@ -334,10 +334,11 @@ function renderRankingTrend(ranking) {
     series: [
       { key: 'revenueCny', className: 'chart-total', label: '折算收入' },
       { key: 'profitCny', className: 'chart-profit', label: '毛利' },
+      { key: 'selfCostCny', className: 'chart-cost', label: '自用成本' },
     ],
     unit: '元', yMin: points.some(p => p.profitCny < 0) ? null : 0,
     chartHeight, chartWidth, plotLeft, plotRight,
-    ariaLabel: `最近 ${trend.days} 天每日扣费折算收入和毛利（元）`,
+    ariaLabel: `最近 ${trend.days} 天每日扣费折算收入、毛利和自用成本（元）`,
     valueFormatter: value => mobile && Math.abs(value) >= 10000 ? number(value / 10000, 1) + '万' : number(value),
     timeFormatter: date => date.toISOString().slice(5, 10),
   })
@@ -361,10 +362,12 @@ function renderRankingTrend(ranking) {
     $('#trend-date').textContent = p.date.slice(5)
     $('#trend-revenue').textContent = marginMoney(p.revenueCny)
     $('#trend-profit').textContent = marginMoney(p.profitCny)
+    $('#trend-self').textContent = marginMoney(p.selfCostCny)
+    const selfNote = p.selfMissingRecords ? (p.selfCostCny == null ? ' · 自用成本依据不足' : ` · 自用估算 ${number(p.selfMissingRecords)} 笔`) : ''
     $('#trend-rate').textContent = marginPercent(p.margin)
-    $('#trend-detail').textContent = `扣费 $${number(p.actualCost, 3)} · ${compact(p.requests)} 请求 · ${compact(p.tokens)} Token${note}`
+    $('#trend-detail').textContent = `扣费 $${number(p.actualCost, 3)} · ${compact(p.requests)} 请求 · ${compact(p.tokens)} Token${note} · 自用 ${number(p.selfRecords ?? 0)} 笔${selfNote}`
     chart.setAttribute('aria-valuenow', String(i))
-    chart.setAttribute('aria-valuetext', `${p.date} 收入 ${marginMoney(p.revenueCny)} 毛利 ${marginMoney(p.profitCny)}`)
+    chart.setAttribute('aria-valuetext', `${p.date} 收入 ${marginMoney(p.revenueCny)} 毛利 ${marginMoney(p.profitCny)} 自用成本 ${marginMoney(p.selfCostCny)}`)
   }
   chart.setAttribute('aria-valuemax', String(last))
   chart.onpointerdown = chart.onpointermove = event => {
@@ -379,7 +382,7 @@ function renderRankingTrend(ranking) {
     show(Math.max(0, Math.min(last, index)))
   }
   show(last)
-  $('#ranking-trend-state').textContent = `最近 ${trend.days} 天 · ${trend.startDate} 至 ${trend.endDate} · ${trend.timezone} · 今日尚未结束 · ${ranking.excludeInternal ? '已排除内部测试账号' : '包含内部测试账号'}`
+  $('#ranking-trend-state').textContent = `最近 ${trend.days} 天 · ${trend.startDate} 至 ${trend.endDate} · ${trend.timezone} · 今日尚未结束 · 自用不计入收入和毛利 · 列表${ranking.excludeInternal ? '已排除内部测试账号' : '包含内部测试账号'}`
 }
 
 function syncRankingFilters() {
@@ -444,7 +447,7 @@ async function rankingResponse(url, days, refresh) {
   const valid = value => typeof value?.ranking?.activeUsers === 'number'
     && Array.isArray(value.ranking.rows) && Array.isArray(value.ranking.trend?.points)
     && value.ranking.trend.days === days && value.ranking.trend.points.length === days
-    && value.ranking.trend.points.every(point => point?.profitCny !== undefined)
+    && value.ranking.trend.points.every(point => point?.profitCny !== undefined && point.selfCostCny !== undefined)
   if (!refresh) {
     try {
       const cached = await requestJson(url, { refresh: false }, 60000)

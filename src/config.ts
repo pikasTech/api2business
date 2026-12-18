@@ -314,7 +314,7 @@ export interface AppConfig {
       notes: string;
     };
   };
-  ranking: { accountCostCnyPerApiUsd?: Record<string, number>; balanceUnitCny?: number; timezone: string; windowDays: number; sourceLimit: number; displayLimit: number; internalIdentities: string[] };
+  ranking: { relayApiKeyIds?: number[]; accountCostCnyPerApiUsd?: Record<string, number>; balanceUnitCny?: number; timezone: string; windowDays: number; sourceLimit: number; displayLimit: number; internalIdentities: string[] };
   records: { publicLimit: number };
   operations: {
     writePolicy: {
@@ -898,7 +898,7 @@ export function loadConfig(path: string): AppConfig {
   const costs = object(ranking.accountCostCnyPerApiUsd === undefined ? {} : ranking.accountCostCnyPerApiUsd, costPath);
   const accountCostCnyPerApiUsd = Object.fromEntries(Object.keys(costs).map(id => {
     if (!/^[1-9]\d*$/.test(id) || !Number.isSafeInteger(Number(id))) throw new Error(costPath + " requires positive account IDs");
-    return [id, numberValue(costs, id, costPath, Number.MIN_VALUE)];
+    return [id, numberValue(costs, id, costPath, 0)];
   }));
   const records = object(raw.records, "records");
   const operations = object(raw.operations, "operations");
@@ -1296,6 +1296,8 @@ export function loadConfig(path: string): AppConfig {
       },
     },
     ranking: {
+      relayApiKeyIds: ranking.relayApiKeyIds === undefined || (Array.isArray(ranking.relayApiKeyIds) && !ranking.relayApiKeyIds.length)
+        ? [] : integers(ranking, "relayApiKeyIds", "ranking", 1, Number.MAX_SAFE_INTEGER),
       accountCostCnyPerApiUsd,
       balanceUnitCny: ranking.balanceUnitCny === undefined ? undefined : numberValue(ranking, "balanceUnitCny", "ranking", Number.MIN_VALUE),
       internalIdentities: ranking.internalIdentities === undefined ? [] : strings(ranking, "internalIdentities", "ranking"),

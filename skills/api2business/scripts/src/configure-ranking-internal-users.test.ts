@@ -22,6 +22,9 @@ test("ranking internal identities are validated, previewed privately, and confir
     expect(applied.applied).toBe(true);
     expect(applied.internalIdentityCount).toBe(2);
     expect(parse(readFileSync(config, "utf8")).ranking.internalIdentities).toEqual(["test_user", "test_user@example.test"]);
+    writeFileSync(identities, JSON.stringify({identities:["internal"],relayApiKeyIds:[11,12]}));
+    expect(configureRankingInternalUsers(config, identities, true).relayKeyCount).toBe(2);
+    expect(parse(readFileSync(config, "utf8")).ranking.relayApiKeyIds).toEqual([11,12]);
     writeFileSync(identities, "[1]");
     expect(() => configureRankingInternalUsers(config, identities, true)).toThrow("non-empty strings");
   } finally {

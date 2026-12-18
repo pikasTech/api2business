@@ -20,7 +20,7 @@ test("economics previews and validates a minimal edit before applying", () => {
     expect(configureEconomics(config,file,false).changed).toBeFalse();
     const valid = readFileSync(config,"utf8");
     for (const bad of ['{"balanceUnitCny":0}','{"codexCostWeight":101}','{"bad":1}',
-      '{"accountCostCnyPerApiUsd":{"-1":0.7}}','{"accountCostCnyPerApiUsd":{"1557":0}}']) {
+      '{"accountCostCnyPerApiUsd":{"-1":0.7}}','{"accountCostCnyPerApiUsd":{"1557":-1}}']) {
       writeFileSync(file,bad);
       expect(()=>configureEconomics(config,file,true)).toThrow();
       expect(readFileSync(config,"utf8")).toBe(valid);

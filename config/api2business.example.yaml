@@ -568,6 +568,7 @@ ranking:
   balanceUnitCny: 0.25
   accountCostCnyPerApiUsd: {}
   internalIdentities: [test_user]
+  relayApiKeyIds: []
   timezone: Asia/Shanghai
   windowDays: 1
   sourceLimit: 100

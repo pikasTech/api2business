@@ -14,10 +14,12 @@ export async function collectUserUsageTrend(
   excluded: (user: Sub2ApiUser) => boolean,
   rates: Record<string, unknown>[] = [],
   unit?: number,
+  isSelf: (user: Sub2ApiUser) => boolean = () => false,
+  relayIds: number[] = [],
 ) {
   const local = DateTime.fromJSDate(now, { zone: timezone }).startOf("day");
   const start = local.minus({ days: days - 1 });
-  const parameters = [start.toUTC().toISO(), local.plus({ days: 1 }).toUTC().toISO(), JSON.stringify(rates), timezone];
+  const parameters = [start.toUTC().toISO(), local.plus({ days: 1 }).toUTC().toISO(), JSON.stringify(rates), timezone, JSON.stringify(relayIds)];
   const result = await reads.query<Record<string, unknown>>({
     key: JSON.stringify(["users.usage-trend", parameters[0], parameters[1], timezone]),
     kind: "users.usage-trend",
@@ -26,7 +28,6 @@ export async function collectUserUsageTrend(
       u.id, u.username, u.email, u.role, u.status, ${usageAggregatesSql}
       FROM priced l JOIN users u ON u.id = l.user_id
       WHERE u.deleted_at IS NULL
-        AND LOWER(COALESCE(u.role, '')) <> 'admin'
         AND u.email <> 'monitor-user@sub2api.platform-infra.local'
         AND u.email NOT LIKE 'api2business-probe-%@sub2api.platform-infra.local'
       GROUP BY date, u.id ORDER BY date, u.id`,
@@ -38,13 +39,18 @@ export async function collectUserUsageTrend(
     date: start.plus({ days: index }).toISODate()!, actualCost: 0, requests: 0, tokens: 0,
   }));
   const daily = new Map(points.map(point => [point.date, [] as ReturnType<typeof usageAmounts>[]]));
+  const personal = new Map(points.map(point => [point.date, [] as ReturnType<typeof usageAmounts>[]]));
   const byDate = new Map(points.map((point) => [point.date, point]));
   for (const row of result.rows) {
     const user: Sub2ApiUser = {
       id: Number(row.id), username: String(row.username ?? ""), email: String(row.email ?? ""),
       role: String(row.role ?? ""), status: String(row.status ?? ""), balance: 0,
     };
-    if (excluded(user)) continue;
+    if (isSelf(user)) {
+      personal.get(String(row.date))?.push(usageAmounts(row));
+      continue;
+    }
+    if (user.role.toLowerCase() === "admin" || excluded(user)) continue;
     const point = byDate.get(String(row.date));
     if (!point) continue;
     daily.get(point.date)!.push(usageAmounts(row));
@@ -55,7 +61,9 @@ export async function collectUserUsageTrend(
   return { days, timezone, startDate: points[0]!.date, endDate: points.at(-1)!.date,
     points: points.map(point => {
       const { revenueCny, profitCny, margin, missingRecords, records } = usageMargin(daily.get(point.date)!, unit);
-      return { ...point, revenueCny, profitCny, margin, missingRecords, records };
+      const self = usageMargin(personal.get(point.date)!);
+      return { ...point, selfCostCny:self.costCny, selfRecords:self.records, selfMissingRecords:self.missingRecords,
+        revenueCny, profitCny, margin, missingRecords, records };
     }),
     queryCompletedAt: result.queryCompletedAt, databaseQueries: result.cached ? 0 : 1 };
 }

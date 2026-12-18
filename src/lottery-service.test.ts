@@ -37,7 +37,7 @@ test("active user totals and ranking include every eligible user beyond source a
   let queries = 0;
   const reads = { query: async (input: { parameters: unknown[] }) => {
     queries++;
-    expect(input.parameters).toHaveLength(4);
+    expect(input.parameters).toHaveLength(5);
     return { rows: [...eligible,
       { ...eligible[0], user_id: 1001, role: "admin", actual_cost: 999 },
       { ...eligible[0], user_id: 1002, status: "disabled", actual_cost: 999 },
@@ -72,6 +72,9 @@ test("configured internal test identities leave every user ranking aggregate by 
   expect(all.activeUsers).toBe(2);
   expect(all.totals.actualCost).toBe(95);
   expect(all.excludeInternal).toBe(false);
+  if (!("economics" in all)) throw new Error("missing sales margin");
+  expect(all.economics?.revenueCny).toBe(1.25);
+  expect(all.rows.at(-1)).toMatchObject({selfUse:true,economics:{revenueCny:null,profitCny:null}});
 });
 
 test("a failed older rate segment preserves the recent margin and today's snapshot", async () => {
