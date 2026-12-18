@@ -1082,7 +1082,7 @@ export class OperationsStore {
         WHERE r.started_at < ${end}::timestamptz
           AND r.completed_at >= ${start}::timestamptz
           AND evidence ? 'qualityOk'
-          AND (evidence->>'requestKind' IS DISTINCT FROM 'single-tool' OR evidence->>'ordinaryLogRecorded' = 'true'
+          AND (evidence->>'mode' = 'codex-candy' OR evidence->>'requestKind' IS DISTINCT FROM 'single-tool' OR evidence->>'ordinaryLogRecorded' = 'true'
             OR (evidence->>'qualityOk' = 'false' AND evidence->>'httpStatus' ~ '^[45][0-9]{2}$'))
           AND NULLIF(evidence->>'completedAt', '') IS NOT NULL
       )

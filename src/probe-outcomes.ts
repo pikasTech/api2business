@@ -50,3 +50,22 @@ export function candyScores(facts: Row[]) {
     return [id, { valid: sample.size, wrong, penalty }] as const;
   }));
 }
+
+// Include protocol and transport failures in the display denominator only.
+export function candyAttempts(facts: Row[]) {
+  const summaries = new Map<number, {total:number; wrong:number; abnormal:number}>();
+  const seen = new Set<string>();
+  for (const fact of facts) {
+    if (fact.mode !== "codex-candy" || fact.trigger_type !== "automatic") continue;
+    const id = Number(fact.account_id);
+    const key = fact.client_request_id || fact.request_id || fact.completed_at;
+    const summary = summaries.get(id) ?? {total:0,wrong:0,abnormal:0};
+    if (!key || summary.total >= 5 || seen.has(id + ":" + key)) continue;
+    seen.add(id + ":" + key);
+    summary.total++;
+    if (fact.error_marker === "wrong_answer" && !fact.reachability_only) summary.wrong++;
+    else if (!fact.quality_ok || fact.reachability_only) summary.abnormal++;
+    summaries.set(id,summary);
+  }
+  return summaries;
+}

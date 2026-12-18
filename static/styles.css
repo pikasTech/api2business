@@ -1255,3 +1255,8 @@ body[data-page="upstream-scheduling-v2"] .score-head-actions .icon-command { min
   body[data-page="upstream-scheduling-v2"] .probe-cache-card > strong { font-size: clamp(30px, 8vw, 36px); }
   body[data-page="upstream-scheduling-v2"] .score-auto-refresh select { width: 100%; }
 }
+.score-col-candy { width: 148px; }
+@media (max-width: 600px) {
+  #v2-account-table .score-col-account { width: 174px; }
+  #v2-account-table th:first-child, #v2-account-table td:first-child { width: 174px; }
+}

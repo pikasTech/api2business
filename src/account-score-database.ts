@@ -13,7 +13,7 @@ import {
   stableUpstreamErrorPatternsSql,
 } from "./scoring-error-policy";
 
-import { candyScores, recentProbeOutcomes } from "./probe-outcomes";
+import { candyAttempts, candyScores, recentProbeOutcomes } from "./probe-outcomes";
 
 type Row = Record<string, unknown>;
 
@@ -749,6 +749,7 @@ export async function collectRecentCallScoresFromDatabase(
           : platform === "opencode_go"
             ? (config.sub2api.opencodePriorityPlan ?? config.sub2api.priorityPlan)
             : config.sub2api.priorityPlan;
+    const attempts = candyAttempts(idleProbeFacts);
     const candy = candyScores(idleProbeFacts);
     const reachability = recentProbeOutcomes(idleProbeFacts);
     const accounts = sortScores(selected
@@ -760,7 +761,7 @@ export async function collectRecentCallScoresFromDatabase(
         Date.now(),
         priorityPlanFor(String(row.platform)).procurementAdvice.billingErrorPatterns,
         row.platform === "openai" ? candy.get(Number(row.account_id)) : undefined,
-      )).map((row) => ({ ...row, probeOutcome: reachability.get(Number(row.accountId)) ?? "unknown" })));
+      )).map((row) => ({ ...row, candyAttempts: attempts.get(Number(row.accountId)), probeOutcome: reachability.get(Number(row.accountId)) ?? "unknown" })));
   return {
       ok: true,
       mode: "recent-account-calls-postgresql-local-score",

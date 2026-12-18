@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { candyScores, poolProbeHealth, recentProbeOutcomes } from "./probe-outcomes";
+import { candyAttempts, candyScores, poolProbeHealth, recentProbeOutcomes } from "./probe-outcomes";
 import { exhaustedQuotaWindows } from "./upstream-quota-window";
 
 test("unknown percentage uses absolute credits and missing evidence stays unknown", () => {
@@ -26,6 +26,7 @@ test("only distinct valid automatic candy answers affect the recent window", () 
   const pass = (i:number) => ({...wrong, quality_ok:true, error_marker:null,request_id:String(i)});
   const history = [wrong,wrong,{...wrong,request_id:"2"},{...wrong,request_id:"3",error_marker:"unexpected_text"},
     {...wrong,request_id:"4",trigger_type:"manual"},{...wrong,request_id:"5",reachability_only:true}];
+  expect(candyAttempts(history).get(4)).toEqual({total:4,wrong:2,abnormal:2});
   expect(candyScores(history).get(4)).toEqual({valid:2,wrong:2,penalty:40});
   expect(candyScores([pass(7),pass(8),pass(9),pass(10),pass(11),...history]).get(4)?.penalty).toBe(0);
 });
