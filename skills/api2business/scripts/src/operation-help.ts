@@ -845,6 +845,12 @@ export function operationHelp(args: string[]): Record<string, unknown> | null {
   };
   if (idleProbe >= 0) return idleProbeHelp(actionAfter(idleProbe + 1, idleProbeActions));
   const quotaMonitorSample = position("upstreams", "quota-monitor");
+  if (quotaMonitorSample >= 0 && args[quotaMonitorSample + 2] === "flow") return {
+    ok:true, command:"upstreams quota-monitor flow",
+    usage:`${entry} upstreams quota-monitor flow [--days 1..30] [--include-records] --over-api <absolute-http(s)-URL> --json`,
+    behavior:"只读最近若干天（默认 7 天）各钱包成功余额的上升与下降，按当次估值换算。明细包含非零变动。",
+    verification:"对照首末余额、来源时间、明细和独立充值账本。上涨不能直接认定为实付。",
+  };
   if (quotaMonitorSample >= 0 && args[quotaMonitorSample + 2] === "sample") return quotaMonitorSampleHelp();
   const scheduling = args.indexOf("upstream-scheduling-v2");
   if (scheduling >= 0) {

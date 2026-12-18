@@ -482,7 +482,7 @@ function help(): Record<string, unknown> {
       "upstreams model-alias --id <account-id> --model <alias> --upstream-model <upstream-model> [--confirm] --over-api <absolute-http(s)-URL>",
       "upstreams usage-cache [--accounts <id-or-range,...>] --over-api <absolute-http(s)-URL>",
       "upstreams quota-summary --over-api <absolute-http(s)-URL>",
-      "upstreams quota-monitor snapshot|sample [--confirm]|measure [--mode source|snapshot --rounds N] --over-api <absolute-http(s)-URL>",
+      "upstreams quota-monitor flow [--days 1..30] [--include-records]|snapshot|sample [--confirm]|measure [--mode source|snapshot --rounds N] --over-api <absolute-http(s)-URL>",
       "upstreams recharge-candidates [--json] --over-api <absolute-http(s)-URL>",
       "upstreams benchmark [--id <account-id> --model <id> --confirm] --over-api <absolute-http(s)-URL>",
       "upstreams benchmark-status --id <benchmark-run-id> --over-api <absolute-http(s)-URL>",
@@ -1217,6 +1217,7 @@ async function remote(parsed: Parsed, config: ReturnType<typeof loadConfig>, tar
     return await client.upstreamUsageCacheRead(accountIds);
   }
   if (group === "upstreams" && action === "quota-monitor") {
+    if (parsed.command[2] === "flow") return await client.walletFlow(parsed.days ?? 7, parsed.includeRecords);
     if (parsed.command[2] === "snapshot") return await client.quotaMonitorSnapshot();
     if (parsed.command[2] === "sample") {
       if (!parsed.confirm) return {
@@ -1240,7 +1241,7 @@ async function remote(parsed: Parsed, config: ReturnType<typeof loadConfig>, tar
       });
     }
     if (parsed.command[2] === "measure") return await measureQuotaMonitor(client, parsed.mode ?? "snapshot", parsed.rounds ?? 1);
-    throw new Error("upstreams quota-monitor requires snapshot, sample, or measure");
+    throw new Error("upstreams quota-monitor requires flow, snapshot, sample, or measure");
   }
   if (group === "upstreams" && action === "quota-summary") return await client.upstreamQuotaSummary();
   if (group === "upstreams" && action === "recharge-candidates") return await client.upstreamRechargeCandidates();

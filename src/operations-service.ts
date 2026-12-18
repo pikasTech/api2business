@@ -45,6 +45,7 @@ import { collectDailyProfitFacts } from "./daily-profit-facts";
 import { buildDailyProfitReport } from "./daily-profit";
 import { BugTeamCostMonitor } from "./bugteam-cost-monitor";
 import { readAccountImportCosts } from "./account-import-cost-ledger";
+import { walletFlows } from "./wallet-flow";
 import { readUpstreamRechargeCosts } from "./upstream-recharge-ledger";
 import { runBoundedProcess } from "./bounded-process";
 import {
@@ -792,6 +793,18 @@ export class OperationsService {
       )
       : [];
     await this.store.setUpstreamUsageCache(results, samples, monitorApiAmountUsdTotal);
+  }
+
+  async walletFlow(days: number, details: boolean) {
+    const end = new Date().toISOString();
+    const start = new Date(Date.parse(end) - days * 86400000).toISOString();
+    const excluded = this.config.operations.upstreamManagement.quotaMonitor?.excludedWalletKeys ?? [];
+    const rows = await this.store.walletFlowSamples(start, end);
+    const wallets = walletFlows(records(rows), excluded, details);
+    const ledger = readUpstreamRechargeCosts(this.config.operations.upstreamRechargeLedgerPath)
+      .filter(row => Date.parse(row.occurredAt) >= Date.parse(start) && Date.parse(row.occurredAt) < Date.parse(end))
+      .map(row => ({at:row.occurredAt, baseUrl:normalizeUpstreamWallet(row.baseUrl), amountCny:row.amountCny}));
+    return {ok:true, start, end, wallets, ledger, mutation:false};
   }
 
   async upstreamQuotaSummary(accountIds?: number[], bypassCache = false): Promise<Record<string, unknown>> {

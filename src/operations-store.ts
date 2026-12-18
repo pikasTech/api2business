@@ -788,6 +788,18 @@ export class OperationsStore {
     });
   }
 
+  async walletFlowSamples(start: string, end: string) {
+    return await this.readQuery(() => this.sql`
+      SELECT wallet_key, COALESCE(source_queried_at,sampled_at) AS at, remaining_usd, cny_per_usd
+      FROM api2business_upstream_quota_samples
+      WHERE sampled_at >= ${start} AND sampled_at < ${end}
+        AND probe_ok AND remaining_usd IS NOT NULL
+        AND COALESCE(source_queried_at,sampled_at) >= ${start}
+        AND COALESCE(source_queried_at,sampled_at) < ${end}
+      ORDER BY at, sampled_at DESC, wallet_key
+    `);
+  }
+
   async getUpstreamQuotaSamples(hours: number) {
     return await this.readQuery(() => this.sql`
       SELECT sampled_at, wallet_key, account_id, schedulable, status, provider,

@@ -476,6 +476,11 @@ export function createHandler(
         }
         return json(await upstreams.quotaMonitorUsage(accountIds, providerRateByAccount));
       }
+      if (request.method === "GET" && url.pathname === "/api/upstreams/wallet-flow") {
+        const days = Number(url.searchParams.get("days") ?? 7);
+        if (!Number.isInteger(days) || days < 1 || days > 30) return json({ok:false,error:"days must be 1..30"},400);
+        return json(await operations.walletFlow(days, url.searchParams.get("details") === "true"));
+      }
       if (request.method === "GET" && (url.pathname === "/api/upstreams/quota-summary" || url.pathname === "/api/upstreams/quota-monitor-snapshot")) {
         return json(await operations.upstreamQuotaSummary());
       }
