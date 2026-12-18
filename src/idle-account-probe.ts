@@ -168,7 +168,10 @@ WHERE $6::boolean OR (
     WHERE lower(trim(m.name)) IN (SELECT jsonb_array_elements_text($8::jsonb))
   ))
 )
-ORDER BY COALESCE(ra.latest_at, '-infinity'::timestamptz), ta.account_id
+ORDER BY CASE WHEN $9::boolean THEN ($10::jsonb -> ta.account_id::text ->> 'tested')::boolean END ASC NULLS FIRST,
+  CASE WHEN $9::boolean AND ($10::jsonb -> ta.account_id::text ->> 'tested')::boolean IS FALSE
+    THEN ($10::jsonb -> ta.account_id::text ->> 'score')::numeric END DESC NULLS LAST,
+  COALESCE(ra.latest_at, '-infinity'::timestamptz), ta.account_id
 LIMIT $4
 `;
 
@@ -350,6 +353,7 @@ export class IdleAccountProbeService {
     private readonly reads: Sub2ApiReadClient,
     private readonly runtime: Sub2ApiRuntimeService | null,
     private readonly isolation: ProbeIsolationService | null = null,
+    private readonly scoreRows?: () => Promise<Record<string, unknown>[]>,
   ) {}
 
   async plan(accountIds: number[] = [], priority: Sub2ApiReadPriority = "manual", scopeName?: string): Promise<Record<string, unknown>> {
@@ -364,6 +368,14 @@ export class IdleAccountProbeService {
     const probePlatform = scope?.platform ?? this.config.sub2api.priorityPlan.platform;
     const preferredModels = scope?.idleProbeModels ?? policy.platformModels?.[probePlatform] ?? [policy.model];
     const defaultProbeModel = preferredModels[0] ?? policy.model;
+    const order: Record<string, unknown> = {};
+    if (scope?.idleProbeMode === "codex-candy" && !explicit.length && this.scoreRows) {
+      const rows = await this.scoreRows().catch(error => {
+        console.warn("Candy rotation missing score snapshot", error?.name);
+        return [];
+      });
+      for (const row of rows) order[String(row.accountId)] = { tested: !!row.candyAttempts, score: row.score };
+    }
     const candidateLimit = scope?.idleProbeCandidateLimit ?? policy.candidateLimit;
     const result = await this.reads.query<Record<string, unknown>>({
       key: JSON.stringify(["accounts.idle-probe.plan", scopeName ?? null, explicit, policy.idleSeconds, candidateLimit, preferredModels]),
@@ -378,7 +390,7 @@ export class IdleAccountProbeService {
         explicit.length > 0,
         explicit.length > 0 && !scopeName,
         JSON.stringify(preferredModels.map((model) => model.toLowerCase())),
-        scope?.idleProbeMode === "codex-candy",
+        scope?.idleProbeMode === "codex-candy", JSON.stringify(order),
       ],
       priority,
       cacheMode: "bypass-cache",

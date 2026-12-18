@@ -272,7 +272,10 @@ export class OperationsService {
     private readonly runtime: Sub2ApiRuntimeService | null = null,
     private readonly probeIsolation: ProbeIsolationService | null = null,
   ) {
-    this.idleProbe = new IdleAccountProbeService(config, reads, runtime, probeIsolation);
+    this.idleProbe = new IdleAccountProbeService(config, reads, runtime, probeIsolation, async () => {
+      const snapshot = await store.getSnapshot("account-scores");
+      return records(snapshot?.payload?.accounts);
+    });
     this.upstreamBenchmark = new UpstreamBenchmarkService(config, store, probeIsolation);
     this.bugTeamCostMonitor = new BugTeamCostMonitor(config, store);
   }

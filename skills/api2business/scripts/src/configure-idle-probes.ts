@@ -1,6 +1,6 @@
 import { readFileSync, writeFileSync, unlinkSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
-import { isMap, isScalar, parseDocument } from 'yaml';
+import { isMap, isSeq, isScalar, parseDocument } from 'yaml';
 import { loadConfig } from '../../../../src/config';
 
 export function configureIdleProbes(path: string, changesFile: string, confirm: boolean) {
@@ -10,9 +10,9 @@ export function configureIdleProbes(path: string, changesFile: string, confirm: 
   if (!changes || typeof changes !== 'object' || Array.isArray(changes) || !Object.keys(changes).length) throw new Error('expected scope-to-policy map');
   const edits: { start: number; end: number; text: string }[] = [];
   for (const [scope, value] of Object.entries(changes)) {
-    const policy = value as {mode?: string; enabled?: boolean; intervalSeconds?: number};
+    const policy = value as {mode?: string; models?: string[]; enabled?: boolean; intervalSeconds?: number};
     if (!policy || typeof policy !== 'object' || Array.isArray(policy) || !Object.keys(policy).length
-      || Object.keys(policy).some(key => !['mode','enabled','intervalSeconds'].includes(key))
+      || Object.keys(policy).some(key => !['mode','models','enabled','intervalSeconds'].includes(key))
       || (policy.mode !== undefined && !['math','codex-custom','codex-candy','submit_sum'].includes(policy.mode))
       || (policy.intervalSeconds !== undefined && (!Number.isInteger(policy.intervalSeconds) || policy.intervalSeconds < 10 || policy.intervalSeconds > 3600))) {
       throw new Error('invalid probe policy');
@@ -27,6 +27,14 @@ export function configureIdleProbes(path: string, changesFile: string, confirm: 
       if (isScalar(selector) && selector.range) edits.push({start:selector.range[0],end:selector.range[1],text:String(next)});
       else if (selector === undefined) missing.push(`${key}: ${next}`);
       else throw new Error(`expected scalar ${key} for scope ${scope}`);
+    }
+    if (policy.models !== undefined) {
+      if (!Array.isArray(policy.models) || !policy.models.length || policy.models.some(m => typeof m !== 'string' || !m.trim())) throw new Error('invalid models');
+      const existing = doc.getIn([...base,'idleProbeModels'],true);
+      const text = JSON.stringify(policy.models);
+      if (existing === undefined) missing.push('idleProbeModels: ' + text);
+      else if (isSeq(existing) && existing.range) edits.push({start:existing.range[0],end:existing.range[1],text:text + (source[existing.range[1]-1] === '\n' ? '\n' : '')});
+      else throw new Error('invalid existing models');
     }
     if (missing.length) {
       const start = node.range[0];
