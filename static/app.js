@@ -460,7 +460,7 @@ async function rankingResponse(url, days, refresh, automatic) {
       if (!(error instanceof Error) || error.message !== '缓存尚未刷新') throw error
     }
   }
-  const fresh = await requestJson(url, { refresh: true, headers: automatic ? { 'x-ranking-incremental': '1' } : {} }, 60000)
+  const fresh = await requestJson(url, { refresh: true, headers: automatic || !refresh ? { 'x-ranking-incremental': '1' } : {} }, 60000)
   if (!valid(fresh)) throw new Error(`用户用量响应缺少汇总或完整的 ${days} 天毛利曲线`)
   return fresh
 }

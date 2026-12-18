@@ -8,7 +8,7 @@ import type { Sub2ApiReadClient } from "./sub2api-read-executor";
 import { usageAmounts, usageMargin } from "./usage-margin";
 import type { OperationsStore } from "./operations-store";
 import { collectUserRanking } from "./user-ranking-database";
-import { collectUserUsageTrend } from "./user-usage-trend";
+import { closedUsageDays, collectUserUsageTrend } from "./user-usage-trend";
 
 class Mutex {
   private tail = Promise.resolve();
@@ -98,13 +98,8 @@ export class LotteryService {
       const end = local.plus({ days: 1 }).startOf("day").toUTC().toISO()!;
       const todayStart = local.startOf("day").toUTC().toISO()!;
       const unit = this.config.ranking.balanceUnitCny;
-      const prior = options.history;
-      const reuse = prior && options.trendDays && prior.days === options.trendDays
-        && prior.timezone === this.config.ranking.timezone && prior.endDate === endDate
-        && Array.isArray(prior.points) && prior.points.length === prior.days
-        && prior.points.every((point, index) => point?.date === local.minus({days: prior.days - index - 1}).toISODate()
-          && point.profitCny !== undefined && point.selfCostCny !== undefined);
-      const trendDays = reuse ? 1 : options.trendDays;
+      const history = options.trendDays ? closedUsageDays(options.history, local, options.trendDays) : [];
+      const trendDays = options.trendDays && options.trendDays - history.length;
       type RateEvent = Record<string, unknown> & { account_id: string | number; at: string | Date };
       let rates: RateEvent[] = [];
       let costError = this.costStore ? null : "成本历史未接入";
@@ -166,10 +161,10 @@ export class LotteryService {
       const trend = trendDays === undefined ? undefined : await collectUserUsageTrend(
         this.reads, now, this.config.ranking.timezone, trendDays, excluded, rates, unit, isSelf, this.config.ranking.relayApiKeyIds,
       );
-      if (trend && reuse) {
-        trend.days = prior.days;
-        trend.startDate = prior.points[0]!.date;
-        trend.points = prior.points.slice(0, -1).concat(trend.points);
+      if (trend && history.length) {
+        trend.days += history.length;
+        trend.startDate = history[0]!.date;
+        trend.points = history.concat(trend.points);
       }
       const totals = sourceRows.reduce((totals, row) => {
         totals.actualCost += row.actualCost;

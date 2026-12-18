@@ -148,7 +148,7 @@ test("relay estimates replace wallet rates once across the ranking and the entir
   }
 });
 
-test("automatic refresh reads one local day, retains self costs and gaps, and rebuilds after midnight", async () => {
+test("automatic refresh reads one local day, retains self costs and gaps, and recomputes yesterday after midnight", async () => {
   const config = loadConfig("config/api2business.example.yaml");
   config.ranking.timezone = "Asia/Shanghai";
   config.ranking.windowDays = 1;
@@ -172,6 +172,14 @@ test("automatic refresh reads one local day, retains self costs and gaps, and re
   expect(fresh.trend?.points).toHaveLength(30);
   expect(fresh.trend?.points[0]).toMatchObject({selfCostCny:5, missingRecords:1});
   starts.length = 0;
+  const rolled = await service.ranking(new Date("2026-12-18T16:00:00Z"), {trendDays:30,history:trend});
+  expect(rolled.trend?.points).toHaveLength(30);
+  expect(rolled.trend?.startDate).toBe("2026-11-20");
+  expect(rolled.trend?.endDate).toBe("2026-12-19");
+  expect(starts).toEqual(["2026-12-17T16:00:00.000Z"]);
+  expect(windows.at(-1)).toBe(starts[0]!);
+  starts.length = 0;
+  trend.points[5]!.date = "2026-01-01";
   await service.ranking(new Date("2026-12-18T16:00:00Z"), {trendDays:30,history:trend});
   expect(starts).toHaveLength(5);
   expect(windows.at(-1)).toBe("2026-11-19T16:00:00.000Z");

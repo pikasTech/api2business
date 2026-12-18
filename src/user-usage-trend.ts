@@ -10,7 +10,7 @@ export async function collectUserUsageTrend(
   reads: Sub2ApiReadClient,
   now: Date,
   timezone: string,
-  days: 1 | 7 | 30,
+  days: number,
   excluded: (user: Sub2ApiUser) => boolean,
   rates: Record<string, unknown>[] = [],
   unit?: number,
@@ -69,3 +69,17 @@ export async function collectUserUsageTrend(
 }
 
 export type UsageTrend = Awaited<ReturnType<typeof collectUserUsageTrend>>;
+
+// A prior window's final day was still open. Always recompute it if it overlaps.
+export function closedUsageDays(prior: UsageTrend | undefined, local: DateTime, days: 7 | 30) {
+  if (!prior || prior.timezone !== local.zoneName || prior.days !== days
+    || !Array.isArray(prior.points) || prior.points.length !== days) return [];
+  const start = local.minus({days: days - 1});
+  const offset = prior.points.findIndex(point => point?.date === start.toISODate());
+  if (offset < 0 || offset >= days - 1) return [];
+  const overlap = prior.points.slice(offset);
+  if (overlap.at(-1)?.date !== prior.endDate || !overlap.every((point, index) =>
+    point?.date === start.plus({days:index}).toISODate()
+    && point.profitCny !== undefined && point.selfCostCny !== undefined)) return [];
+  return overlap.slice(0, -1);
+}
