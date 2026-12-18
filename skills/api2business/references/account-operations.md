@@ -56,6 +56,18 @@ bun skills/api2business/scripts/api2business-cli.ts accounts math-probe --scope 
 bun skills/api2business/scripts/api2business-cli.ts accounts tool-probe --scope codex --accounts 1496 --model gpt-6.1-sol --mode codex-custom --json
 ```
 
+固定黑袋摸糖题仅供 Codex 单次试验。显式传入已绑定且可调度的账号。
+在独立实验工作树运行时，用 `--config` 指定主工作区的配置绝对路径。
+
+```bash
+bun skills/api2business/scripts/api2business-cli.ts accounts tool-probe --scope codex --accounts 62 --model gpt-6.1-sol --mode codex-candy --json
+```
+
+题目数字参考[公开糖果题](https://github.com/haowang02/codex-candy-eval/blob/55905f38b5e20ef73eae6796f4eda7857fe26dbc/codex_candy_eval.py#L19-L29)。
+每次只换挑战编号和回执。首轮必须用一次自定义工具提交编号和答案 21，
+工具输入只解析、不执行。首轮答错即止，第二轮只接受本次回执。
+只记录本次命令结果，不写自动探活历史。真实请求仍产生网关用量。
+
 普通 JSON 函数题用 `--mode function`。两种工具题的判据见
 [手动工具探针](upstream-scheduling.md#手动工具探针)。
 

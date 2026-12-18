@@ -27,7 +27,7 @@ export async function runAccountProbeL0(
   const single = tool && (mode === "exec" || mode === "submit_sum" || mode === "submit_product");
   if (combo && mode !== "mixed" && mode !== "functions") throw new Error("combo-probe requires --mode mixed|functions");
   const standardMode = single || (combo && (mode === "mixed" || mode === "functions")) ? mode : null;
-  if (tool && !single && (scopeName !== "codex" || (mode !== "codex-custom" && mode !== "function"))) throw new Error("tool-probe requires --mode exec|submit_sum|submit_product; codex also supports codex-custom|function");
+  if (tool && !single && (scopeName !== "codex" || (mode !== "codex-custom" && mode !== "codex-candy" && mode !== "function"))) throw new Error("tool-probe requires --mode exec|submit_sum|submit_product; codex also supports codex-custom|codex-candy|function");
   if (parsed.overApi || parsed.targetId) throw new Error(`accounts ${operation} is L0 only; do not select a remote target`);
   if (!scopeName) throw new Error(`accounts ${operation} requires --scope`);
   if (!standardMode) assertAccountProbeScope(operation, scopeName);
@@ -66,7 +66,7 @@ export async function runAccountProbeL0(
       if (status !== "active" || account.schedulable !== true) {
         throw new Error(`account ${accountId} must be active and schedulable before ${operation}`);
       }
-      if (standardMode && !accountGroupIds(account).some((groupId) => scope.eligibleGroupIds.includes(groupId))) throw new Error(`账号 ${accountId} 不属于 ${scopeName} 的可用分组`);
+      if ((standardMode || mode === "codex-candy") && !accountGroupIds(account).some((groupId) => scope.eligibleGroupIds.includes(groupId))) throw new Error(`账号 ${accountId} 不属于 ${scopeName} 的可用分组`);
       const mapping = (account.credentials as Record<string, unknown> | undefined)?.model_mapping;
       const configured = mapping !== null && typeof mapping === "object" && !Array.isArray(mapping);
       const keys = configured ? Object.keys(mapping) : [];
@@ -78,7 +78,7 @@ export async function runAccountProbeL0(
       const binding = isolation.get(accountId, isolationScope) ?? (tool || combo ? null : await isolation.ensure(accountId, isolationScope));
       if (!binding) throw new Error(`账号 ${accountId} 缺少已就绪的 ${scopeName} 探活绑定`);
       const response = standardMode ? await isolation.standardProbe(accountId, model, standardMode, isolationScope, config.sub2api.idleProbe.accountTimeoutMs) : tool
-        ? await isolation.toolProbe(accountId, model, mode === "function" ? mode : "codex-custom", config.sub2api.idleProbe.accountTimeoutMs)
+        ? await isolation.toolProbe(accountId, model, mode === "function" || mode === "codex-candy" ? mode : "codex-custom", config.sub2api.idleProbe.accountTimeoutMs)
         : await isolation.probe(accountId, model, config.sub2api.idleProbe.accountTimeoutMs, config.sub2api.idleProbe.reasoningEffort);
       results.push({
         accountId,

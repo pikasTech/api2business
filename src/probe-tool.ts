@@ -5,7 +5,7 @@ import { createMathProbeQuestion } from "./probe-math";
 import { buildToolProbeInput } from "./probe-fixed-prefix";
 import { probeCacheUsage } from "./probe-cache-usage";
 
-export type ToolProbeMode = "codex-custom" | "function";
+export type ToolProbeMode = "codex-custom" | "codex-candy" | "function";
 type Row = Record<string, unknown>;
 type Send = (body: Row) => Promise<Response>;
 
@@ -14,13 +14,16 @@ function template(name: string): string {
 }
 
 export async function runToolProbe(model: string, mode: ToolProbeMode, send: Send) {
-  const custom = mode === "codex-custom";
+  const candy = mode === "codex-candy";
+  const custom = candy || mode === "codex-custom";
   const description = template("description");
   const challenge = `C-${randomBytes(8).toString("hex")}`;
-  const math = createMathProbeQuestion();
-  const expected = `${challenge}:${math.expectedAnswer}`;
-  const payload = template(custom ? "payload-custom" : "payload-function");
-  const prompt = template("prompt").replace("{{tool}}", custom ? "functions.exec" : "probe_receipt").replace("{{payload}}", payload);
+  const math = candy ? null : createMathProbeQuestion();
+  const values: Record<string, string | number> = math ? { challenge, left: math.left, right: math.right } : { challenge };
+  const expected = `${challenge}:${math?.expectedAnswer ?? 21}`;
+  const payload = template(candy ? "payload-candy" : custom ? "payload-custom" : "payload-function");
+  const prompt = template(candy ? "candy" : "prompt")
+    .replace("{{tool}}", custom ? "functions.exec" : "probe_receipt").replace("{{payload}}", payload);
   const fixedItems: Row[] = [];
   const base: Row = { model, stream: true, store: false, parallel_tool_calls: false, tool_choice: "auto", include: ["reasoning.encrypted_content"] };
   if (custom) {
@@ -32,7 +35,7 @@ export async function runToolProbe(model: string, mode: ToolProbeMode, send: Sen
     base.tools = [{ type: "function", name: "probe_receipt", description, strict: true,
       parameters: { type: "object", properties: { challenge: { type: "string" } }, required: ["challenge"], additionalProperties: false } }];
   }
-  const { input, cachePrefixFingerprint } = buildToolProbeInput(prompt, { challenge, left: math.left, right: math.right }, { tools: base.tools }, fixedItems);
+  const { input, cachePrefixFingerprint } = buildToolProbeInput(prompt, values, { tools: base.tools }, fixedItems);
   base.prompt_cache_key = cachePrefixFingerprint;
   const requestIds: (string | null)[] = [];
   const clientRequestIds: (string | null)[] = [];
@@ -47,6 +50,7 @@ export async function runToolProbe(model: string, mode: ToolProbeMode, send: Sen
   }
   try {
     const first = await turn();
+    if (candy && first.some(item => item.type === "message")) throw new ToolProbeError("unexpected_text");
     const calls = first.filter((item) => item.type !== "message" && item.type !== "reasoning");
     if (calls.length !== 1) throw new ToolProbeError("call_count");
     const call = calls[0];
@@ -59,7 +63,9 @@ export async function runToolProbe(model: string, mode: ToolProbeMode, send: Sen
     if (typeof call.call_id !== "string" || !call.call_id.trim()) throw new ToolProbeError("missing_call_id");
     if (custom) {
       const match = typeof call.input === "string" && /^\s*text\(\s*(['"])(C-[0-9a-f]+:\d+)\1\s*\)\s*;?\s*$/u.exec(call.input);
-      if (!match || match[2] !== expected) throw new ToolProbeError("invalid_payload");
+      if (!match) throw new ToolProbeError("invalid_payload");
+      if (candy && !match[2].startsWith(challenge + ":")) throw new ToolProbeError("challenge_mismatch");
+      if (match[2] !== expected) throw new ToolProbeError(candy ? "wrong_answer" : "invalid_payload");
     } else {
       let args;
       try { args = JSON.parse(String(call.arguments)); } catch { throw new ToolProbeError("invalid_payload"); }
