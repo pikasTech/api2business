@@ -94,4 +94,9 @@ test("ranking distinguishes losses from unknown margins and refreshes all amount
   expect(view.node("#profit-note").textContent).toContain("缺少 1 笔");
   expect(view.node("#ranking-body").innerHTML).toContain("缺 1 笔");
   expect(view.node("#profit-rate").textContent).toBe("—");
+  Object.assign(economics,{matchedRevenueCny:0.5,knownCostCny:0.25,matchedProfitCny:0.25,matchedMargin:0.5});
+  view.renderRanking(data);
+  expect(view.node("#profit-rate").textContent).toBe("50%");
+  expect(view.node("#profit-title").textContent).toContain("仅已匹配");
+  expect(view.node("#profit-revenue").textContent).toBe("0.5");
 });
