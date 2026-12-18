@@ -72,11 +72,20 @@ test("ranking shows the daily trend window and internal-account filter state", a
     totals: { actualCost: 5, balanceUsd: 2, rechargeCny: 0, requests: 3, tokens: 30 },
     rows: [{ rank: 1, displayName: "normal@example.test" }], excludeInternal: true,
     trend: { days: 7, timezone: "Asia/Shanghai", startDate: "2026-11-25", endDate: "2026-12-01", points: [
-      { date: "2026-11-25", actualCost: 5, requests: 3, tokens: 30 },
+      { date: "2026-11-24", actualCost: 2, revenueCny: 0.5, profitCny: 0.1, margin: 0.2, requests: 1, tokens: 10 },
+      { date: "2026-11-25", actualCost: 5, revenueCny: 1.25, profitCny: -0.5, margin: -0.4, requests: 3, tokens: 30 },
     ] },
   } });
   expect(view.node('#ranking-trend-state').textContent).toContain('最近 7 天');
   expect(view.node('#ranking-trend-state').textContent).toContain('已排除内部测试账号');
+  expect(view.node('#trend-profit').textContent).toBe('-0.5');
+  expect(view.node('#trend-rate').textContent).toBe('-40%');
+  const chart = view.node('#ranking-trend-chart');
+  chart.getBoundingClientRect = () => ({left:0,width:360});
+  chart.onpointerdown({clientX:46});
+  expect(view.node('#trend-profit').textContent).toBe('0.1');
+  chart.onkeydown({key:'ArrowRight',preventDefault() {}});
+  expect(view.node('#trend-profit').textContent).toBe('-0.5');
   expect(view.node('#ranking-trend-chart').innerHTML).toBe('<polyline />');
 });
 

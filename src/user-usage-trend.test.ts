@@ -8,7 +8,7 @@ test("user trend fills local calendar days and applies the same precise identity
       request = input;
       return {
         rows: [
-          { date: "2026-11-25", id: 1, username: "ordinary", email: "ordinary@example.test", role: "user", status: "active", actual_cost: "2.5", requests: 2, tokens: 20 },
+          { date: "2026-11-25", id: 1, username: "ordinary", email: "ordinary@example.test", role: "user", status: "active", actual_cost: "2.5", matched_billed: 2, known_cost: 0.6, matched_records: 1, requests: 2, tokens: 20 },
           { date: "2026-11-25", id: 2, username: "test_user", email: "internal@example.test", role: "user", status: "active", actual_cost: "90", requests: 90, tokens: 900 },
           { date: "2026-12-01", id: 3, username: "ordinary2", email: "test_user@local.test", role: "user", status: "active", actual_cost: "1", requests: 1, tokens: 10 },
         ], queryCompletedAt: "2026-12-01T01:00:00Z", cached: false,
@@ -17,14 +17,14 @@ test("user trend fills local calendar days and applies the same precise identity
   };
   const result = await collectUserUsageTrend(
     reads as never, new Date("2026-12-01T00:00:00Z"), "Asia/Shanghai", 7,
-    (user) => user.username.trim().toLowerCase() === "test_user" || user.email.split("@", 1)[0].trim().toLowerCase() === "test_user",
+    (user) => user.username.trim().toLowerCase() === "test_user" || user.email.split("@", 1)[0].trim().toLowerCase() === "test_user", [], 0.25,
   );
   expect(request.kind).toBe("users.usage-trend");
-  expect(request.parameters).toEqual(["2026-11-24T16:00:00.000Z", "2026-12-01T16:00:00.000Z", "Asia/Shanghai"]);
+  expect(request.parameters).toEqual(["2026-11-24T16:00:00.000Z", "2026-12-01T16:00:00.000Z", "[]", "Asia/Shanghai"]);
   expect(result.points).toHaveLength(7);
-  expect(result.points[0]).toEqual({ date: "2026-11-25", actualCost: 2.5, requests: 2, tokens: 20 });
+  expect(result.points[0]).toMatchObject({ date: "2026-11-25", actualCost: 2.5, profitCny: -0.125, missingRecords: 1, requests: 2, tokens: 20 });
   expect(result.points.slice(1, -1).every((point) => point.actualCost === 0 && point.requests === 0 && point.tokens === 0)).toBe(true);
-  expect(result.points.at(-1)).toEqual({ date: "2026-12-01", actualCost: 0, requests: 0, tokens: 0 });
+  expect(result.points.at(-1)).toMatchObject({ date: "2026-12-01", actualCost: 0, profitCny: 0, requests: 0, tokens: 0 });
 });
 
 test("user trend creates a complete 30-day local-date window", async () => {

@@ -99,7 +99,10 @@ export class LotteryService {
       let costError = this.costStore ? null : "成本历史未接入";
       if (this.costStore) {
         try {
-          rates = await this.costStore.observedCostRates(start, now.toISOString());
+          // Use the same historical rate anchors for both supported chart windows.
+          const days = Math.max(this.config.ranking.windowDays, 30);
+          const rateStart = local.minus({ days: days - 1 }).startOf("day").toUTC().toISO()!;
+          rates = await this.costStore.observedCostRates(rateStart, now.toISOString());
         } catch (error) {
           costError = "成本历史读取失败";
           console.error(JSON.stringify({component:"ranking-costs", errorType:error instanceof Error ? error.name : "unknown", valuesPrinted:false}));
@@ -122,18 +125,26 @@ export class LotteryService {
         requests: row.requests, tokens: row.tokens, balanceUsd: row.user.balance, rechargeCny: row.rechargeCny,
       }));
       const trend = options.trendDays === undefined ? undefined : await collectUserUsageTrend(
-        this.reads, now, this.config.ranking.timezone, options.trendDays, excluded,
+        this.reads, now, this.config.ranking.timezone, options.trendDays, excluded, rates, unit,
       );
+      const totals = sourceRows.reduce((totals, row) => {
+        totals.actualCost += row.actualCost;
+        totals.requests += row.requests;
+        totals.tokens += row.tokens;
+        totals.balanceUsd += Math.max(0, row.user.balance);
+        totals.rechargeCny += row.rechargeCny;
+        return totals;
+      }, { actualCost: 0, requests: 0, tokens: 0, balanceUsd: 0, rechargeCny: 0 });
+      // New requests can arrive between the ranking and trend queries.
+      const today = trend?.points.at(-1);
+      if (today && this.config.ranking.windowDays === 1 && today.date === endDate) {
+        const { actualCost, requests, tokens } = totals;
+        const { revenueCny, profitCny, margin, missingRecords, records } = economics;
+        Object.assign(today, { actualCost, requests, tokens, revenueCny, profitCny, margin, missingRecords, records });
+      }
       return {
-        excludeInternal, trend, costError, economics,
+        excludeInternal, trend, costError, economics, totals,
         rows, activeUsers: rows.length, pageSize: this.config.ranking.displayLimit,
-        totals: sourceRows.reduce((totals, row) => ({
-          actualCost: totals.actualCost + row.actualCost,
-          requests: totals.requests + row.requests,
-          tokens: totals.tokens + row.tokens,
-          balanceUsd: totals.balanceUsd + Math.max(0, row.user.balance),
-          rechargeCny: totals.rechargeCny + row.rechargeCny,
-        }), { actualCost: 0, requests: 0, tokens: 0, balanceUsd: 0, rechargeCny: 0 }),
         startDate, endDate, queryCompletedAt: trend?.queryCompletedAt ?? query.queryCompletedAt,
         databaseQueries: (query.cached ? 0 : 1) + (trend?.databaseQueries ?? 0),
       };

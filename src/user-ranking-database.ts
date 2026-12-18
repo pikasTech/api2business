@@ -4,13 +4,13 @@ import { observedRateEventsSql } from "./observability-sql";
 
 type Row = Record<string, unknown>;
 
-const userRankingSql = `
+export const pricedUsageSql = `
 WITH ${observedRateEventsSql}, intervals AS MATERIALIZED (
   SELECT account_id, at, rate_cny, wallet_rate_cny,
     LEAD(at) OVER (PARTITION BY account_id ORDER BY at,rate_cny) AS next_at
   FROM rate_events
 ), priced AS (
-  SELECT l.user_id,l.request_id,l.id,l.input_tokens,l.output_tokens,l.actual_cost,
+  SELECT l.created_at,l.user_id,l.request_id,l.id,l.input_tokens,l.output_tokens,l.actual_cost,
     CASE WHEN l.actual_cost>=0 AND l.rate_multiplier>0
       AND COALESCE(r.rate_cny,l.rate_multiplier*r.wallet_rate_cny)>0
       THEN l.actual_cost / NULLIF(l.rate_multiplier,0)*COALESCE(r.rate_cny,l.rate_multiplier*r.wallet_rate_cny)
@@ -24,9 +24,9 @@ WITH ${observedRateEventsSql}, intervals AS MATERIALIZED (
     AND l.user_id IS NOT NULL
     AND LOWER(COALESCE(k.name,'')) NOT LIKE 'api2business-probe-%'
     AND LOWER(COALESCE(g.name,'')) NOT LIKE 'api2business-probe-%'
-), usage AS (
-  SELECT
-    l.user_id,
+)`;
+
+export const usageAggregatesSql = `
     COUNT(*)::int AS usage_records,
     COUNT(*) FILTER (WHERE l.actual_cost IS NULL)::int AS missing_billed,
     COUNT(l.cost_cny)::int AS matched_records,
@@ -35,6 +35,10 @@ WITH ${observedRateEventsSql}, intervals AS MATERIALIZED (
     COALESCE(SUM(l.actual_cost), 0)::numeric AS actual_cost,
     COUNT(DISTINCT COALESCE(l.request_id, 'usage:' || l.id::text))::int AS requests,
     COALESCE(SUM(l.input_tokens + l.output_tokens), 0)::bigint AS tokens
+`;
+
+const userRankingSql = `${pricedUsageSql}, usage AS (
+  SELECT l.user_id, ${usageAggregatesSql}
   FROM priced l
   GROUP BY l.user_id
 ), recharges AS (

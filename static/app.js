@@ -301,8 +301,12 @@ function renderRankingTrend(ranking) {
   const { trend } = ranking
   const points = trend.points.map((point) => ({ ...point, sampledAt: `${point.date}T12:00:00Z` }))
   const chart = $('#ranking-trend-chart')
-  const chartWidth = Math.max(300, chart.parentElement.clientWidth)
-  chart.setAttribute('viewBox', `0 0 ${chartWidth} 260`)
+  const chartWidth = Math.max(220, chart.parentElement.clientWidth)
+  const mobile = chartWidth < 540
+  const chartHeight = mobile ? 196 : 244
+  const plotLeft = mobile ? 46 : 72
+  const plotRight = chartWidth - 12
+  chart.setAttribute('viewBox', `0 0 ${chartWidth} ${chartHeight}`)
   if (!rankingTrendResizeObserver) {
     rankingTrendResizeObserver = new ResizeObserver(() => {
       if (rankingSnapshot?.trend) renderRankingTrend(rankingSnapshot)
@@ -310,14 +314,54 @@ function renderRankingTrend(ranking) {
     rankingTrendResizeObserver.observe(chart.parentElement)
   }
   chart.innerHTML = historyChartMarkup(points, {
-    series: [{ key: 'actualCost', className: 'chart-total', label: '标准 API 用量' }],
-    unit: 'USD / 天', yMin: 0, chartHeight: 260, chartWidth, plotLeft: 100, plotRight: chartWidth - 16,
-    ariaLabel: `最近 ${trend.days} 天每日标准 API 用量`,
-    valueFormatter: (value) => number(value, 3),
-    timeFormatter: (date) => date.toISOString().slice(5, 10),
-    pointDetails: (point) => `${point.date}\n请求：${number(point.requests)}\nToken：${compact(point.tokens)}`,
+    series: [
+      { key: 'revenueCny', className: 'chart-total', label: '折算收入' },
+      { key: 'profitCny', className: 'chart-profit', label: '毛利' },
+    ],
+    unit: '元', yMin: points.some(p => p.profitCny < 0) ? null : 0,
+    chartHeight, chartWidth, plotLeft, plotRight,
+    ariaLabel: `最近 ${trend.days} 天每日扣费折算收入和毛利（元）`,
+    valueFormatter: value => mobile && Math.abs(value) >= 10000 ? number(value / 10000, 1) + '万' : number(value),
+    timeFormatter: date => date.toISOString().slice(5, 10),
   })
-  bindHistoryChartTooltip(chart)
+  if (!points.length) return
+  const last = points.length - 1
+  const intervals = Math.min(last, mobile ? 3 : 6)
+  const x = i => plotLeft + i * (plotRight - plotLeft) / Math.max(1, last)
+  for (let n = 1; n < intervals; n++) {
+    const i = Math.round(last * n / intervals)
+    chart.insertAdjacentHTML('beforeend', `<text class="chart-axis" x="${x(i)}" y="${chartHeight - 4}" text-anchor="middle">${escapeHtml(points[i].date.slice(5))}</text>`)
+  }
+  const columns = chart.querySelectorAll?.('.chart-hover-column')
+  let selected = -1
+  const show = i => {
+    if (selected === i) return
+    columns?.[selected]?.classList.remove('selected')
+    selected = i
+    columns?.[i]?.classList.add('selected')
+    const p = points[i]
+    const note = p.missingRecords ? (p.profitCny == null ? ' · 成本不足' : ` · 估算 ${number(p.missingRecords)} 笔`) : ''
+    $('#trend-date').textContent = p.date.slice(5)
+    $('#trend-revenue').textContent = marginMoney(p.revenueCny)
+    $('#trend-profit').textContent = marginMoney(p.profitCny)
+    $('#trend-rate').textContent = marginPercent(p.margin)
+    $('#trend-detail').textContent = `扣费 $${number(p.actualCost, 3)} · ${compact(p.requests)} 请求 · ${compact(p.tokens)} Token${note}`
+    chart.setAttribute('aria-valuenow', String(i))
+    chart.setAttribute('aria-valuetext', `${p.date} 收入 ${marginMoney(p.revenueCny)} 毛利 ${marginMoney(p.profitCny)}`)
+  }
+  chart.setAttribute('aria-valuemax', String(last))
+  chart.onpointerdown = chart.onpointermove = event => {
+    const bounds = chart.getBoundingClientRect()
+    const px = (event.clientX - bounds.left) * chartWidth / bounds.width
+    show(Math.max(0, Math.min(last, Math.round((px - plotLeft) * last / (plotRight - plotLeft)))))
+  }
+  chart.onkeydown = event => {
+    const index = { ArrowLeft: selected - 1, ArrowRight: selected + 1, Home: 0, End: last }[event.key]
+    if (index === undefined) return
+    event.preventDefault()
+    show(Math.max(0, Math.min(last, index)))
+  }
+  show(last)
   $('#ranking-trend-state').textContent = `最近 ${trend.days} 天 · ${trend.startDate} 至 ${trend.endDate} · ${trend.timezone} · 今日尚未结束 · ${ranking.excludeInternal ? '已排除内部测试账号' : '包含内部测试账号'}`
 }
 
@@ -331,12 +375,16 @@ async function changeRankingFilters(days, excludeInternal) {
   const previous = { days: rankingTrendDays, excludeInternal: rankingExcludeInternal }
   rankingTrendDays = days
   rankingExcludeInternal = excludeInternal
-  syncRankingFilters()
+  const state = $('#ranking-trend-state')
+  const previousState = state.textContent
+  state.textContent = `正在加载最近 ${days} 天，暂时保留上次曲线…`
   try {
     await loadRanking(false, true)
+    syncRankingFilters()
     rankingPageNumber = 1
     renderRankingRows()
-  } catch {
+  } catch (error) {
+    state.textContent = `切换失败，${error instanceof Error ? error.message : String(error)} · ${previousState}`
     rankingTrendDays = previous.days
     rankingExcludeInternal = previous.excludeInternal
     syncRankingFilters()
@@ -394,7 +442,7 @@ async function loadRanking(automatic = false, refresh = false) {
       && Array.isArray(value.ranking.rows) && Array.isArray(value.ranking.trend?.points)
     if (!complete(data) && !refresh) data = await requestJson(url, { refresh: true }, 60000)
     if (!complete(data)) throw new Error('用户用量响应缺少完整汇总或每日曲线')
-    if (!refresh && data.ranking?.economics?.estimatedCostCny === undefined) data = await requestJson(url, { refresh: true }, 60000)
+    if (!refresh && data.ranking.trend.points[0]?.profitCny === undefined) data = await requestJson(url, { refresh: true }, 60000)
     renderRanking(data)
   }
   catch (error) { $('#ranking-state').textContent = `刷新失败：${error instanceof Error ? error.message : String(error)}`; throw error }

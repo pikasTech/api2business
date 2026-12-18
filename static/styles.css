@@ -1268,3 +1268,23 @@ body[data-page="upstream-scheduling-v2"] .score-head-actions .icon-command { min
   #v2-account-table th:nth-child(3), #v2-account-table td:nth-child(3) { width: 174px; }
 }
 @media (max-width:600px) { #v2-account-table .score-col-score {width:70px} #v2-account-table .score-col-priority {width:86px} }
+
+.trend-values { display:grid; grid-template-columns:auto 1fr 1fr auto; gap:12px; padding-top:16px; border-top:1px solid var(--line); color:var(--muted); font-size:12px; }
+.trend-values b { display:block; margin-top:5px; color:var(--paper); font:600 clamp(13px,2vw,19px)/1.3 var(--mono); }
+#trend-revenue { color:var(--info); }
+#trend-profit { color:var(--signal); }
+#trend-detail { color:var(--muted); font:12px/1.6 var(--sans); margin-top:12px; }
+.ranking-trend-figure .chart-profit { stroke:var(--signal); }
+.ranking-trend-figure .chart-hover-column.selected line { opacity:.6; }
+.ranking-trend-figure foreignObject, .ranking-trend-figure .chart-cap-label { display:none; }
+#ranking-trend-chart { height:auto; min-height:0; touch-action:pan-y pinch-zoom; cursor:crosshair; }
+@media(max-width:600px) {
+  .ranking-trend { padding:12px; margin:16px 0; }
+  .ranking-trend-toolbar, .ranking-trend-controls { gap:8px; }
+  .ranking-trend-ranges { gap:6px; }
+  .ranking-trend-ranges button { min-height:36px; }
+  .ranking-trend-figure { margin-top:0; }
+  .ranking-trend-figure .chart-axis { font-size:11px; }
+  .trend-values { gap:6px; grid-template-columns:auto auto auto auto; justify-content:space-between; }
+  .trend-values b { font-size:clamp(11px,3.3vw,15px); }
+}
