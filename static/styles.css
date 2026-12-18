@@ -1074,10 +1074,10 @@ body[data-page="quota-monitor"] .page-head > div { min-width: 0; }
 .probe-detail-empty { padding: 16px !important; color: var(--muted); text-align: center; }
 .probe-detail-cache-field { max-width: 190px; overflow: hidden; text-overflow: ellipsis; }
 
-body[data-page="upstream-scheduling-v2"] .unified-upstream-table td:first-child,
-body[data-page="upstream-scheduling-v2"] .unified-upstream-table th:first-child { width: 300px; }
-body[data-page="upstream-scheduling-v2"] .unified-upstream-table td:first-child .upstream-account-link,
-body[data-page="upstream-scheduling-v2"] .unified-upstream-table td:first-child > strong { display: -webkit-box; overflow: hidden; white-space: normal; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+body[data-page="upstream-scheduling-v2"] .unified-upstream-table td:nth-child(3),
+body[data-page="upstream-scheduling-v2"] .unified-upstream-table th:nth-child(3) { width: 300px; }
+body[data-page="upstream-scheduling-v2"] .unified-upstream-table td:nth-child(3) .upstream-account-link,
+body[data-page="upstream-scheduling-v2"] .unified-upstream-table td:nth-child(3) > strong { display: -webkit-box; overflow: hidden; white-space: normal; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 body[data-page="upstream-scheduling-v2"] .unified-upstream-table .group-list span { overflow-wrap: anywhere; }
 
 @media (max-width: 900px) {
@@ -1124,8 +1124,8 @@ body[data-page="upstream-scheduling-v2"] .unified-upstream-table .group-list spa
   .probe-detail-empty { display: block; width: 100%; }
   .score-profile-switch { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%; overflow: visible; }
   .score-profile-switch .profile-tab { min-width: 0; width: 100%; height: auto; min-height: 34px; padding: 6px 4px; white-space: normal; line-height: 1.15; }
-  body[data-page="upstream-scheduling-v2"] .unified-upstream-table td:first-child,
-  body[data-page="upstream-scheduling-v2"] .unified-upstream-table th:first-child { width: 210px; }
+  body[data-page="upstream-scheduling-v2"] .unified-upstream-table td:nth-child(3),
+  body[data-page="upstream-scheduling-v2"] .unified-upstream-table th:nth-child(3) { width: 210px; }
 }
 
 /* Layout harmony pass: keep page identity, scope, controls and primary evidence aligned at every width. */
@@ -1258,5 +1258,6 @@ body[data-page="upstream-scheduling-v2"] .score-head-actions .icon-command { min
 .score-col-candy { width: 148px; }
 @media (max-width: 600px) {
   #v2-account-table .score-col-account { width: 174px; }
-  #v2-account-table th:first-child, #v2-account-table td:first-child { width: 174px; }
+  #v2-account-table th:nth-child(3), #v2-account-table td:nth-child(3) { width: 174px; }
 }
+@media (max-width:600px) { #v2-account-table .score-col-score {width:70px} #v2-account-table .score-col-priority {width:86px} }
