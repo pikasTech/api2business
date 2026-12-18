@@ -229,6 +229,31 @@ let rankingTrendDays = 7
 let rankingExcludeInternal = true
 let rankingPageNumber = Math.max(1, Math.trunc(Number(new URLSearchParams(location.search).get('page')) || 1))
 
+function marginMoney(value) { return Number.isFinite(value) ? cny(value) : '—' }
+function marginPercent(value) { return Number.isFinite(value) ? number(value * 100, 1) + '%' : '—' }
+function profitTone(value) { return value < 0 ? 'profit-negative' : value > 0 ? 'profit-positive' : '' }
+
+function marginCells(e) {
+  const gap = e?.missingRecords ? `缺 ${number(e.missingRecords)} 笔` : '—'
+  const tone = profitTone(e?.profitCny)
+  return `<td class="ranking-number">${marginMoney(e?.revenueCny)}</td>
+    <td class="ranking-number">${e?.complete ? marginMoney(e.costCny) : gap}</td>
+    <td class="ranking-number ${tone}">${marginMoney(e?.profitCny)}</td>
+    <td class="ranking-number ${tone}">${marginPercent(e?.margin)}</td>`
+}
+
+function renderMargin(e, error) {
+  $('#profit-revenue').textContent = marginMoney(e?.revenueCny)
+  $('#profit-cost').textContent = marginMoney(e?.costCny)
+  $('#profit-value').textContent = marginMoney(e?.profitCny)
+  $('#profit-rate').textContent = marginPercent(e?.margin)
+  for (const id of ['#profit-value', '#profit-rate']) $(id).setAttribute('class', profitTone(e?.profitCny))
+  $('#profit-coverage').textContent = e ? `成本已匹配 ${number(e.records - e.missingRecords)} / ${number(e.records)} 笔` : '等待成本数据'
+  const note = [error, e?.balanceUnitCny ? `按每 1 美元扣费余额折合 ¥${e.balanceUnitCny} 计算，未扣支付手续费和运维费用。` : '折算价不可用。']
+  if (e?.missingRecords) note.push(`缺少 ${number(e.missingRecords)} 笔成本。已匹配部分收入 ${marginMoney(e.matchedRevenueCny)}，成本 ${marginMoney(e.knownCostCny)}，毛利 ${marginMoney(e.matchedProfitCny)}，毛利率 ${marginPercent(e.matchedMargin)}。`)
+  $('#profit-note').textContent = note.filter(Boolean).join(' ')
+}
+
 function renderRankingRows() {
   if (!rankingSnapshot) return
   const pageSize = Math.max(1, Math.trunc(Number(rankingSnapshot.pageSize) || 20))
@@ -238,7 +263,7 @@ function renderRankingRows() {
   const rows = rankingSnapshot.rows.slice((rankingPageNumber - 1) * pageSize, rankingPageNumber * pageSize)
   renderPager('ranking', { page: rankingPageNumber, totalPages, total })
   $('#ranking-list-state').textContent = total ? `第 ${(rankingPageNumber - 1) * pageSize + 1}–${Math.min(rankingPageNumber * pageSize, total)} 名 · 每页 ${pageSize} 人` : '当前窗口暂无活跃用户'
-  $('#ranking-body').innerHTML = rows.length ? rows.map((row) => `<tr><td class="ranking-rank">${String(row.rank).padStart(2, '0')}</td><td class="account-cell ranking-user"><b title="${escapeHtml(row.displayName)}">${escapeHtml(row.displayName)}</b></td><td class="usd-cell">${usd(row.actualCost)}</td><td class="usd-cell">${usd(row.balanceUsd)}</td><td class="ranking-recharge usd-cell">${cny(row.rechargeCny)}</td><td class="ranking-number">${compact(row.requests)}</td><td class="ranking-number">${compact(row.tokens)}</td></tr>`).join('') : '<tr><td colspan="7" class="empty">当前窗口暂无用量</td></tr>'
+  $('#ranking-body').innerHTML = rows.length ? rows.map((row) => `<tr><td class="ranking-rank">${String(row.rank).padStart(2, '0')}</td><td class="account-cell ranking-user"><b title="${escapeHtml(row.displayName)}">${escapeHtml(row.displayName)}</b></td><td class="usd-cell">${usd(row.actualCost)}</td><td class="usd-cell">${usd(row.balanceUsd)}</td>${marginCells(row.economics)}<td class="ranking-recharge usd-cell">${cny(row.rechargeCny)}</td><td class="ranking-number">${compact(row.requests)}</td><td class="ranking-number">${compact(row.tokens)}</td></tr>`).join('') : '<tr><td colspan="11" class="empty">当前窗口暂无用量</td></tr>'
   const url = new URL(location.href)
   if (rankingPageNumber > 1) url.searchParams.set('page', String(rankingPageNumber))
   else url.searchParams.delete('page')
@@ -254,6 +279,7 @@ function renderRanking(data) {
   const ranking = data.ranking
   if (rankingSnapshot && (rankingSnapshot.startDate !== ranking.startDate || rankingSnapshot.endDate !== ranking.endDate)) rankingPageNumber = 1
   rankingSnapshot = ranking
+  renderMargin(ranking.economics, ranking.costError)
   $('#ranking-range').textContent = `${ranking.startDate} 至 ${ranking.endDate}`
   $('#ranking-active-users').textContent = number(ranking.activeUsers)
   $('#ranking-cost').innerHTML = usd(ranking.totals.actualCost)

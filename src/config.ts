@@ -314,7 +314,7 @@ export interface AppConfig {
       notes: string;
     };
   };
-  ranking: { timezone: string; windowDays: number; sourceLimit: number; displayLimit: number; internalIdentities: string[] };
+  ranking: { balanceUnitCny?: number; timezone: string; windowDays: number; sourceLimit: number; displayLimit: number; internalIdentities: string[] };
   records: { publicLimit: number };
   operations: {
     writePolicy: {
@@ -1290,6 +1290,7 @@ export function loadConfig(path: string): AppConfig {
       },
     },
     ranking: {
+      balanceUnitCny: ranking.balanceUnitCny === undefined ? undefined : numberValue(ranking, "balanceUnitCny", "ranking", Number.MIN_VALUE),
       internalIdentities: ranking.internalIdentities === undefined ? [] : strings(ranking, "internalIdentities", "ranking"),
       timezone: timezoneValue(ranking, "timezone", "ranking"),
       windowDays: integerValue(ranking, "windowDays", "ranking", 1),

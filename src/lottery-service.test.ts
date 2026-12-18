@@ -37,7 +37,7 @@ test("active user totals and ranking include every eligible user beyond source a
   let queries = 0;
   const reads = { query: async (input: { parameters: unknown[] }) => {
     queries++;
-    expect(input.parameters).toHaveLength(3);
+    expect(input.parameters).toHaveLength(4);
     return { rows: [...eligible,
       { ...eligible[0], user_id: 1001, role: "admin", actual_cost: 999 },
       { ...eligible[0], user_id: 1002, status: "disabled", actual_cost: 999 },

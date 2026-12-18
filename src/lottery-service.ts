@@ -5,6 +5,8 @@ import { LotteryStore } from "./store";
 import { Sub2ApiClient } from "./sub2api-client";
 import type { DrawRecord, PublicDrawRecord, PublicRankingRow, Sub2ApiUser } from "./types";
 import type { Sub2ApiReadClient } from "./sub2api-read-executor";
+import { usageAmounts, usageMargin } from "./usage-margin";
+import type { OperationsStore } from "./operations-store";
 import { collectUserRanking } from "./user-ranking-database";
 import { collectUserUsageTrend } from "./user-usage-trend";
 
@@ -59,6 +61,7 @@ export class LotteryService {
     private readonly store: LotteryStore,
     private readonly sub2api: Sub2ApiClient,
     private readonly reads: Sub2ApiReadClient | null = null,
+    private readonly costStore?: Pick<OperationsStore, "observedCostRates">,
   ) {}
 
   private excluded(user: Sub2ApiUser): boolean {
@@ -91,8 +94,20 @@ export class LotteryService {
       const start = local.minus({ days: this.config.ranking.windowDays - 1 }).startOf("day").toUTC().toISO()!;
       const end = local.plus({ days: 1 }).startOf("day").toUTC().toISO()!;
       const todayStart = local.startOf("day").toUTC().toISO()!;
-      const query = await collectUserRanking(this.reads, start, end, todayStart);
+      const unit = this.config.ranking.balanceUnitCny;
+      let rates: Record<string, unknown>[] = [];
+      let costError = this.costStore ? null : "成本历史未接入";
+      if (this.costStore) {
+        try {
+          rates = await this.costStore.observedCostRates(start, now.toISOString());
+        } catch (error) {
+          costError = "成本历史读取失败";
+          console.error(JSON.stringify({component:"ranking-costs", errorType:error instanceof Error ? error.name : "unknown", valuesPrinted:false}));
+        }
+      }
+      const query = await collectUserRanking(this.reads, start, end, todayStart, "manual", rates);
       const sourceRows = query.rows.map((row) => ({
+        amounts: usageAmounts(row),
         user: {
           id: Number(row.user_id), username: String(row.username ?? ""), email: String(row.email ?? ""),
           role: String(row.role ?? ""), status: String(row.status ?? ""), balance: Number(row.balance ?? 0),
@@ -101,6 +116,7 @@ export class LotteryService {
         tokens: Number(row.tokens ?? 0), rechargeCny: Number(row.recharge_cny ?? 0),
       })).filter(({ user }) => !excluded(user));
       const rows = sourceRows.map((row, index) => ({
+        economics: usageMargin([row.amounts], unit),
         rank: index + 1, displayName: rankingDisplayName(row.user), actualCost: row.actualCost,
         requests: row.requests, tokens: row.tokens, balanceUsd: row.user.balance, rechargeCny: row.rechargeCny,
       }));
@@ -108,7 +124,7 @@ export class LotteryService {
         this.reads, now, this.config.ranking.timezone, options.trendDays, excluded,
       );
       return {
-        excludeInternal, trend,
+        excludeInternal, trend, costError, economics: usageMargin(sourceRows.map(row => row.amounts), unit),
         rows, activeUsers: rows.length, pageSize: this.config.ranking.displayLimit,
         totals: sourceRows.reduce((totals, row) => ({
           actualCost: totals.actualCost + row.actualCost,

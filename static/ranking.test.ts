@@ -79,3 +79,19 @@ test("ranking shows the daily trend window and internal-account filter state", a
   expect(view.node('#ranking-trend-state').textContent).toContain('已排除内部测试账号');
   expect(view.node('#ranking-trend-chart').innerHTML).toBe('<polyline />');
 });
+
+test("ranking distinguishes losses from unknown margins and refreshes all amounts", async () => {
+  const view = await renderer();
+  const data = snapshot(2);
+  const economics = {records:2,missingRecords:0,balanceUnitCny:0.25,complete:true,revenueCny:1,costCny:1.25,profitCny:-0.25,margin:-0.25};
+  Object.assign(data.ranking,{economics});
+  Object.assign(data.ranking.rows[0]!,{economics});
+  view.renderRanking(data);
+  expect(view.node("#profit-rate").textContent).toBe("-25%");
+  expect(view.node("#ranking-body").innerHTML).toContain("profit-negative");
+  Object.assign(economics,{complete:false,missingRecords:1,costCny:null,profitCny:null,margin:null});
+  view.renderRanking(data);
+  expect(view.node("#profit-note").textContent).toContain("缺少 1 笔");
+  expect(view.node("#ranking-body").innerHTML).toContain("缺 1 笔");
+  expect(view.node("#profit-rate").textContent).toBe("—");
+});

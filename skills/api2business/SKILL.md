@@ -162,6 +162,7 @@ bun skills/api2business/scripts/api2business-cli.ts --config config/api2business
 
 - 用户用量的活跃人数、完整集合和分页口径见
   [用户用量规格](../../docs/specs/user-usage.md)。
+  - 调整成本权重或核对折算价先看[用量毛利](../../docs/specs/user-usage.md#用量毛利)，用支付端实际倍率交叉核对。
   - 截图用 `web screenshot --profile ranking --full-page`，保证手机折下曲线入镜。
     切到 30 天用 `--click-selector '#ranking-days-30:not(:disabled)'`；
     每次采集后立即另存证据，避免后续采集覆盖稳定文件名。

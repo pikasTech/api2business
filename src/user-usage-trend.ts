@@ -23,7 +23,11 @@ export async function collectUserUsageTrend(
       COUNT(DISTINCT COALESCE(l.request_id, 'usage:' || l.id::text))::int AS requests,
       COALESCE(SUM(l.input_tokens + l.output_tokens), 0)::bigint AS tokens
       FROM usage_logs l JOIN users u ON u.id = l.user_id
-      WHERE l.created_at >= $1::timestamptz AND l.created_at < $2::timestamptz
+      LEFT JOIN api_keys k ON k.id=l.api_key_id
+      LEFT JOIN groups g ON g.id=l.group_id
+      WHERE LOWER(COALESCE(k.name,'')) NOT LIKE 'api2business-probe-%'
+        AND LOWER(COALESCE(g.name,'')) NOT LIKE 'api2business-probe-%'
+        AND l.created_at >= $1::timestamptz AND l.created_at < $2::timestamptz
         AND u.deleted_at IS NULL
         AND LOWER(COALESCE(u.role, '')) <> 'admin'
         AND u.email <> 'monitor-user@sub2api.platform-infra.local'

@@ -437,7 +437,7 @@ button:disabled { cursor: wait; opacity: .48; }
 .ranking-metrics { grid-template-columns: repeat(6, minmax(0, 1fr)); }
 .ranking-toolbar { flex-wrap: wrap; }
 .ranking-table-wrap { width: 100%; }
-.ranking-table { min-width: 564px; table-layout: fixed; }
+.ranking-table { min-width: 942px; table-layout: fixed; }
 .ranking-table th { height: 34px; padding: 0 6px; }
 .ranking-table td { height: 38px; padding: 6px; }
 .ranking-col-rank { width: 36px; }
@@ -451,12 +451,19 @@ button:disabled { cursor: wait; opacity: .48; }
 .ranking-rank { color: var(--paper); font: 650 12px/1 var(--mono); }
 .ranking-number { text-align: right; font: 600 12px/1 var(--mono); font-variant-numeric: tabular-nums; }
 .ranking-recharge { color: var(--signal); font: 700 12px var(--mono); }
-@media (min-width: 769px) {
-  .ranking-col-cost { width: 16%; }
-  .ranking-col-balance { width: 18%; }
-  .ranking-col-recharge { width: 14%; }
-  .ranking-col-requests { width: 10%; }
-  .ranking-col-tokens { width: 14%; }
+.ranking-col-money { width: 94px; }
+.usage-profit { background: var(--surface); border-block: 1px solid var(--line); padding: 18px clamp(14px, 3vw, 36px); }
+.usage-profit-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.usage-profit h2 { font-size: 17px; margin: 0; }
+.usage-profit-head span, #profit-note, .margin-gap { color: var(--muted); font: 12px/1.6 var(--sans); }
+#profit-note { margin: 0; }
+.profit-grid { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 16px; margin: 16px 0; }
+.profit-grid span { color: var(--muted); font-size: 13px; }
+.profit-grid strong { display: block; font: 650 clamp(18px,2vw,26px)/1.4 var(--mono); margin-top: 3px; overflow-wrap: anywhere; }
+.profit-positive { color: var(--signal); }
+.profit-negative { color: var(--alert); }
+@media (max-width: 768px) {
+  .profit-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
 }
 .unified-quota-monitor { border-top: 0; }
 .donut-stack { position:relative; display:grid; justify-items:center; align-content:center; min-width:132px; }.donut-hover-detail { position:absolute; z-index:4; display:none; box-sizing:border-box; width:max-content; min-width:150px; max-width:260px; margin:0; padding:8px 10px; border:1px solid var(--muted); background:rgba(13,16,14,.97); box-shadow:0 8px 24px rgba(0,0,0,.35); color:var(--paper); font:9px/1.4 var(--mono); text-align:left; overflow-wrap:anywhere; pointer-events:none; }

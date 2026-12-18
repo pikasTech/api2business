@@ -1,3 +1,4 @@
+import type { OperationsStore } from "./operations-store";
 import type { AppConfig, EmbeddedCliTarget, ServerTarget } from "./config";
 import { resolveDataPath } from "./config";
 import { LotteryService } from "./lottery-service";
@@ -44,7 +45,7 @@ export function createServerContext(
   config: AppConfig,
   target: ServerTarget,
   reads: Sub2ApiReadClient,
-  snapshotStore: ScoreSnapshotStore,
+  snapshotStore: ScoreSnapshotStore & Pick<OperationsStore,"observedCostRates">,
 ): AppContext {
   const email = process.env[target.sub2apiAdminEmailEnv];
   const password = process.env[target.sub2apiAdminPasswordEnv];
@@ -64,7 +65,7 @@ export function createServerContext(
     snapshotStore,
   );
   return {
-    service: new LotteryService(config, store, client, reads),
+    service: new LotteryService(config, store, client, reads, snapshotStore),
     store,
     monitor,
     auth: { password: webPassword, apiKey, sessionSecret },

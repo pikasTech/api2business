@@ -819,6 +819,9 @@ export function operationHelp(args: string[]): Record<string, unknown> | null {
   if (position("reads", "runtime") >= 0) return readsRuntimeHelp();
   if (position("reads", "query") >= 0) return readsQueryHelp();
   if (position("config","add-scope") >= 0) return {ok:true, command:"config add-scope", usage:"config add-scope --scope <name> --file <YAML> [--confirm]", behavior:"从 YAML 预览新增指定作用域，确认后仅写本地 owning YAML。已存在的不同策略不覆盖。"};
+  if (position("config","economics") >= 0) return {ok:true, command:"config economics",
+    usage:"config economics --file <json> [--confirm] [--json]",
+    behavior:"可传 codexCostWeight 和 balanceUnitCny。默认预览，确认后写入本地 YAML，重启 API 生效。不改变支付设置。"};
   if (position('config','idle-probes') >= 0) return {ok:true, command:'config idle-probes', usage:'config idle-probes --file <scope-policy.json> [--confirm]', behavior:'只修改本地 owning YAML。输入为作用域到 {mode?, enabled?, intervalSeconds?} 的对象，默认预览；未列出的字段和作用域保持原状。周期修改后重启 worker，并核对自动调度间隔。'};
   if (position('config','ranking-internal-users') >= 0) return {ok:true, command:'config ranking-internal-users', usage:'bun skills/api2business/scripts/api2business-cli.ts --config <owning-YAML> config ranking-internal-users --file <identities.json> [--confirm] [--json]', behavior:'输入是用户名、完整邮箱或邮箱本地部分组成的 JSON 字符串数组；默认预览，--confirm 通过唯一受控入口写入 ranking.internalIdentities。身份值不出现在回执中。', verification:'预览和变更回执只披露账号数量，不输出身份。确认写入后按项目 CLI 重启 API 并核验新配置生效。'};
   if (position("accounts", "combo-probe") >= 0) return {
