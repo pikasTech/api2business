@@ -129,7 +129,7 @@ test("relay estimates replace wallet rates once across the ranking and the entir
     const seen: string[] = [];
     const reads = {query: async ({parameters,kind}: {parameters:unknown[],kind:string}) => {
       seen.push(kind);
-      const events = JSON.parse(String(parameters[2])) as Array<{account_id:string|number}>;
+      const events = JSON.parse(String(parameters[2])) as Array<{account_id:string|number; at:string; rate_cny:number; wallet_rate_cny?:number|null}>;
       const at = trendDays === 7 ? "2026-12-11T16:00:00.000Z" : "2026-11-18T16:00:00.000Z";
       for (const id of ["1554","1557"]) {
         expect(events.filter(e=>String(e.account_id)===id)).toEqual([
