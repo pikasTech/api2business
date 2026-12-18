@@ -99,12 +99,17 @@ export class LotteryService {
       let costError = this.costStore ? null : "成本历史未接入";
       if (this.costStore) {
         try {
-          // Use the same historical rate anchors for both supported chart windows.
-          const days = Math.max(this.config.ranking.windowDays, 30);
-          const rateStart = local.minus({ days: days - 1 }).startOf("day").toUTC().toISO()!;
-          rates = await this.costStore.observedCostRates(rateStart, now.toISOString());
+          const days = Math.max(this.config.ranking.windowDays, options.trendDays ?? 1);
+          let until = now.toISOString();
+          for (let offset = 0; offset < days; offset += 7) {
+            const span = Math.min(days, offset + 7);
+            const since = local.minus({ days: span - 1 }).startOf("day").toUTC().toISO()!;
+            const batch = await this.costStore.observedCostRates(since, until);
+            rates = batch.concat(rates);
+            until = since;
+          }
         } catch (error) {
-          costError = "成本历史读取失败";
+          costError = rates.length ? "较早日期成本历史读取失败，保留近期数据" : "成本历史读取失败";
           console.error(JSON.stringify({component:"ranking-costs", errorType:error instanceof Error ? error.name : "unknown", valuesPrinted:false}));
         }
       }

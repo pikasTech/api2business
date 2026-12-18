@@ -73,3 +73,28 @@ test("configured internal test identities leave every user ranking aggregate by 
   expect(all.totals.actualCost).toBe(95);
   expect(all.excludeInternal).toBe(false);
 });
+
+test("a failed older rate segment preserves the recent margin and today's snapshot", async () => {
+  const config = loadConfig("config/api2business.example.yaml");
+  config.ranking.balanceUnitCny = 0.25;
+  config.ranking.windowDays = 1;
+  const calls: string[] = [];
+  const rates = { observedCostRates: async (since: string) => {
+    calls.push(since);
+    if (calls.length > 1) throw new Error("older segment unavailable");
+    return [{account_id: 1, at: since, rate_cny: 0.1}];
+  }};
+  const reads = {query: async ({parameters,kind}: {parameters:unknown[],kind:string}) => {
+    expect(JSON.parse(String(parameters[2]))).toHaveLength(1);
+    return {rows:kind === "users.daily-ranking" ? [{
+      user_id:1,username:"regular",email:"regular@example.test",role:"user",status:"active",
+      actual_cost:4,matched_billed:4,known_cost:0.4,usage_records:1,matched_records:1,
+    }] : []};
+  }};
+  const service = new LotteryService(config, {} as LotteryStore, {} as Sub2ApiClient, reads as never, rates as never);
+  const result = await service.ranking(new Date("2026-10-18T11:00:00Z"), {trendDays:30});
+  expect(calls).toHaveLength(2);
+  if (!("trend" in result)) throw new Error("missing trend");
+  expect(result.costError).toContain("保留近期");
+  expect(result.trend?.points.at(-1)?.profitCny).toBeCloseTo(0.6);
+});
