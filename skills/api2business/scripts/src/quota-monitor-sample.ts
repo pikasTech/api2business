@@ -2,15 +2,8 @@ import type { AdminHttpClient } from "../../../../src/admin-http-client";
 
 type Row = Record<string, unknown>;
 
-const TERMINAL_STATES = new Set(["completed", "failed", "cancelled", "terminated", "timed_out", "not_found"]);
-
-export interface QuotaMonitorSampleOptions {
-  timeoutMs: number;
-  pollIntervalMs?: number;
-  now?: () => number;
-  sleep?: (milliseconds: number) => Promise<void>;
-  onProgress?: (event: Row) => void;
-}
+import { validateSampleOptions, waitForSample, type SampleOptions } from "./sample-workflow";
+export type QuotaMonitorSampleOptions = SampleOptions & { baseUrl:string };
 
 function object(value: unknown): Row | null {
   return typeof value === "object" && value !== null && !Array.isArray(value) ? value as Row : null;
@@ -56,12 +49,7 @@ export async function sampleQuotaMonitor(
   client: Pick<AdminHttpClient, "quotaMonitorSample" | "workflowStatus" | "upstreamQuotaSummary">,
   options: QuotaMonitorSampleOptions,
 ): Promise<Row> {
-  if (!Number.isSafeInteger(options.timeoutMs) || options.timeoutMs < 1) throw new Error("timeoutMs must be a positive integer");
-  const pollIntervalMs = options.pollIntervalMs ?? 3000;
-  if (!Number.isSafeInteger(pollIntervalMs) || pollIntervalMs < 1) throw new Error("pollIntervalMs must be a positive integer");
-  const now = options.now ?? Date.now;
-  const sleep = options.sleep ?? Bun.sleep;
-
+  validateSampleOptions(options);
   const baseline = await client.upstreamQuotaSummary();
   const submitted = await client.quotaMonitorSample();
   const workflowId = text(submitted.workflowId);
@@ -77,53 +65,24 @@ export async function sampleQuotaMonitor(
     };
   }
 
-  const startedAt = now();
-  const deadline = startedAt + options.timeoutMs;
-  let workflow: Row = submitted;
-  while (true) {
-    const state = text(workflow.state)?.toLowerCase() ?? "unknown";
-    const terminal = workflow.terminal === true || TERMINAL_STATES.has(state);
-    const elapsedMs = Math.max(0, now() - startedAt);
-    options.onProgress?.({ workflowId, state, terminal, elapsedMs });
-    if (terminal) break;
-    if (now() >= deadline) {
-      return {
-        ok: false,
-        action: "upstream-quota-sample",
-        timedOut: true,
-        timeoutMs: options.timeoutMs,
-        elapsedMs,
-        workflowId,
-        runId: submitted.runId ?? null,
-        state,
-        terminal: false,
-        baseline: summaryProjection(baseline),
-        next: `workflow status --id ${workflowId} --over-api`,
-        valuesPrinted: false,
-      };
-    }
-    await sleep(Math.min(pollIntervalMs, Math.max(1, deadline - now())));
-    workflow = await client.workflowStatus(workflowId);
-  }
-
+  const workflow = await waitForSample(client, submitted, workflowId, options);
   const state = text(workflow.state)?.toLowerCase() ?? "unknown";
-  if (state !== "completed") {
-    return {
-      ok: false,
-      action: "upstream-quota-sample",
-      timedOut: false,
-      elapsedMs: Math.max(0, now() - startedAt),
-      workflowId,
-      runId: workflow.runId ?? submitted.runId ?? null,
-      state,
-      terminal: true,
-      error: text(workflow.error) ?? null,
-      baseline: summaryProjection(baseline),
-      valuesPrinted: false,
-    };
+  if (workflow.ok === false || state !== "completed") {
+    return { ok:false, action:"upstream-quota-sample", baseline:summaryProjection(baseline),
+      state, workflowId, runId:workflow.runId ?? submitted.runId, timedOut:workflow.timedOut,
+      elapsedMs:workflow.elapsedMs, terminal:workflow.terminal, error:workflow.error ?? "额度采样未完成",
+      next: `workflow status --id ${workflowId} --over-api ${options.baseUrl}`,
+      valuesPrinted:false };
   }
 
-  const summary = await client.upstreamQuotaSummary();
+  let summary: Row;
+  try {
+    summary = await client.upstreamQuotaSummary();
+  } catch (error) {
+    return {ok:false, action:"upstream-quota-sample", workflowId, state, terminal:true,
+      error:error instanceof Error ? error.message : String(error),
+      next:`upstreams quota-summary --over-api ${options.baseUrl} --json`,valuesPrinted:false};
+  }
   const baselineSampledAt = text(baseline.sampledAt);
   const sampledAt = text(summary.sampledAt);
   const baselineInstant = instant(baselineSampledAt);
@@ -131,10 +90,10 @@ export async function sampleQuotaMonitor(
   const cacheAdvanced = sampledInstant !== null && (baselineInstant === null || sampledInstant > baselineInstant);
   const result = object(workflow.result);
   return {
-    ok: cacheAdvanced,
+    ok: cacheAdvanced && result?.ok !== false,
     action: "upstream-quota-sample",
     timedOut: false,
-    elapsedMs: Math.max(0, now() - startedAt),
+    elapsedMs: workflow.elapsedMs,
     workflowId,
     runId: workflow.runId ?? submitted.runId ?? null,
     state,
@@ -145,7 +104,8 @@ export async function sampleQuotaMonitor(
     sampledAt,
     cacheAdvanced,
     summary: summaryProjection(summary),
-    next: cacheAdvanced ? null : "inspect workflow status and quota-summary cache before retrying",
+    error:result?.ok === false ? result.error ?? "额度采样业务失败" : null,
+    next: cacheAdvanced && result?.ok !== false ? null : "inspect workflow status and quota-summary cache before retrying",
     valuesPrinted: false,
   };
 }

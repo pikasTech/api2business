@@ -1278,7 +1278,7 @@ bun skills/api2business/scripts/api2business-cli.ts accounts idle-probe review \
   - 账号分、池级分、充值历史质量和固定窗口巡检均排除这些样本。
   - 原始错误继续可查；历史费用仍按实际用量记账，不因排除评分而抹除。
   - 不为不提供的语音能力增加切号模板或停用上游账号。
-  - 排除规则变更后，用 `scores pool-quality-refresh` 提交池级刷新。
+  - 排除规则变更后，按[调权复验](#调权复验)刷新一次。
     - 必须跟踪原 workflow 到成功终态，再核对全部作用域的新 `sampledAt`。
     - 同时核对池级分、错误明细和页面；固定时间重放不能替代持久化新样本。
     - `observability verify` 经正式 broker 验证真实池级 SQL 的语音排除与去重边界。
@@ -1306,3 +1306,16 @@ bun skills/api2business/scripts/api2business-cli.ts accounts idle-probe review \
   - 准入白名单检查模型名；不能把它描述成通用请求正文或模态过滤器。
 - Sub2API 原生字段、拒绝时机和版本核验依据见
   [Sub2API 模型准入资料](https://github.com/pikasTech/unidesk/blob/master/.agents/skills/docs-sub2api/references/model-admission.md)。
+
+## 调权复验
+
+1. 按[用量毛利](../../../docs/specs/user-usage.md#用量毛利)核对售价、分组实扣和上游成本。
+   用同批账号试算候选权重，比较排名、可用容量和单位成本。
+   排名变化只说明调度倾向，实际节省要用成交请求核算。
+2. 分阶段调权，每次回读配置、调度计划及首轮实际写入的账号优先级。
+   用[技能入口](../SKILL.md#领域操作)的等待命令一次提交全池采样。
+   `--scope` 只选回读范围。其他作用域用 `scores pool-quality` 分别读取，避免重复采样。
+   超时沿原工作流 ID 查询。已完成但回读过旧时只重读报表。
+3. 核对作用域、采样时间及统计窗口。用生效前后等长窗口比较请求量、
+   单位成本、失败率、首包延迟和质量分。
+   滚动窗口仍含旧请求时注明重叠范围，待窗口移出旧样本再归因。

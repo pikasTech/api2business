@@ -163,9 +163,9 @@ bun skills/api2business/scripts/api2business-cli.ts --config config/api2business
 - 用户用量的活跃人数、完整集合和分页口径见
   [用户用量规格](../../docs/specs/user-usage.md)。
   - 调整成本权重或核对折算价先看[用量毛利](../../docs/specs/user-usage.md#用量毛利)，用支付端实际倍率交叉核对。
-  - 截图用 `web screenshot --profile ranking --full-page`，保证手机折下曲线入镜。
-    切到 30 天用 `--click-selector '#ranking-days-30:not(:disabled)'`；
-    每次采集后立即另存证据，避免后续采集覆盖稳定文件名。
+  - 用 `web screenshot --profile ranking --days 7 --over-api <绝对 http(s) URL>`。
+    将 7 换成 30 即可采集长窗口。命令等待目标曲线渲染，自动截全页，
+    按窗口分开保存。取 `retainedScreenshots`，按[验收清单](../../docs/specs/user-usage.md#验收)核图。
   - 内部测试账号名单只由 owning YAML `ranking.internalIdentities` 管理。
   - 使用 `config ranking-internal-users --file <identities.json> [--confirm]`
     受控修改，身份不在回执中输出。
@@ -217,8 +217,8 @@ bun skills/api2business/scripts/api2business-cli.ts --config config/api2business
   - 人类输出披露 `omitted` 与 `displayOmitted`；完整对象使用 `--json`。
   - 过载计入、切号抑制和证据边界只见
     [过载扣分与优先级证据](references/upstream-scheduling.md#过载扣分与优先级证据)。
-- 池级刷新使用 `scores pool-quality-refresh --over-api <absolute-http(s)-URL>`，
-  跟踪原 workflow 终态与各作用域采样时间；判定只见上述调度参考。
+- 池级刷新与回读用 `scores pool-quality-refresh --wait --scope codex --over-api <绝对 http(s) URL> --json`。
+  进度在 stderr，失败按回执的 `next` 继续。见[调权复验](references/upstream-scheduling.md#调权复验)。
 - 自动调度查询预算、索引优化和发布后写入核验见
   [评分查询性能与自动调度](references/upstream-scheduling.md#评分查询性能与自动调度)。
 - 自动巡检须主动分析低分，修复已确认的调度问题，并邮件说明整体供给质量不足；

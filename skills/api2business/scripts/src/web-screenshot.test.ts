@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { ensureManifestParent, parseWebProbeOutput, retainScreenshotCopies } from "./web-screenshot";
+import { rankingScreenshotDays, ensureManifestParent, parseWebProbeOutput, retainScreenshotCopies } from "./web-screenshot";
 
 test("web-probe output keeps the terminal JSON after progress lines", () => {
   expect(parseWebProbeOutput([
@@ -55,4 +55,14 @@ test("manifest parent is created by the product screenshot command", () => {
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("ranking captures only supported windows and burst filenames have one extension", () => {
+  expect(rankingScreenshotDays("ranking",7)).toBe(7);
+  expect(rankingScreenshotDays("ranking",30)).toBe(30);
+  expect(()=>rankingScreenshotDays("ranking",0)).toThrow("--days");
+  expect(()=>rankingScreenshotDays("other",7)).toThrow("--days");
+  const result = retainScreenshotCopies({screenshot:{localPath:"/tmp/chart-burst-01.png"}},
+    {directory:"/tmp",profile:"ranking-30d",scope:null,copyFile:()=>{}});
+  expect(result.retainedScreenshots).toEqual(["/tmp/ranking-30d-default-chart-burst-01.png"]);
 });

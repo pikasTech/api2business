@@ -1,3 +1,4 @@
+import { samplePoolQuality } from "./sample-workflow";
 import {formatPatrolBrief} from "./patrol-brief";
 import {summarizeWorkflowStatus} from "./workflow-status-summary";
 export {summarizeWorkflowStatus};
@@ -60,6 +61,7 @@ interface Parsed {
   overApiUrl: string | null;
   json: boolean;
   cacheOnly: boolean;
+  wait: boolean;
   refresh: boolean;
   summary: boolean;
   id: string | null;
@@ -288,6 +290,7 @@ export function parseArgs(args: string[]): Parsed {
   const optionNames = new Set(["--over-api", "--config", "--target", "--id", "--workflow-id", "--only", "--request-id", "--limit", "--top", "--draws", "--component", "--tail", "--calls", "--days", "--account", "--accounts", "--group", "--start", "--end", "--since", "--until", "--day", "--period", "--cost-cny", "--unit-cost-cny", "--amount-cny", "--direction", "--category", "--description", "--plan-type", "--scope", "--selection", "--profile", "--session-ttl-seconds", "--burst-count", "--burst-interval", "--manifest", "--click-selector", "--selector", "--model", "--file", "--output", "--priority", "--capacity", "--rate-multiplier", "--groups", "--proxy-id", "--external-costs-json", "--base-url", "--mode", "--account-id", "--stage", "--suffix", "--rate", "--recharge-cny", "--remaining-usd", "--rounds", "--window-minutes", "--page", "--search", "--product", "--quantity", "--format", "--hub-id", "--state", "--before-id", "--idempotency-key", "--platform", "--pool-mode", "--upstream-model"]);
   const flags = new Set(["--brief", "--resume", "--confirm", "--check", "--include-records", "--json", "--cache-only", "--refresh", "--summary", "--affected-only", "--api-key-stdin", "--template-only", "--ticket-stdin", "--code-stdin", "--card-code-stdin", "--full-page"]);
   const command: string[] = [];
+  flags.add("--wait");
   flags.add('--no-build');
   for (let index = 0; index < args.length; index += 1) {
     const item = args[index]!;
@@ -296,6 +299,8 @@ export function parseArgs(args: string[]): Parsed {
     if (item.startsWith("--")) throw new Error(`unknown option ${item}`);
     command.push(item);
   }
+  if (args.includes("--wait") && (command.join(" ") !== "scores pool-quality-refresh" || !overApiUrl))
+    throw new Error("--wait 仅用于 scores pool-quality-refresh --over-api <绝对 http(s) URL>");
   if (args.includes("--brief") && (!["observability patrol","observability followup"].includes(command.join(" ")) ||
     !args.includes("--json") || args.includes("--summary"))) throw new Error("--brief 仅用于 observability patrol/followup --json，不与 --summary 合用");
   if (command.join(" ") !== "observability followup" && ["--resume","--workflow-id","--only"].some(flag=>args.includes(flag)))
@@ -338,6 +343,7 @@ export function parseArgs(args: string[]): Parsed {
     overApiUrl,
     json: args.includes("--json"),
     cacheOnly: args.includes("--cache-only"),
+    wait: args.includes("--wait"),
     refresh: args.includes("--refresh"),
     summary: args.includes("--summary"),
     id: value(args, "--id"),
@@ -413,7 +419,8 @@ function help(): Record<string, unknown> {
     commands: [
       "config validate | config economics --file <json> [--confirm] | config add-scope --scope <name> --file <YAML> [--confirm] | config idle-probes --file <scope-policy.json> [--confirm] | config ranking-internal-users --file <identities.json> [--confirm]",
       "backend check",
-      "scores get|pool-quality-refresh|refresh|rank [--calls N] [--account <id-or-name>] [--group <id-or-exact-name>]|aggregate-smoke",
+      "scores get|refresh|rank [--calls N] [--account <id-or-name>] [--group <id-or-exact-name>]|aggregate-smoke",
+      "scores pool-quality-refresh [--wait --scope <configured-scope>] --over-api <absolute-http(s)-URL>",
       "scores pool-quality [--scope <configured-scope>] [--platform <same scope>] --over-api <absolute-http(s)-URL> (default codex)",
       "upstream-scheduling-v2 verify --since ISO [--scope name,...] [--rounds N] --over-api <absolute-http(s)-URL>",
       "upstream-scheduling-v2 scopes|plan [--scope <configured-scope>] --over-api <absolute-http(s)-URL> (read-only; Codex phase first)",
@@ -440,8 +447,8 @@ function help(): Record<string, unknown> {
       "records list|delete",
       "credit test",
       "api smoke --over-api <absolute-http(s)-URL>",
-      "web screenshot [--profile <owning smoke profile>] [--scope <enabled scope>] [--selector <css>] [--click-selector <css>] [--full-page] [--session-ttl-seconds N] [--burst-count 1..30] [--burst-interval 200ms..10s] [--manifest <absolute path>] --over-api <absolute-http(s)-URL>",
-      "workflow status --id <workflow-id>",
+      "web screenshot [--profile <owning smoke profile>] [--days 7|30] [--scope <enabled scope>] [--selector <css>] [--click-selector <css>] [--full-page] [--session-ttl-seconds N] [--burst-count 1..30] [--burst-interval 200ms..10s] [--manifest <absolute path>] --over-api <absolute-http(s)-URL>",
+      "workflow status --id <workflow-id> --over-api <absolute-http(s)-URL>",
       "priority history --over-api <absolute-http(s)-URL> [--scope <configured-scope>] [--account <positive-id>]",
       "accounts import --file <json|ndjson|zip> --unit-cost-cny <CNY> [--plan-type k12|plus|team|free] [--priority 1 --capacity 3 --rate-multiplier 1000 --groups 2,3 --proxy-id 0] [--confirm] --over-api <absolute-http(s)-URL>",
       "accounts status --id <job-id> --over-api <absolute-http(s)-URL>",
@@ -1221,6 +1228,7 @@ async function remote(parsed: Parsed, config: ReturnType<typeof loadConfig>, tar
       const timeoutMs = (config.operations.upstreamManagement.quotaSampleTimeoutSeconds + 60) * 1000;
       let lastProgressAt = 0;
       return await sampleQuotaMonitor(client, {
+        baseUrl:target.baseUrl,
         timeoutMs,
         onProgress: (event) => {
           const elapsedMs = Number(event.elapsedMs ?? 0);
@@ -1668,7 +1676,14 @@ async function remote(parsed: Parsed, config: ReturnType<typeof loadConfig>, tar
   if (group === "scores" && action === "pool-quality") {
     return await client.poolQuality(poolQualityScope(parsed.platform, parsed.scope));
   }
-  if (group === "scores" && action === "pool-quality-refresh") return await client.workflowSubmit({ kind: "pool.quality.sample" });
+  if (group === "scores" && action === "pool-quality-refresh") {
+    if (!parsed.wait) return await client.workflowSubmit({ kind: "pool.quality.sample" });
+    const scope = poolQualityScope(parsed.platform, parsed.scope);
+    return samplePoolQuality(client, scope, {
+      timeoutMs:config.monitor.cli.timeoutMs,
+      onProgress: event => process.stderr.write(`pool-quality ${event.workflowId} ${event.state} ${event.elapsedMs}ms\n`),
+    }, target.baseUrl);
+  }
   if (group === "scores" && action === "refresh") return await client.workflowSubmit({ kind: "scores.refresh" });
   if (group === "scores" && action === "rank") {
     return await client.rankScores(parsed.calls ?? config.monitor.recentCallLimit, parsed.account, parsed.group);
@@ -1955,7 +1970,7 @@ export async function runCli(args: string[]): Promise<void> {
     const result = target.mode === "embedded" ? await embedded(parsed, config, target) : await remote(parsed, config, target);
     const routedResult = target.mode === "http" ? bindRuntimeCommands(result, target.baseUrl) : result;
     const output: Record<string, unknown> = { target: targetId, canonicalUrl: target.mode === "http" ? target.baseUrl : null, transport: target.mode === "embedded" ? "local-dispatcher" : "http", ...routedResult as Record<string, unknown> };
-    if (["observability followup", "observability patrol", "accounts idle-probe review", "accounts idle-probe verify", "upstream-scheduling-v2 verify", "upstreams template"].includes(summaryCommand) && output.ok === false) process.exitCode = 1;
+    if (output.ok === false) process.exitCode = 1;
     if (parsed.json && ["observability patrol","observability followup"].includes(summaryCommand)) console.log(parsed.brief?formatPatrolBrief(output):JSON.stringify(output));
     else if (parsed.command.join(" ") === "scores rank") emitScoreRanking(output, parsed.json, parsed.summary);
     else if (parsed.command.join(' ') === 'accounts idle-probe verify' && !parsed.json) printProbeVerification(output);
@@ -1969,7 +1984,7 @@ export async function runCli(args: string[]): Promise<void> {
       }
     }
     else if (parsed.command.join(" ") === "priority history") emitPriorityHistory(output, parsed.json, parsed.scope);
-    else if (parsed.command.join(" ") === "scores pool-quality") emitPoolQuality(output, parsed.json);
+    else if (output.ok !== false && (summaryCommand === "scores pool-quality" || (summaryCommand === "scores pool-quality-refresh" && parsed.wait))) emitPoolQuality(output, parsed.json);
     else if (parsed.command.join(" ") === "errors aggregate") emitErrorAggregate(output, parsed.json);
     else if (parsed.command.join(" ") === "errors diagnose") emitErrorDiagnosis(output, parsed.json);
     else if (parsed.command.join(" ") === "errors cooldowns") emitCooldownDiagnosis(output, parsed.json);

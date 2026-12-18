@@ -809,6 +809,16 @@ export function observabilityActionHelp(action: string): Record<string, unknown>
 export function operationHelp(args: string[]): Record<string, unknown> | null {
   const position = (first: string, second?: string): number => args.findIndex((item, index) => item === first && (second === undefined || args[index + 1] === second));
   const actionAfter = (start: number, actions: readonly string[]): string | undefined => args.slice(start + 1).find((item) => actions.includes(item));
+  if (position("scores", "pool-quality") >= 0 || position("scores", "pool-quality-refresh") >= 0) {
+    const refresh = position("scores", "pool-quality-refresh") >= 0;
+    const command = refresh ? "scores pool-quality-refresh" : "scores pool-quality";
+    return {ok:true, command,
+      usage:`${entry} ${command} ${refresh ? "[--wait]" : ""} [--scope <configured-scope>] --over-api <absolute-http(s)-URL> [--json]`,
+      options:{"--config":configOption,"--scope":scopeOption,"--over-api":overApiOption,"--json":jsonOption,
+        ...(refresh ? {"--wait":"追踪原工作流，回读指定作用域，默认 codex。进度输出到 stderr。"} : {})},
+      behavior:refresh ? "提交一次全池采样。scope 只选择等待后的读数。未等待时仅返回提交回执。" : "只读最近一次采样，默认 codex。",
+      verification:"核对 sampledAt、sampleStale、failureRate 和 ttftP95Ms。等待失败按原 workflowId 查询，不重复提交。"};
+  }
   const idleProbe = position("accounts", "idle-probe");
   const observability = args.indexOf("observability");
   if (observability >= 0 && args[observability + 1] && !args[observability + 1]!.startsWith("-")) {
@@ -821,7 +831,7 @@ export function operationHelp(args: string[]): Record<string, unknown> | null {
   if (position("config","add-scope") >= 0) return {ok:true, command:"config add-scope", usage:"config add-scope --scope <name> --file <YAML> [--confirm]", behavior:"从 YAML 预览新增指定作用域，确认后仅写本地 owning YAML。已存在的不同策略不覆盖。"};
   if (position("config","economics") >= 0) return {ok:true, command:"config economics",
     usage:"config economics --file <json> [--confirm] [--json]",
-    behavior:"可传 codexCostWeight 和 balanceUnitCny。默认预览，确认后写入本地 YAML，重启 API 生效。不改变支付设置。"};
+    behavior:"可传 codexCostWeight 和 balanceUnitCny。默认预览，确认后写入本地 YAML，重启 API 生效。不改变支付设置。",verification:"native start --component api --no-build 后核对调度 plan、priority history 和用户用量。"};
   if (position('config','idle-probes') >= 0) return {ok:true, command:'config idle-probes', usage:'config idle-probes --file <scope-policy.json> [--confirm]', behavior:'只修改本地 owning YAML。输入为作用域到 {mode?, enabled?, intervalSeconds?} 的对象，默认预览；未列出的字段和作用域保持原状。周期修改后重启 worker，并核对自动调度间隔。'};
   if (position('config','ranking-internal-users') >= 0) return {ok:true, command:'config ranking-internal-users', usage:'bun skills/api2business/scripts/api2business-cli.ts --config <owning-YAML> config ranking-internal-users --file <identities.json> [--confirm] [--json]', behavior:'输入是用户名、完整邮箱或邮箱本地部分组成的 JSON 字符串数组；默认预览，--confirm 通过唯一受控入口写入 ranking.internalIdentities。身份值不出现在回执中。', verification:'预览和变更回执只披露账号数量，不输出身份。确认写入后按项目 CLI 重启 API 并核验新配置生效。'};
   if (position("accounts", "combo-probe") >= 0) return {

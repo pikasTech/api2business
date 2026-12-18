@@ -63,13 +63,21 @@ export async function requestJson(url, options = {}, timeoutMs = 20000) {
         ...(fetchOptions.headers ?? {}),
       },
     })
-    const data = await response.json().catch(() => null)
     if (response.status === 401 && page !== 'login' && redirectOnUnauthorized) {
       location.assign('/login')
       throw new Error('登录状态已失效')
     }
+    let data
+    try { data = await response.json() }
+    catch (error) {
+      if (controller.signal.aborted) throw error
+      throw new Error(`HTTP ${response.status}，响应不是有效 JSON`, { cause: error })
+    }
     if (!response.ok || !data?.ok) throw new Error(data?.error ?? `HTTP ${response.status}`)
     return data
+  } catch (error) {
+    if (controller.signal.aborted) throw new Error(`请求超时（${timeoutMs / 1000} 秒）`, { cause: error })
+    throw error
   } finally {
     clearTimeout(timer)
   }
@@ -92,7 +100,7 @@ async function shell() {
   mount.innerHTML = `<header class="topbar">
     <a class="brand" href="/"><span class="brand-mark">AS</span><span><b>Api2Business</b><small>Sub2API Operations</small></span></a>
     <nav class="primary-nav" aria-label="主导航">${links.map(([id, href, label]) => `<a href="${href}"${page === id ? ' aria-current="page"' : ''}>${label}</a>`).join('')}</nav>
-    <div class="topbar-actions"><span class="live-sign"><i></i> PK01</span><button id="logout" class="text-command" type="button">退出</button></div>
+    <div class="topbar-actions"><button id="logout" class="text-command" type="button">退出</button></div>
   </header>`
   const primaryNav = mount.querySelector('.primary-nav')
   const activeLink = primaryNav?.querySelector('a[aria-current="page"]')
@@ -100,8 +108,14 @@ async function shell() {
     requestAnimationFrame(() => activeLink.scrollIntoView({ block: 'nearest', inline: 'center' }))
   }
   $('#logout').addEventListener('click', async () => {
-    await requestJson('/api/logout', { method: 'POST', body: '{}' }).catch(() => null)
-    location.assign('/login')
+    try {
+      await requestJson('/api/logout', { method: 'POST', body: '{}' })
+      location.assign('/login')
+    } catch (error) {
+      $('#logout').textContent = '退出失败，重试'
+      $('#logout').title = error instanceof Error ? error.message : String(error)
+      console.error('退出失败', error)
+    }
   })
 }
 
@@ -225,7 +239,7 @@ let rankingRefreshCountdownTimer = null
 let rankingRefreshDueAt = null
 let rankingLoading = false
 let rankingSnapshot = null
-let rankingTrendDays = 7
+let rankingTrendDays = new URLSearchParams(location.search).get('days') === '30' ? 30 : 7
 let rankingExcludeInternal = true
 let rankingPageNumber = Math.max(1, Math.trunc(Number(new URLSearchParams(location.search).get('page')) || 1))
 
@@ -268,6 +282,8 @@ function renderRankingRows() {
   $('#ranking-list-state').textContent = total ? `第 ${(rankingPageNumber - 1) * pageSize + 1}–${Math.min(rankingPageNumber * pageSize, total)} 名 · 每页 ${pageSize} 人` : '当前窗口暂无活跃用户'
   $('#ranking-body').innerHTML = rows.length ? rows.map((row) => `<tr><td class="ranking-rank">${String(row.rank).padStart(2, '0')}</td><td class="account-cell ranking-user"><b title="${escapeHtml(row.displayName)}">${escapeHtml(row.displayName)}</b></td><td class="usd-cell">${usd(row.actualCost)}</td><td class="usd-cell">${usd(row.balanceUsd)}</td>${marginCells(row.economics)}<td class="ranking-recharge usd-cell">${cny(row.rechargeCny)}</td><td class="ranking-number">${compact(row.requests)}</td><td class="ranking-number">${compact(row.tokens)}</td></tr>`).join('') : '<tr><td colspan="11" class="empty">当前窗口暂无用量</td></tr>'
   const url = new URL(location.href)
+  if (rankingSnapshot.trend?.days === 30) url.searchParams.set('days', '30')
+  else url.searchParams.delete('days')
   if (rankingPageNumber > 1) url.searchParams.set('page', String(rankingPageNumber))
   else url.searchParams.delete('page')
   history.replaceState(null, '', url)
@@ -293,6 +309,7 @@ function renderRanking(data) {
   $('#ranking-state').textContent = `${ranking.queryCompletedAt ? `更新 ${time(ranking.queryCompletedAt)}` : '已更新'} · DB 查询 ${number(ranking.databaseQueries ?? 0)} 次`
   if (ranking.trend) renderRankingTrend(ranking)
   renderRankingRows()
+  if (ranking.trend) $('#ranking-trend-chart').setAttribute('data-days', String(ranking.trend.days))
 }
 
 let rankingTrendResizeObserver = null
@@ -423,6 +440,30 @@ function scheduleRankingRefresh() {
   }, interval * 1000)
 }
 
+async function rankingResponse(url, days, refresh) {
+  const valid = value => typeof value?.ranking?.activeUsers === 'number'
+    && Array.isArray(value.ranking.rows) && Array.isArray(value.ranking.trend?.points)
+    && value.ranking.trend.days === days && value.ranking.trend.points.length === days
+    && value.ranking.trend.points.every(point => point?.profitCny !== undefined)
+  if (!refresh) {
+    try {
+      const cached = await requestJson(url, { refresh: false }, 60000)
+      if (valid(cached)) return cached
+    } catch (error) {
+      if (!(error instanceof Error) || error.message !== '缓存尚未刷新') throw error
+    }
+  }
+  const fresh = await requestJson(url, { refresh: true }, 60000)
+  if (!valid(fresh)) throw new Error(`用户用量响应缺少汇总或完整的 ${days} 天毛利曲线`)
+  return fresh
+}
+
+async function refreshRankingPage(refresh) {
+  try { await loadRanking(false, refresh) }
+  catch (error) { console.error('用户用量加载失败', error) }
+  finally { scheduleRankingRefresh() }
+}
+
 async function loadRanking(automatic = false, refresh = false) {
   if (rankingLoading) return
   rankingLoading = true
@@ -432,17 +473,7 @@ async function loadRanking(automatic = false, refresh = false) {
   $('#ranking-state').textContent = automatic ? '自动刷新中，正在排队读取…' : refresh ? '正在刷新用户用量…' : '正在读取用户用量缓存…'
   try {
     const url = `/api/ranking?days=${rankingTrendDays}&excludeInternal=${rankingExcludeInternal}`
-    let data
-    try { data = await requestJson(url, { refresh }, 60000) }
-    catch (error) {
-      if (refresh || !(error instanceof Error) || error.message !== '缓存尚未刷新') throw error
-      data = await requestJson(url, { refresh: true }, 60000)
-    }
-    const complete = (value) => typeof value?.ranking?.activeUsers === 'number'
-      && Array.isArray(value.ranking.rows) && Array.isArray(value.ranking.trend?.points)
-    if (!complete(data) && !refresh) data = await requestJson(url, { refresh: true }, 60000)
-    if (!complete(data)) throw new Error('用户用量响应缺少完整汇总或每日曲线')
-    if (!refresh && data.ranking.trend.points[0]?.profitCny === undefined) data = await requestJson(url, { refresh: true }, 60000)
+    const data = await rankingResponse(url, rankingTrendDays, refresh)
     renderRanking(data)
   }
   catch (error) { $('#ranking-state').textContent = `刷新失败：${error instanceof Error ? error.message : String(error)}`; throw error }
@@ -453,22 +484,26 @@ async function loadRanking(automatic = false, refresh = false) {
 }
 
 async function rankingPage() {
+  const days = new URLSearchParams(location.search).get('days')
+  if (days !== null && !['7', '30'].includes(days)) {
+    $('#ranking-state').textContent = '趋势天数仅支持 7 或 30，请选择有效范围'
+  }
+  syncRankingFilters()
   const select = $('#ranking-refresh-interval')
   try {
     const stored = localStorage.getItem(rankingRefreshStorageKey)
     if (stored !== null && rankingRefreshIntervals.has(Number(stored))) select.value = stored
-  } catch { /* 当前页仍使用默认 60 秒。 */ }
+  } catch (error) { console.warn('无法读取自动刷新偏好，使用页面默认值', error) }
   select.addEventListener('change', () => {
-    try { localStorage.setItem(rankingRefreshStorageKey, select.value) } catch { /* 不影响当前刷新。 */ }
+    try { localStorage.setItem(rankingRefreshStorageKey, select.value) } catch (error) { console.warn('自动刷新偏好仅本页生效', error) }
     scheduleRankingRefresh()
   })
-  $('#ranking-refresh').addEventListener('click', async () => { try { await loadRanking(false, true) } catch {} finally { scheduleRankingRefresh() } })
+  $('#ranking-refresh').addEventListener('click', () => refreshRankingPage(true))
   for (const days of [7, 30]) $('#ranking-days-' + days).addEventListener('click', () => changeRankingFilters(days, rankingExcludeInternal))
   $('#ranking-exclude-internal').addEventListener('change', (event) => changeRankingFilters(rankingTrendDays, event.target.checked))
   $('#ranking-prev').addEventListener('click', () => changeRankingPage(-1))
   $('#ranking-next').addEventListener('click', () => changeRankingPage(1))
-  try { await loadRanking() } catch {}
-  scheduleRankingRefresh()
+  if (days === null || ['7', '30'].includes(days)) await refreshRankingPage(false)
 }
 
 let quotaMonitorRows = []

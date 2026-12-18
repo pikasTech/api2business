@@ -23,6 +23,7 @@ test("quota monitor sample waits for terminal workflow and verifies cache advanc
   };
   let clock = 0;
   const result = await sampleQuotaMonitor(client, {
+    baseUrl:"https://example.test",
     timeoutMs: 10_000,
     pollIntervalMs: 100,
     now: () => clock,
@@ -54,6 +55,7 @@ test("quota monitor sample reports timeout without reading the cache as complete
   };
   let clock = 0;
   const result = await sampleQuotaMonitor(client, {
+    baseUrl:"https://example.test",
     timeoutMs: 250,
     pollIntervalMs: 100,
     now: () => clock,
@@ -65,7 +67,7 @@ test("quota monitor sample reports timeout without reading the cache as complete
     workflowId: "wf-timeout",
   });
   expect(result).not.toHaveProperty("cacheAdvanced");
-  expect(String(result.next)).toContain("workflow status --id wf-timeout");
+  expect(String(result.next)).toBe("workflow status --id wf-timeout --over-api https://example.test");
 });
 
 test("quota monitor sample rejects a completed workflow when the cache does not advance", async () => {
@@ -88,6 +90,7 @@ test("quota monitor sample rejects a completed workflow when the cache does not 
     },
   };
   const result = await sampleQuotaMonitor(client, {
+    baseUrl:"https://example.test",
     timeoutMs: 10_000,
     now: () => 0,
     sleep: async () => undefined,

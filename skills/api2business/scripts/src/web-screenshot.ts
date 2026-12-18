@@ -14,6 +14,7 @@ export function webScreenshotHelp(): Record<string, unknown> {
     command: "web screenshot",
     usage: "bun skills/api2business/scripts/api2business-cli.ts --config config/api2business.yaml --over-api <absolute-http(s)-URL> web screenshot [options]",
     options: {
+      "--days": "ranking 专用，7 或 30。直达对应趋势，等待该窗口渲染并自动采集完整页面，按天数分开保留。",
       "--profile": "owning YAML 的截图 profile；省略时使用 defaultSmokeProfile",
       "--id": "巡检页读取冻结报告 ID；用于复验同一窗口",
       "--account": "巡检页筛选包含此账号的钱包",
@@ -44,7 +45,7 @@ export async function runWebScreenshot(
     burstInterval?: string | null; manifest?: string | null;
     clickSelector?: string | null;
     selector?: string | null;
-    fullPage?: boolean;
+    fullPage?: boolean; days?: number | null;
   },
   config: ReturnType<typeof loadConfig>,
   target: HttpCliTarget,
@@ -63,32 +64,6 @@ export async function runWebScreenshot(
   const scheduling = config.operations.upstreamSchedulingV2;
   if (parsed.scope !== null && !scheduling?.scopes[parsed.scope]?.enabled) {
     throw new Error(`unavailable scope: ${parsed.scope}`);
-  }
-  const passwordRef = config.runtime.native.env.API2BUSINESS_WEB_PASSWORD;
-  if (!passwordRef) throw new Error("runtime.native.env.API2BUSINESS_WEB_PASSWORD is required");
-  const password = readSecret(config, passwordRef);
-  const response = await fetch(new URL("/api/login", target.baseUrl), {
-    method: "POST",
-    headers: { accept: "application/json", "content-type": "application/json" },
-    body: JSON.stringify({ username: config.webAuth.username, password }),
-    signal: AbortSignal.timeout(Math.min(config.monitor.cli.timeoutMs, 15_000)),
-  });
-  if (!response.ok) throw new Error(`Api2Business session request failed: HTTP ${response.status}`);
-  const cookieHeader = response.headers.get("set-cookie") ?? "";
-  const cookiePair = cookieHeader.split(";", 1)[0] ?? "";
-  const separator = cookiePair.indexOf("=");
-  const cookieName = separator > 0 ? cookiePair.slice(0, separator).trim() : "";
-  let cookieValue = separator > 0 ? cookiePair.slice(separator + 1).trim() : "";
-  if (cookieName !== config.webAuth.cookieName || cookieValue === "") {
-    throw new Error(`Api2Business session response is missing ${config.webAuth.cookieName}`);
-  }
-  if (sessionTtlSeconds !== null) {
-    const sessionRef = config.runtime.native.env.API2BUSINESS_SESSION_SECRET;
-    if (!sessionRef) throw new Error("runtime.native.env.API2BUSINESS_SESSION_SECRET is required for a short-lived screenshot session");
-    const sessionSecret = readSecret(config, sessionRef);
-    const fixture = { ...config, webAuth: { ...config.webAuth, sessionTtlSeconds } };
-    cookieValue = createSessionCookie(fixture, { password: "", apiKey: "", sessionSecret }, true)
-      .split(";", 1)[0]!.slice(cookieName.length + 1);
   }
   const raw = record(Bun.YAML.parse(readFileSync(parsed.configPath, "utf8"))) ?? {};
   const webProbe = record(raw.webProbe) ?? {};
@@ -122,6 +97,34 @@ export async function runWebScreenshot(
   if (parsed.scope !== null) {
     url.searchParams.set("scope", parsed.scope);
   }
+  const days = rankingScreenshotDays(profileName, parsed.days);
+  if (days !== null) url.searchParams.set("days", String(days));
+  const passwordRef = config.runtime.native.env.API2BUSINESS_WEB_PASSWORD;
+  if (!passwordRef) throw new Error("runtime.native.env.API2BUSINESS_WEB_PASSWORD is required");
+  const password = readSecret(config, passwordRef);
+  const response = await fetch(new URL("/api/login", target.baseUrl), {
+    method: "POST",
+    headers: { accept: "application/json", "content-type": "application/json" },
+    body: JSON.stringify({ username: config.webAuth.username, password }),
+    signal: AbortSignal.timeout(Math.min(config.monitor.cli.timeoutMs, 15_000)),
+  });
+  if (!response.ok) throw new Error(`Api2Business session request failed: HTTP ${response.status}`);
+  const cookieHeader = response.headers.get("set-cookie") ?? "";
+  const cookiePair = cookieHeader.split(";", 1)[0] ?? "";
+  const separator = cookiePair.indexOf("=");
+  const cookieName = separator > 0 ? cookiePair.slice(0, separator).trim() : "";
+  let cookieValue = separator > 0 ? cookiePair.slice(separator + 1).trim() : "";
+  if (cookieName !== config.webAuth.cookieName || cookieValue === "") {
+    throw new Error(`Api2Business session response is missing ${config.webAuth.cookieName}`);
+  }
+  if (sessionTtlSeconds !== null) {
+    const sessionRef = config.runtime.native.env.API2BUSINESS_SESSION_SECRET;
+    if (!sessionRef) throw new Error("runtime.native.env.API2BUSINESS_SESSION_SECRET is required for a short-lived screenshot session");
+    const sessionSecret = readSecret(config, sessionRef);
+    const fixture = { ...config, webAuth: { ...config.webAuth, sessionTtlSeconds } };
+    cookieValue = createSessionCookie(fixture, { password: "", apiKey: "", sessionSecret }, true)
+      .split(";", 1)[0]!.slice(cookieName.length + 1);
+  }
   const startedAt = Date.now();
   if (parsed.manifest) ensureManifestParent(parsed.manifest);
   const progress = () => process.stderr.write(`API2BUSINESS WEB SCREENSHOT profile=${profileName} scope=${parsed.scope ?? "default"} phase=capturing elapsedMs=${Date.now() - startedAt}\n`);
@@ -138,11 +141,12 @@ export async function runWebScreenshot(
       : ["--viewports", `${viewportValue},${mobileViewportValue}`]),
     ...(parsed.manifest ? ["--manifest", parsed.manifest] : []),
     ...webProbeElementArgs(parsed.clickSelector, parsed.selector),
-    ...(parsed.fullPage ? ["--full-page"] : []),
+    ...(parsed.fullPage || days !== null ? ["--full-page"] : []),
     "--settle-ms", String(settleMs),
     ...(Number.isSafeInteger(profile.commandTimeoutSeconds)
       ? ["--command-timeout-seconds", String(profile.commandTimeoutSeconds)] : []),
-    ...(readySelector ? ["--wait-for-selector", readySelector] : []),
+    ...(days !== null ? ["--wait-for-selector", `#ranking-trend-chart[data-days="${days}"]`]
+      : readySelector ? ["--wait-for-selector", readySelector] : []),
     "--json",
   ], {
     cwd: config.monitor.cli.workDir,
@@ -173,7 +177,7 @@ export async function runWebScreenshot(
   };
   const projection = record(result.data ?? result) ?? {};
   const retained = retainScreenshotCopies(projection, {
-    profile: profileName,
+    profile: days === null ? profileName : `ranking-${days}d`,
     scope: parsed.scope,
     directory: "/tmp/api2business-web-screenshots",
     copyFile: (from, to) => {
@@ -182,7 +186,9 @@ export async function runWebScreenshot(
     },
   });
   return {
-    ok: projection.ok === true,
+    ok: projection.ok === true && retained.retainedScreenshots.length > 0,
+    ...(retained.retainedScreenshots.length ? {} : {error:"WebProbe 未返回可保留的 PNG"}),
+    days,
     action: "web-screenshot",
     profile: profileName,
     url: url.toString(),
@@ -244,7 +250,7 @@ function isRetainableScreenshot(path: string): boolean {
 }
 
 function retainedScreenshotName(profile: string, scope: string | null, source: string): string {
-  const viewport = /(\d+x\d+)\.png$/u.exec(basename(source))?.[1] ?? basename(source);
+  const viewport = /(\d+x\d+)\.png$/u.exec(basename(source))?.[1] ?? basename(source, ".png");
   const safe = (value: string) => value.replace(/[^a-z0-9._-]+/giu, "-");
   return `${safe(profile)}-${safe(scope ?? "default")}-${safe(viewport)}.png`;
 }
@@ -260,4 +266,10 @@ export function parseWebProbeOutput(stdout: string): Record<string, unknown> | n
     } catch { /* 继续寻找完整终态，不把进度事件当结果。 */ }
   }
   return null;
+}
+
+export function rankingScreenshotDays(profile: string, days?: number | null) {
+  if (days == null) return null;
+  if (profile !== "ranking" || ![7, 30].includes(days)) throw new Error("--days 仅支持 --profile ranking --days 7|30");
+  return days;
 }

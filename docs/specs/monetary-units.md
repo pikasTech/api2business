@@ -19,7 +19,8 @@
 | 钱包汇总、可调度余额、质量资产与余额趋势 | 已按钱包估值规则换算的 `remainingCny`、`totalRemainingCny` 等 | 人民币 |
 | 上游实际支出及巡检成本 | 完成供应商倍率及人民币估值换算的 `consumedCny`、`totalCostCny` 等 | 人民币 |
 | 上游与 OAuth、BugTeam 单位成本 | `costRateCnyPerApiUsd`、`cnyPerApiUsd` 等 | 人民币/API美元 |
-| 用户用量、用户余额与抽奖额度 | 标准 API 美元用量、`balanceUsd`、`prizeAmountUsd` | 美元 |
+| 用户用量面板的收入、成本、毛利与双线纵轴 | [用量毛利](user-usage.md#用量毛利) | 人民币 |
+| 原始用量、实际扣费、用户余额与抽奖额度 | 标准 API 美元用量、`balanceUsd`、`prizeAmountUsd` | 美元 |
 | 用户实际充值、采购退款、上游充值、经营收支及预算 | 人民币交易或账本中的 `*Cny` | 人民币 |
 
 - 同一页面可同时出现上述单位，表头、指标辅助文字和图表提示必须与实际值一致。

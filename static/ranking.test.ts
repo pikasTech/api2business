@@ -114,3 +114,31 @@ test("ranking distinguishes losses from unknown margins and refreshes all amount
   view.renderRanking(data);
   expect(view.node("#profit-title").textContent).toContain("不足 99%");
 });
+
+test("ranking refreshes an obsolete window once, accepts missing profit, and surfaces malformed refresh", async () => {
+  const source = await Bun.file(new URL("./app.js", import.meta.url)).text();
+  const fn = source.slice(source.indexOf("async function rankingResponse"), source.indexOf("async function refreshRankingPage"));
+  const calls: boolean[] = [];
+  const snapshot = (days:number) => ({ranking:{activeUsers:0,rows:[],trend:{days,points:Array.from({length:days},()=>({profitCny:null}))}}});
+  const read = runInNewContext(fn + "\nrankingResponse", {requestJson: async (_:string, opts:{refresh:boolean}) => {
+    calls.push(opts.refresh);
+    return snapshot(opts.refresh ? 30 : 7);
+  }});
+  await read("/api/ranking", 30, false);
+  expect(calls).toEqual([false,true]);
+  await expect(read("/api/ranking",7,true)).rejects.toThrow("7 天毛利曲线");
+  expect(calls).toEqual([false,true,true]);
+});
+
+test("non-JSON HTTP errors keep status, authentication redirects first", async () => {
+  const source = await Bun.file(new URL("./app.js", import.meta.url)).text();
+  const fn = source.slice(source.indexOf("export async function requestJson"),source.indexOf("async function shell")).replace("export ","");
+  let status = 502;
+  let redirect = "";
+  const read = runInNewContext(fn+"\nrequestJson",{page:"ranking",location:{assign:(path:string)=>{redirect=path}},
+    fetch:async()=>new Response("<html>",{status}),AbortController,setTimeout,clearTimeout});
+  await expect(read("/api/ranking")).rejects.toThrow("HTTP 502");
+  status = 401;
+  await expect(read("/api/ranking")).rejects.toThrow("登录状态已失效");
+  expect(redirect).toBe("/login");
+});
