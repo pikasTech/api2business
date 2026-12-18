@@ -22,7 +22,7 @@ test("pool quality uses one queued query and separates exact upstream accounts",
   } as unknown as Sub2ApiReadClient;
   const sample = await collectPoolQualitySample(loadConfig("config/api2business.example.yaml"), reads, "2026-08-03T00:00:00.000Z");
   expect(requests.map((request) => request.sql)).toEqual([boundedPoolQualitySql, boundedPoolQualitySql, poolQualitySql]);
-  expect(requests.at(-1)?.parameters).toEqual([1000, "2,3", "2026-08-03T00:00:00.000Z", "openai"]);
+  expect(requests.at(-1)?.parameters).toEqual([1000, "2,3,727", "2026-08-03T00:00:00.000Z", "openai"]);
   expect(sample.rawCallCount).toBe(3);
   expect(sample.rawSuccessRequests).toBe(2);
   expect(sample.rawFailureRequests).toBe(1);
@@ -66,7 +66,7 @@ test("pool sample keeps one query when the 24 hour window is full", async () => 
   const sample = await collectPoolQualitySample(loadConfig("config/api2business.example.yaml"), reads, "2026-08-03T00:00:00.000Z");
   expect(requests).toHaveLength(1);
   expect(requests[0]?.sql).toBe(boundedPoolQualitySql);
-  expect(requests[0]?.parameters).toEqual([1000, "2,3", "2026-08-03T00:00:00.000Z", "openai", "2026-08-02T00:00:00.000Z"]);
+  expect(requests[0]?.parameters).toEqual([1000, "2,3,727", "2026-08-03T00:00:00.000Z", "openai", "2026-08-02T00:00:00.000Z"]);
   const usageClause = boundedPoolQualitySql.slice(
     boundedPoolQualitySql.indexOf("eligible_usage AS NOT MATERIALIZED"),
     boundedPoolQualitySql.indexOf("eligible_errors AS NOT MATERIALIZED"),
@@ -269,7 +269,7 @@ test("pool quality errors use the same bounded window and expose paginated model
   const result = await collectPoolQualityErrors(loadConfig("config/api2business.example.yaml"), reads, {
     sampledAt: "2026-08-05T22:12:43Z", page: 2, pageSize: 20, filter: "scoreable",
   });
-  expect(request?.parameters).toEqual([1000, "2,3", "2026-08-05T22:12:43.000Z", "openai", "scoreable", 20, 20, "2026-08-04T22:12:43.000Z"]);
+  expect(request?.parameters).toEqual([1000, "2,3,727", "2026-08-05T22:12:43.000Z", "openai", "scoreable", 20, 20, "2026-08-04T22:12:43.000Z"]);
   expect(request?.sql).toContain("PARTITION BY event.request_id");
   expect(request?.sql).toContain("requested_model");
   expect(request?.sql).toContain("requester.email AS user_email");
@@ -356,7 +356,7 @@ test("UltraFast keeps successful non-stream calls without manufacturing a zero l
     kind:"usage", account_id:1655, request_id:String(i), stream:false, first_token_ms,
   }));
   const reads = { query: async () => ({ rows }) } as unknown as Sub2ApiReadClient;
-  const collect = () => collectPoolQualitySample(config, reads, "2026-12-13T02:58:00Z", "ultrafast");
+  const collect = () => collectPoolQualitySample(config, reads, "2026-12-13T02:58:00Z", "codex");
   expect(await collect()).toMatchObject({ rawSuccessRequests:4, rawFirstTokenSamples:0, ttftP95Ms:null });
   rows.push({kind:"usage",account_id:1655,request_id:"4",stream:true,first_token_ms:"2152"});
   expect(await collect()).toMatchObject({ rawSuccessRequests:5, rawFirstTokenSamples:1, ttftP95Ms:2152 });

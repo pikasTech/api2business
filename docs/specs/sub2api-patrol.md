@@ -32,7 +32,7 @@ set -o pipefail
 p=$(mktemp /dev/shm/patrol.XXXXXXXX) || exit 1
 printf 'P=%s\n' "$p"
 end=$(date -u +%s)
-bun skills/api2business/scripts/api2business-cli.ts observability patrol --scope codex,ultrafast,claude,grok,deepseek --start "$(date -u -d "@$((end-7200))" +%FT%TZ)" --end "$(date -u -d "@$end" +%FT%TZ)" --over-api https://api2business.hwpod.com --json --brief | tee "$p" | jq -c 'del(.snapshots.details,.probeCosts)'
+bun skills/api2business/scripts/api2business-cli.ts observability patrol --scope codex,claude,grok,deepseek --start "$(date -u -d "@$((end-7200))" +%FT%TZ)" --end "$(date -u -d "@$end" +%FT%TZ)" --over-api https://api2business.hwpod.com --json --brief | tee "$p" | jq -c 'del(.snapshots.details,.probeCosts)'
 ```
 
 主报告先看 errors、report 与 snapshots 的 summary、pool、priority、cache 四表。
@@ -71,7 +71,7 @@ bun skills/api2business/scripts/api2business-cli.ts upstreams usage --over-api h
 set -o pipefail
 q=$(mktemp /dev/shm/followup.XXXXXXXX) || exit 1
 printf 'Q=%s\n' "$q"
-bun skills/api2business/scripts/api2business-cli.ts observability followup --id REPORT_ID --scope codex,ultrafast,claude,grok,deepseek --workflow-id WORKFLOW_ID --over-api https://api2business.hwpod.com --json --brief | tee "$q" | jq -c 'del(.results.reserves,.results.recharge)'
+bun skills/api2business/scripts/api2business-cli.ts observability followup --id REPORT_ID --scope codex,claude,grok,deepseek --workflow-id WORKFLOW_ID --over-api https://api2business.hwpod.com --json --brief | tee "$q" | jq -c 'del(.results.reserves,.results.recharge)'
 ```
 
 钱包从 Q 一次取齐，不用 --summary。若显示不全，分读 .results.recharge 和 .results.reserves。

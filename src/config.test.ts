@@ -144,9 +144,10 @@ describe("upstream scheduling v2 platform validation", () => {
 
   test("configures UltraFast with an explicit probe fallback from Astra to Sol", () => {
     const config = loadConfig(join(configDir, "api2business.example.yaml"));
-    expect(config.operations.upstreamSchedulingV2?.scopes.ultrafast.idleProbeModels).toEqual([
-      "gpt-6.3-astra", "gpt-6.2-sol",
-    ]);
+    const scopes = config.operations.upstreamSchedulingV2!.scopes;
+    expect(scopes.ultrafast).toBeUndefined();
+    expect(scopes.codex.eligibleGroupIds).toContain(727);
+    expect(scopes.codex.idleProbeModels?.slice(-2)).toEqual(["gpt-6.3-astra","gpt-6.2-sol"]);
   });
 
   test("validates idleProbeCacheMode values", () => {
@@ -173,7 +174,7 @@ describe("upstream scheduling v2 platform validation", () => {
       idleProbeModels: ["deepseek-v4.1-flash"],
       features: { idleProbe: true, priorityAutomation: true, modelSyncAutomation: false },
     });
-    expect(config.operations.upstreamSchedulingV2?.scopes.codex.idleProbeModels).toBeUndefined();
+    expect(config.operations.upstreamSchedulingV2?.scopes.codex.idleProbeModels).toContain("gpt-6.1-sol");
     for (const invalid of [[], ["flash", "FLASH"]]) {
       expect(() => loadExampleWithMutation((raw) => {
         raw.operations.upstreamSchedulingV2.scopes["opencode-free"].idleProbeModels = invalid;

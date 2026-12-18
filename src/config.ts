@@ -195,6 +195,7 @@ export interface UpstreamSchedulingV2Scope {
   idleProbeIntervalSeconds?: number;
   idleProbeCacheMode?: "full" | "compact";
   idleProbeCandidateLimit?: number;
+  ultraFastGroupIds?: number[];
   idleProbeModels?: string[];
   features: UpstreamSchedulingV2Features;
 }
@@ -765,6 +766,7 @@ function readUpstreamSchedulingV2(value: unknown, path: string): UpstreamSchedul
       throw new Error(`${scopePath}.accountCapacity must be 1 for shared-outlet protection`);
     }
     scopes[name] = {
+      ...(scope.ultraFastGroupIds === undefined ? {} : { ultraFastGroupIds: integers(scope,"ultraFastGroupIds",scopePath,1,Number.MAX_SAFE_INTEGER) }),
       idleProbeMode,
       enabled: booleanValue(scope, "enabled", scopePath),
       platform: platform as UpstreamSchedulingV2Scope["platform"],

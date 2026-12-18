@@ -888,7 +888,7 @@ export class OperationsService {
     const walletKeys = [...new Set(samples.map((row) => row.walletKey).filter(Boolean))];
     const projectionMs = performance.now() - projectionStarted;
     const groupsStarted = performance.now();
-    const ultraIds = this.config.operations.upstreamSchedulingV2?.scopes.ultrafast?.eligibleGroupIds ?? [];
+    const ultraIds = this.config.operations.upstreamSchedulingV2?.scopes.codex?.ultraFastGroupIds ?? [];
     const groupRows = walletKeys.length === 0 ? { rows: [] as Record<string, unknown>[] } : await this.reads.query<Record<string, unknown>>({
       key: `upstream-quota-history-groups:${walletKeys.join(",")}`,
       kind: "upstream-quota-history-groups",

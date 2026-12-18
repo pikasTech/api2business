@@ -264,7 +264,7 @@ sub2api:
       secretFile: .state/idle-probe/probe-keys.json
   priorityPlan:
     platform: openai
-    eligibleGroupIds: [ 2, 3 ]
+    eligibleGroupIds: [2,3,727]
     requiredConfidence: high
     requireCurrentAvailable: true
     reliabilityWeight: 35
@@ -605,7 +605,9 @@ operations:
         enabled: true
         platform: openai
         idleProbeMode: math
-        eligibleGroupIds: [ 2, 3 ]
+        eligibleGroupIds: [2,3,727]
+        ultraFastGroupIds: [727]
+        idleProbeModels: ["gpt-6.1-sol","gpt-5.6-terra","gpt-5.6-sol","gpt-6.3-astra","gpt-6.2-sol"]
         idleProbeIntervalSeconds: 90
         features:
           scoreRead: true
@@ -721,66 +723,6 @@ operations:
         idleProbeCacheMode: full
         idleProbeCandidateLimit: 1
         idleProbeModels: [ deepseek-v4.1-flash ]
-        features:
-          scoreRead: true
-          planRead: true
-          planWrite: false
-          priorityAutomation: true
-          idleProbe: true
-          upstreamWrite: false
-          modelSyncAutomation: false
-      ultrafast:
-        enabled: true
-        platform: openai
-        eligibleGroupIds: [ 727 ]
-        priorityPlan:
-          platform: openai
-          eligibleGroupIds: [ 727 ]
-          requiredConfidence: high
-          requireCurrentAvailable: true
-          reliabilityWeight: 62
-          latencyWeight: 26
-          costWeight: 5
-          evidenceWeight: 4
-          evidenceTargetAttempts: 50
-          evidenceTargetFirstTokenSamples: 20
-          explorationWeight: 2
-          explorationTargetAttempts: 50
-          explorationQualityPrior: 25
-          balanceWeight: 1
-          referenceScore: 92
-          pointsPerScore: 10
-          minimumChange: 5
-          normalizationTopK: 20
-          forceNormalizedTopK: false
-          minimumPriorityUniformity: 0.25
-          minimumPriority: 100
-          maximumPriority: 300
-          fixedPriorities: {}
-          reservePolicies: {}
-          procurementAdvice:
-            enabled: true
-            minimumQualityScore: 75
-            valueWeight: 80
-            redundancyWeight: 20
-            recommendationLimit: 2
-            statusAlertLimit: 20
-            maximumRecommendationsPerSupplier: 1
-            minimumSupplierCount: 4
-            maximumSupplierShare: 0.4
-            billingErrorPatterns:
-              - insufficient account balance
-              - insufficient balance
-              - payment required
-              - account balance depleted
-              - 余额不足
-              - 用户额度不足
-              - 预扣费额度失败
-              - 欠费
-        idleProbeIntervalSeconds: 300
-        idleProbeCacheMode: full
-        idleProbeCandidateLimit: 5
-        idleProbeModels: [ gpt-6.3-astra, gpt-6.2-sol ]
         features:
           scoreRead: true
           planRead: true

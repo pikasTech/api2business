@@ -481,15 +481,15 @@ test("UltraFast selects gpt-6.2-sol when an account does not map gpt-6.3-astra",
   const service = new IdleAccountProbeService(ultraConfig, reads([{
     account_id: 1660, account_name: "https://zoowyoo.xyz uf 0.2", platform: "openai",
     priority: 300, account_status: "active", schedulable: true, group_ids: [727, 737],
-    model_mapping_keys: ["gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-sol"],
+    model_mapping_keys: ["gpt-6.2-sol", "gpt-6.2-astra"],
   }]), {} as never, isolation as never);
 
-  const plan = await service.plan([], "manual", "ultrafast");
+  const plan = await service.plan([], "manual", "codex");
   expect(plan).toMatchObject({
-    model: "gpt-6.3-astra",
+    model: "gpt-6.1-sol",
     candidates: [{ accountId: 1660, probeModel: "gpt-6.2-sol", probeModels: ["gpt-6.2-sol"] }],
   });
-  expect(await service.run([1660], 1, "ultrafast")).toMatchObject({
+  expect(await service.run([1660], 1, "codex")).toMatchObject({
     ok: true, attempted: 1, succeeded: 1, failed: 0,
     results: [{ accountId: 1660, model: "gpt-6.2-sol" }],
   });
@@ -514,7 +514,7 @@ test("UltraFast falls back from gpt-6.3-astra to gpt-6.2-sol on a model-scoped 4
     model_mapping_keys: ["gpt-6.3-astra", "gpt-6.2-sol"],
   }]), {} as never, isolation as never);
 
-  const output = await service.run([1661], 1, "ultrafast");
+  const output = await service.run([1661], 1, "codex");
   expect(output).toMatchObject({ ok: true, attempted: 1, succeeded: 1, failed: 0 });
   expect(attempts).toEqual(["gpt-6.3-astra", "gpt-6.2-sol"]);
   expect((output.results as Array<Record<string, unknown>>)[0]).toMatchObject({

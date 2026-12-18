@@ -57,7 +57,7 @@ test("initialization preserves business groups, verifies templates and forces Re
   expect(probes).toMatchObject({ status: "partial", probes: [], probeVerifiedCount: 0 });
 });
 
-test.each([["697", "opencode-free"], ["727", "ultrafast"]])("initialization selects %s scope %s", async (group, name) => {
+test.each([["697", "opencode-free"], ["727", "codex"]])("initialization selects %s scope %s", async (group, name) => {
   const config = loadConfig("config/api2business.example.yaml");
   const reads = { async query<T extends Row>(request: Sub2ApiReadRequest): Promise<Sub2ApiReadResult<T>> {
     const rows = request.kind.endsWith("targets")
@@ -78,7 +78,7 @@ test.each([["697", "opencode-free"], ["727", "ultrafast"]])("initialization sele
   }, [1628]);
 
   expect(result).toMatchObject({ ok: true, verifiedCount: 1, failedCount: 0 });
-  expect(result.accounts[0]).toMatchObject({ scope: name, automaticProbeEnabled: true, probeReady: true });
+  expect(result.accounts[0]).toMatchObject({ scope: name, automaticProbeEnabled: config.operations.upstreamSchedulingV2!.scopes[name]!.features.idleProbe, probeReady: true });
 });
 
 test("Responses readback mismatch is partial even when native update was accepted", async () => {

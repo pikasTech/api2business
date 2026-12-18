@@ -430,9 +430,8 @@
     - scope 声明的 `priorityPlan` 是该作用域的唯一优先级策略来源；其 `platform` 和
       `eligibleGroupIds` 必须与 scope 完全一致。
     - 只有 scope 未声明 `priorityPlan` 时才兼容回退到平台基础策略，避免现存作用域被隐式改参。
-  - UltraFast 使用独立 OpenAI 作用域 `ultrafast`，只接收目标业务分组。
-    模型、频率、候选上限、可靠性与延迟权重以该作用域 YAML 为准。
-    探活使用账号专属分组，业务分组保持原样。评分、池质量和自动优先级独立观察。
+  - UltraFast 是 Codex 下的业务分组，沿用账号专属探活绑定。
+    评分、糖果题轮转和优先级统一由 Codex 负责。余额统计通过 ultraFastGroupIds 区分。
     初始化按平台和业务组匹配，未命中时保留账号配置，明确披露未覆盖，禁止推断同平台首个作用域。
     [周期巡检](../../../docs/specs/sub2api-patrol.md)分别核对探活、调度及钱包证据。
   - OpenCode Free 实验作用域要求一个上游账号唯一对应一个 Sub2API 账号。
