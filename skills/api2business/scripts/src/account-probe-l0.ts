@@ -1,4 +1,5 @@
 import { parseAccountIdSelector } from "../../../../src/account-batch-economics";
+import { selectIdleProbeModel } from "../../../../src/idle-probe-models";
 import type { AppConfig } from "../../../../src/config";
 import { accountGroupIds, ProbeIsolationService } from "../../../../src/probe-isolation";
 import { readSub2ApiCredentials } from "../../../../src/secrets";
@@ -66,6 +67,14 @@ export async function runAccountProbeL0(
         throw new Error(`account ${accountId} must be active and schedulable before ${operation}`);
       }
       if (standardMode && !accountGroupIds(account).some((groupId) => scope.eligibleGroupIds.includes(groupId))) throw new Error(`账号 ${accountId} 不属于 ${scopeName} 的可用分组`);
+      const mapping = (account.credentials as Record<string, unknown> | undefined)?.model_mapping;
+      const configured = mapping !== null && typeof mapping === "object" && !Array.isArray(mapping);
+      const keys = configured ? Object.keys(mapping) : [];
+      if (!selectIdleProbeModel(keys, model, [model], configured)) {
+        results.push({ accountId, platform, scope: scopeName, model, skipped: true,
+          reason: "no-matching-probe-model", elapsedMs: Date.now() - startedAt });
+        continue;
+      }
       const binding = isolation.get(accountId, isolationScope) ?? (tool || combo ? null : await isolation.ensure(accountId, isolationScope));
       if (!binding) throw new Error(`账号 ${accountId} 缺少已就绪的 ${scopeName} 探活绑定`);
       const response = standardMode ? await isolation.standardProbe(accountId, model, standardMode, isolationScope, config.sub2api.idleProbe.accountTimeoutMs) : tool
@@ -97,14 +106,15 @@ export async function runAccountProbeL0(
     }
   }
   return {
-    ok: results.length > 0 && results.every((result) => result.ok === true),
+    ok: results.length > 0 && results.every((result) => result.ok === true || result.skipped === true),
     action: `${operation}-l0`,
     transport: "direct-sub2api-isolated-user-key",
     servicesStarted: false,
     scope: scopeName,
     platform: scope.platform,
     model,
-    attempted: results.length,
+    attempted: results.filter((result) => !result.skipped).length,
+    skipped: results.filter((result) => result.skipped === true).length,
     succeeded: results.filter((result) => result.ok === true).length,
     failed: results.filter((result) => result.ok === false).length,
     durationMs: results.reduce((total, result) => total + Number(result.elapsedMs ?? 0), 0),

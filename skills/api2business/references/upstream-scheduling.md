@@ -467,15 +467,17 @@
     `operations.upstreamSchedulingV2.scopes.<scope>.idleProbeModels`；未声明时才使用
     `sub2api.idleProbe.platformModels`。作用域候选按新到旧排列，后续元素就是允许的
     有界降级候选；只列一个模型时不存在下一候选，不能假定代码知道业务降级顺序。
-    Codex 默认按 `gpt-6.1-sol`、
-    以 owning YAML 的 `platformModels.openai` 顺序为准，首选 `gpt-6.1-sol`；Grok 使用自己的模型目录。
+    Codex 以 owning YAML 的 `platformModels.openai` 顺序为准，首选 `gpt-6.1-sol`；Grok 使用自己的模型目录。
     白名单必须按新到旧排列；OpenCode Go 按 `deepseek-v4.1-flash`、`glm-5.3`、`glm-5.2`、
     `kimi-k3`、`hy3`；CommandCode 按 `deepseek/deepseek-v4.1-flash`、`gpt-6.1-sol`、
     `gpt-6-sol`、`deepseek/deepseek-v4-pro`。Gemini 当前按 `gemini-4-argon`、`gemini-4-hydrogen`、
     `gemini-3.8-flash`、`gemini-3.1-pro-preview` 的优先顺序探活，不能把 `gemini-2.5-*`
     放在前面。账号存在 `model_mapping` 时，按白名单顺序选择第一个映射命中，不能按 jsonb
-    键的原始顺序取第一个；没有任何映射，或映射存在但白名单全部不命中时，回退到该平台
-    白名单的首个模型。不能因为首选模型不匹配就跳过账号，也不能临时写入映射。
+    键的原始顺序取第一个。未配置映射时沿用默认模型；显式空映射按无匹配处理。
+    映射非空时只探交集。无交集的账号在周期轮次限额前排除，不计入覆盖缺口。
+    指定账号的轮次用 `modelSkippedAccountIds` 列出跳过项，初始化单列 `probeSkippedCount`。
+    手动指定模型不在已配置映射中也跳过。跳过不发请求，不计为成功、失败或绑定异常。
+    不临时改映射。
     同一账号按白名单顺序保存有限个已映射候选；只有首选模型返回 `400`/`404` 或
     HTTP 200 空答案时，才尝试下一个候选。`429`、认证失败、超时、路由失败和 `5xx`
     不消耗后续候选；结果必须保留 `modelAttempts`，不能用最后一次尝试覆盖前面的错误。

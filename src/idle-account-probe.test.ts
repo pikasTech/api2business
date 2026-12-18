@@ -52,6 +52,8 @@ test("idle probe selects only normal schedulable API-key accounts", async () => 
   expect(idleProbeCandidatesSql).toContain("insufficient_balance");
   expect(idleProbeCandidatesSql).toContain("upstream_error_detail");
   expect(idleProbeCandidatesSql).toContain("$7::boolean OR (");
+  expect(idleProbeCandidatesSql).toContain("NOT ta.model_mapping_configured");
+  expect(idleProbeCandidatesSql).toContain("model_mapping_configured");
   const service = new IdleAccountProbeService(config, reads([{
     account_id: 369, account_name: "upstream plus 0.05", platform: "openai", priority: 300,
     account_status: "active", schedulable: true, temp_unschedulable_until: null,
@@ -68,17 +70,47 @@ test("idle probe selects only normal schedulable API-key accounts", async () => 
   }]);
 });
 
+test("explicit model mappings skip accounts with no probe-model intersection", async () => {
+  const probeCalls: number[] = [];
+  const isolation = {
+    get: () => { throw new Error("model mismatch must skip before binding lookup"); },
+    ensure: async () => { throw new Error("model mismatch must not repair bindings"); },
+    ensureMonitorBalance: async () => { throw new Error("model mismatch must not check probe balance"); },
+    probe: async (accountId: number) => { probeCalls.push(accountId); return { qualityOk: true, ordinaryLogRecorded: true }; },
+  };
+  const service = new IdleAccountProbeService(config, reads([{
+    account_id: 1664, account_name: "astra-only", platform: "openai", priority: 1,
+    account_status: "active", schedulable: true, group_ids: [51],
+    model_mapping_keys: ["gpt-6.3-astra"], model_mapping_configured: true,
+  }]), {} as never, isolation as never);
+
+  expect(await service.plan([1664], "automatic")).toMatchObject({
+    candidates: [], modelSkippedAccountIds: [1664],
+  });
+  expect(await service.run([1664], 1)).toMatchObject({
+    ok: true, skipped: true, reason: "no-matching-probe-model",
+    attempted: 0, succeeded: 0, failed: 0, planned: 0, ready: 0,
+    modelSkippedAccountIds: [1664], repairFailures: [], unreadyAccountIds: [],
+  });
+  expect(probeCalls).toEqual([]);
+});
+
+test("an absent model mapping retains the configured default, while an empty mapping skips", () => {
+  expect(selectIdleProbeModels([], "gpt-6.1-sol", ["gpt-6.1-sol"], false)).toEqual(["gpt-6.1-sol"]);
+  expect(selectIdleProbeModels([], "gpt-6.1-sol", ["gpt-6.1-sol"], true)).toEqual([]);
+});
+
 test("idle probe prefers gpt-6.1-sol, then Terra, from the account model whitelist", () => {
   expect(selectIdleProbeModel(["gpt-5.6-terra", "gpt-6.1-sol"], "gpt-6.1-sol")).toBe("gpt-6.1-sol");
   expect(selectIdleProbeModel(["gpt-5.6-sol", "gpt-5.5"], "gpt-5.6-terra")).toBe("gpt-5.6-sol");
   expect(selectIdleProbeModel(["gpt-5.6-terra", "gpt-5.6-sol"], "gpt-5.6-terra")).toBe("gpt-5.6-terra");
-  expect(selectIdleProbeModel(["gpt-5.5"], "gpt-5.6-terra")).toBe("gpt-5.6-terra");
+  expect(selectIdleProbeModel(["gpt-5.5"], "gpt-5.6-terra")).toBeNull();
   expect(selectIdleProbeModel([], "gpt-5.6-terra")).toBe("gpt-5.6-terra");
 });
 
 test("idle probe falls back to the platform whitelist instead of an arbitrary JSONB key", () => {
   const preferred = ["gpt-6.1-sol", "gpt-5.6-terra", "gpt-5.6-sol"];
-  expect(selectIdleProbeModel(["zzz-custom", "aaa-custom"], "gpt-6.1-sol", preferred)).toBe("gpt-6.1-sol");
+  expect(selectIdleProbeModel(["zzz-custom", "aaa-custom"], "gpt-6.1-sol", preferred)).toBeNull();
   expect(selectIdleProbeModel(["gpt-5.6-terra", "gpt-6.1-sol"], "gpt-6.1-sol", preferred)).toBe("gpt-6.1-sol");
   expect(selectIdleProbeModel(["G1-CUSTOM", "gpt-5.6-sol"], "gpt-6.1-sol", preferred)).toBe("gpt-5.6-sol");
 });
@@ -90,7 +122,7 @@ test("idle probe keeps the full whitelist order for bounded model fallback", () 
     "gemini-4-argon",
     preferred,
   )).toEqual(["gemini-4-argon", "gemini-4-hydrogen", "gemini-3.8-flash"]);
-  expect(selectIdleProbeModels(["legacy-model"], "gemini-4-argon", preferred)).toEqual(["gemini-4-argon"]);
+  expect(selectIdleProbeModels(["legacy-model"], "gemini-4-argon", preferred)).toEqual([]);
   expect(selectIdleProbeModels([], "gemini-4-argon", preferred)).toEqual(["gemini-4-argon"]);
 });
 
@@ -118,7 +150,7 @@ test("idle probe prefers the newest Gemini alias present in the account mapping"
     ["legacy-gemini"],
     "gemini-4-argon",
     preferred,
-  )).toBe("gemini-4-argon");
+  )).toBeNull();
 });
 
 test("idle probe reconciliation repairs a persisted private group removed by a bulk account update", async () => {
@@ -827,6 +859,20 @@ test("compact cache mode is applied only to the planned candidate and stays visi
   const candidates = (result.results as Array<Record<string, unknown>>);
   expect(candidates.every((item) => item.response
     && typeof item.response === "object")).toBe(true);
+});
+
+test("coverage excludes configured model mismatches from probe gaps", async () => {
+  const service = new IdleAccountProbeService(config, reads([{
+    account_id: 1664, account_name: "astra-only", account_status: "active", schedulable: true,
+    coverage_required: true, model_mapping_keys: ["gpt-6.3-astra"], model_mapping_configured: true,
+    record_count: 0, usage_count: 0, error_count: 0, business_sample_count: 0,
+  }]), null);
+  const coverage = await service.coverage();
+  expect(coverage).toMatchObject({ ok: true, targetCount: 0, missingCount: 0,
+    modelSkippedAccountIds: [1664] });
+  expect((coverage.accounts as Array<Record<string, unknown>>)[0]).toMatchObject({
+    modelSkipped: true, coverageRequired: false, covered: true,
+  });
 });
 
 test("idle probe coverage distinguishes business-traffic samples from probe gaps", async () => {

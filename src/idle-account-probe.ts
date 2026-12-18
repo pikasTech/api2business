@@ -2,6 +2,8 @@ import type { AppConfig } from "./config";
 import type { Sub2ApiReadClient, Sub2ApiReadPriority } from "./sub2api-read-executor";
 import type { Sub2ApiRuntimeService } from "./sub2api-runtime-service";
 import type { MathProbeCacheMode } from "./probe-math";
+import { selectIdleProbeModel, selectIdleProbeModels } from "./idle-probe-models";
+export { selectIdleProbeModel, selectIdleProbeModels } from "./idle-probe-models";
 import type { ProbeIsolationScope, ProbeIsolationService, ProbeMonitorBalance } from "./probe-isolation";
 
 function boundedProbeError(error: unknown): string {
@@ -10,14 +12,19 @@ function boundedProbeError(error: unknown): string {
     .slice(0, 500);
 }
 
+const mappingKeysSql = `ARRAY(SELECT jsonb_object_keys(
+  CASE WHEN jsonb_typeof(a.credentials->'model_mapping') = 'object'
+    THEN a.credentials->'model_mapping' ELSE '{}'::jsonb END))`;
+
 const idleProbeCandidatesSql = `
 WITH target_accounts AS MATERIALIZED (
   SELECT a.id::int AS account_id, a.name AS account_name, a.platform,
+    COALESCE(jsonb_typeof(a.credentials->'model_mapping') = 'object', false) AS model_mapping_configured,
     a.priority::int AS priority, a.status AS account_status, a.schedulable,
     a.rate_limit_reset_at, a.overload_until, a.temp_unschedulable_until,
     COALESCE(array_agg(DISTINCT all_binding.group_id::int ORDER BY all_binding.group_id::int)
       FILTER (WHERE all_binding.group_id IS NOT NULL), '{}') AS group_ids,
-    COALESCE(ARRAY(SELECT jsonb_object_keys(COALESCE(a.credentials->'model_mapping', '{}'::jsonb))), '{}') AS model_mapping_keys
+    ${mappingKeysSql} AS model_mapping_keys
   FROM accounts a
   LEFT JOIN account_groups all_binding ON all_binding.account_id = a.id
   WHERE a.deleted_at IS NULL
@@ -139,7 +146,7 @@ WITH target_accounts AS MATERIALIZED (
 SELECT ta.account_id, ta.account_name, ta.platform, ta.priority,
   ta.account_status, ta.schedulable, ta.rate_limit_reset_at,
   ta.overload_until, ta.temp_unschedulable_until, ta.group_ids,
-  ta.model_mapping_keys,
+  ta.model_mapping_keys, ta.model_mapping_configured,
   COALESCE(sc.available_sample_count, 0)::int AS available_sample_count,
   COALESCE(cb.cache_known_samples, 0)::int AS cache_known_samples,
   COALESCE(cb.cache_hit_samples, 0)::int AS cache_hit_samples,
@@ -151,8 +158,14 @@ LEFT JOIN recent_errors re ON re.account_id = ta.account_id
 LEFT JOIN recent_activity ra ON ra.account_id = ta.account_id
 LEFT JOIN cache_by_account cb ON cb.account_id = ta.account_id
 CROSS JOIN platform_cache pc
-WHERE $6::boolean OR COALESCE(sc.available_sample_count, 0) < 100
-  OR ru.account_id IS NULL OR re.account_id IS NULL
+-- Explicit plans retain mismatches for skip reporting. Filter scheduled rounds before LIMIT.
+WHERE $6::boolean OR (
+  (COALESCE(sc.available_sample_count, 0) < 100 OR ru.account_id IS NULL OR re.account_id IS NULL)
+  AND (NOT ta.model_mapping_configured OR EXISTS (
+    SELECT 1 FROM unnest(ta.model_mapping_keys) AS m(name)
+    WHERE lower(trim(m.name)) IN (SELECT jsonb_array_elements_text($8::jsonb))
+  ))
+)
 ORDER BY COALESCE(ra.latest_at, '-infinity'::timestamptz), ta.account_id
 LIMIT $4
 `;
@@ -171,8 +184,8 @@ export interface IdleProbeCandidate {
   hadRuntimeBlock: boolean;
   availableSampleCount: number;
   groupIds: number[];
-  probeModel?: string | null;
-  probeModels?: string[];
+  probeModel: string;
+  probeModels: string[];
   probeCacheMode?: MathProbeCacheMode;
   probeCacheKnownSamples?: number;
   probeCacheHitSamples?: number;
@@ -200,31 +213,6 @@ export function selectProbeCacheMode(
   return known >= PROBE_COMPACT_CACHE_MIN_KNOWN_SAMPLES ? "compact" : "full";
 }
 
-const defaultProbeModels = ["gpt-6.1-sol", "gpt-5.6-terra", "gpt-5.6-sol"] as const;
-
-export function selectIdleProbeModels(
-  modelNames: unknown,
-  fallbackModel: string,
-  preferredModels: readonly string[] = defaultProbeModels,
-): string[] {
-  const names = Array.isArray(modelNames)
-    ? modelNames.map((value) => String(value).trim()).filter(Boolean)
-    : [];
-  if (names.length === 0) return [fallbackModel];
-  const normalized = new Map(names.map((name) => [name.toLowerCase(), name]));
-  const matches = preferredModels
-    .map((model) => normalized.get(model.toLowerCase()))
-    .filter((model): model is string => model !== undefined);
-  return matches.length > 0 ? [...new Set(matches)] : [fallbackModel];
-}
-
-export function selectIdleProbeModel(
-  modelNames: unknown,
-  fallbackModel: string,
-  preferredModels: readonly string[] = defaultProbeModels,
-): string | null {
-  return selectIdleProbeModels(modelNames, fallbackModel, preferredModels)[0] ?? fallbackModel;
-}
 
 function nextProbeModelMayHelp(response: Record<string, unknown>): boolean {
   const status = Number(response.httpStatus);
@@ -285,7 +273,8 @@ LEFT JOIN monitor_account ON true
 export const idleProbeCoverageSql = `
 WITH target_accounts AS (
   SELECT a.id::int AS account_id, a.name AS account_name, a.status AS account_status,
-    a.schedulable,
+    a.schedulable, ${mappingKeysSql} AS model_mapping_keys,
+    COALESCE(jsonb_typeof(a.credentials->'model_mapping') = 'object', false) AS model_mapping_configured,
     (a.status = 'active' AND COALESCE(a.schedulable, false) = true) AS coverage_required
   FROM accounts a
   WHERE a.deleted_at IS NULL
@@ -335,7 +324,7 @@ WITH target_accounts AS (
   GROUP BY u.account_id
 )
 SELECT t.account_id, t.account_name, t.account_status, t.schedulable,
-  t.coverage_required,
+  t.coverage_required, t.model_mapping_keys, t.model_mapping_configured,
   COALESCE(a.record_count, 0)::int AS record_count,
   COALESCE(a.usage_count, 0)::int AS usage_count,
   COALESCE(a.error_count, 0)::int AS error_count,
@@ -371,10 +360,11 @@ export class IdleAccountProbeService {
     }
     const groupIds = scope?.eligibleGroupIds ?? this.config.sub2api.priorityPlan.eligibleGroupIds;
     const probePlatform = scope?.platform ?? this.config.sub2api.priorityPlan.platform;
-    const defaultProbeModel = scope?.idleProbeModels?.[0] ?? policy.platformModels?.[probePlatform]?.[0] ?? policy.model;
+    const preferredModels = scope?.idleProbeModels ?? policy.platformModels?.[probePlatform] ?? [policy.model];
+    const defaultProbeModel = preferredModels[0] ?? policy.model;
     const candidateLimit = scope?.idleProbeCandidateLimit ?? policy.candidateLimit;
     const result = await this.reads.query<Record<string, unknown>>({
-      key: JSON.stringify(["accounts.idle-probe.plan", scopeName ?? null, explicit, policy.idleSeconds, candidateLimit]),
+      key: JSON.stringify(["accounts.idle-probe.plan", scopeName ?? null, explicit, policy.idleSeconds, candidateLimit, preferredModels]),
       kind: "accounts.idle-probe.plan",
       sql: idleProbeCandidatesSql,
       parameters: [
@@ -385,19 +375,23 @@ export class IdleAccountProbeService {
         explicit.length > 0 ? explicit.join(",") : null,
         explicit.length > 0,
         explicit.length > 0 && !scopeName,
+        JSON.stringify(preferredModels.map((model) => model.toLowerCase())),
       ],
       priority,
       cacheMode: "bypass-cache",
     });
+    const modelSkippedAccountIds: number[] = [];
     const candidates = result.rows
       .filter((row) => explicit.length > 0 || row.account_status === "active" && row.schedulable === true)
-      .map((row) => {
-        const preferredModels = scope?.idleProbeModels ?? policy.platformModels?.[String(row.platform)] ?? [];
+      .flatMap((row) => {
         const probeModels = selectIdleProbeModels(
-          row.model_mapping_keys,
-          preferredModels[0] ?? policy.model,
-          preferredModels,
+          row.model_mapping_keys, defaultProbeModel, preferredModels, row.model_mapping_configured === true || (row.model_mapping_configured == null
+            && Array.isArray(row.model_mapping_keys) && row.model_mapping_keys.length > 0),
         );
+        if (!probeModels[0]) {
+          modelSkippedAccountIds.push(Number(row.account_id));
+          return [];
+        }
         return {
           accountId: Number(row.account_id),
           accountName: String(row.account_name),
@@ -418,7 +412,7 @@ export class IdleAccountProbeService {
             Number(row.cache_hit_samples ?? 0),
             Number(row.platform_cache_hit_samples ?? 0),
           ),
-          probeModel: probeModels[0] ?? null,
+          probeModel: probeModels[0],
           probeModels,
         } satisfies IdleProbeCandidate;
       });
@@ -432,6 +426,7 @@ export class IdleAccountProbeService {
       probeMode: scope?.idleProbeMode ?? 'math',
       candidateLimit,
       candidates,
+      modelSkippedAccountIds,
       rolling24Hours,
       databaseQueries: includeRollingUsage ? 2 : 1,
       queueDurationMs: result.queueDurationMs,
@@ -500,21 +495,30 @@ export class IdleAccountProbeService {
       priority,
       cacheMode: "bypass-cache",
     });
-    const accounts = result.rows.map((row) => ({
-      accountId: Number(row.account_id),
-      accountName: String(row.account_name),
-      status: String(row.account_status ?? "unknown"),
-      schedulable: row.schedulable === true,
-      coverageRequired: row.coverage_required === true,
-      recordCount: Number(row.record_count ?? 0),
-      usageCount: Number(row.usage_count ?? 0),
-      errorCount: Number(row.error_count ?? 0),
-      latestRecordAt: row.latest_record_at ?? null,
-      businessSampleCount: Number(row.business_sample_count ?? 0),
-      businessLatestAt: row.business_latest_at ?? null,
-      trafficSampled: Number(row.business_sample_count ?? 0) > 0,
-      covered: row.coverage_required !== true || Number(row.record_count ?? 0) > 0,
-    }));
+    const policy = this.config.sub2api.idleProbe;
+    const preferredModels = scope?.idleProbeModels ?? policy.platformModels?.[platform] ?? [policy.model];
+    const accounts = result.rows.map((row) => {
+      const modelSkipped = row.coverage_required === true
+        && (row.model_mapping_configured === true || (row.model_mapping_configured == null
+          && Array.isArray(row.model_mapping_keys) && row.model_mapping_keys.length > 0))
+        && !selectIdleProbeModel(row.model_mapping_keys, preferredModels[0] ?? policy.model, preferredModels, true);
+      return {
+        accountId: Number(row.account_id),
+        accountName: String(row.account_name),
+        status: String(row.account_status ?? "unknown"),
+        schedulable: row.schedulable === true,
+        coverageRequired: row.coverage_required === true && !modelSkipped,
+        modelSkipped,
+        recordCount: Number(row.record_count ?? 0),
+        usageCount: Number(row.usage_count ?? 0),
+        errorCount: Number(row.error_count ?? 0),
+        latestRecordAt: row.latest_record_at ?? null,
+        businessSampleCount: Number(row.business_sample_count ?? 0),
+        businessLatestAt: row.business_latest_at ?? null,
+        trafficSampled: Number(row.business_sample_count ?? 0) > 0,
+        covered: row.coverage_required !== true || modelSkipped || Number(row.record_count ?? 0) > 0,
+      };
+    });
     const required = accounts.filter((account) => account.coverageRequired === true);
     const exempt = accounts.filter((account) => account.status === "error");
     const missing = required.filter((account) => account.covered !== true);
@@ -535,6 +539,7 @@ export class IdleAccountProbeService {
       actionableMissingCount: actionableMissing.length,
       actionableMissingAccountIds: actionableMissing.map((account) => account.accountId),
       exemptErrorCount: exempt.length,
+      modelSkippedAccountIds: accounts.filter((a) => a.modelSkipped).map((a) => a.accountId),
       accounts,
       missingAccountIds: missing.map((account) => account.accountId),
       source: "probe-key-attributed-usage-and-error-logs",
@@ -617,6 +622,7 @@ export class IdleAccountProbeService {
       ? { platform: scope.platform, eligibleGroupIds: scope.eligibleGroupIds, bindingGroupIds: [] }
       : undefined;
     const results: Array<Record<string, unknown>> = [];
+    const modelSkippedAccountIds = new Set<number>();
     let planned = 0;
     let ready = 0;
     const repairedAccountIds = new Set<number>();
@@ -626,18 +632,23 @@ export class IdleAccountProbeService {
     let monitorBalance: ProbeMonitorBalance | null = null;
     let monitorBalanceError: string | null = null;
     try {
-      try {
-        monitorBalance = await this.isolation!.ensureMonitorBalance?.() ?? null;
-      } catch (error) {
-        monitorBalanceError = error instanceof Error ? error.message : String(error);
-      }
+      let balanceChecked = false;
       for (let round = 1; round <= rounds; round += 1) {
         if (Date.now() - startedAt >= policy.roundTimeoutSeconds * 1000) {
           results.push({ round, skipped: true, reason: "round-timeout" });
           break;
         }
         const plan = await this.plan(accountIds, "automatic", scopeName);
+        for (const id of plan.modelSkippedAccountIds as number[]) modelSkippedAccountIds.add(id);
         const plannedCandidates = plan.candidates as IdleProbeCandidate[];
+        if (plannedCandidates.length && !balanceChecked) {
+          balanceChecked = true;
+          try {
+            monitorBalance = await this.isolation!.ensureMonitorBalance?.() ?? null;
+          } catch (error) {
+            monitorBalanceError = error instanceof Error ? error.message : String(error);
+          }
+        }
         const eligibleCandidates = plannedCandidates
           .filter((candidate) => candidate.status === "active" && candidate.schedulable === true);
         for (const candidate of eligibleCandidates) {
@@ -676,10 +687,8 @@ export class IdleAccountProbeService {
         }
         // 探活只执行计划中的 active + schedulable 账号，不改变账号运行状态。
         const settled = await Promise.all(candidates.map(async (candidate) => {
-          const probeModels = candidate.probeModels?.length
-            ? candidate.probeModels
-            : [candidate.probeModel ?? defaultProbeModel];
-          let model = probeModels[0] ?? defaultProbeModel;
+          const probeModels = candidate.probeModels;
+          let model = candidate.probeModel;
           let response: Record<string, unknown> | null = null;
           const modelAttempts: Array<Record<string, unknown>> = [];
           try {
@@ -751,7 +760,9 @@ export class IdleAccountProbeService {
       });
       return {
         ok: failed === 0 && repairFailures.length === 0,
-        skipped: false,
+        skipped: planned === 0 && modelSkippedAccountIds.size > 0,
+        ...(planned === 0 && modelSkippedAccountIds.size > 0 ? { reason: "no-matching-probe-model" } : {}),
+        modelSkippedAccountIds: [...modelSkippedAccountIds],
         model: defaultProbeModel,
         rounds,
         attempted: succeeded + failed,

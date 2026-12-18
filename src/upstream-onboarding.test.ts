@@ -161,6 +161,19 @@ test("in-flight skip is visible and never counts as verified probe", async () =>
   });
 });
 
+test("unmatched probe models are reported as skipped without failing onboarding", async () => {
+  const initialized: OnboardingResult = { ok: true, operation: "initialize", targetCount: 1, verifiedCount: 1,
+    failedCount: 0, accounts: [{ accountId: 10, platform: "openai", scope: "codex", automaticProbeEnabled: true,
+      ok: true, convertedApiKeyPolicy: false, templateVerified: true, responsesMode: "force_responses",
+      responsesVerified: true, probeReady: true, groupId: 200 }] };
+  const result = await verifyOnboardingProbes(initialized, {
+    runIdleProbe: async () => ({ ok: true, skipped: true, reason: "no-matching-probe-model",
+      attempted: 0, succeeded: 0, failed: 0, modelSkippedAccountIds: [10] }),
+  }, "operation");
+  expect(result).toMatchObject({ ok: true, status: "ready", probeVerifiedCount: 0,
+    probeSkippedCount: 1, probes: [{ verified: false, skipped: true, reason: "no-matching-probe-model" }] });
+});
+
 test("creation reports model mapping sync failure and keeps onboarding evidence", async () => {
   const initialized: OnboardingResult = { ok: true, operation: "initialize", targetCount: 1, verifiedCount: 1,
     failedCount: 0, accounts: [{ accountId: 10, platform: "openai", scope: "codex", automaticProbeEnabled: true,

@@ -162,21 +162,28 @@ export async function verifyOnboardingProbes(
   initialized: OnboardingResult, operations: Pick<OperationsService, "runIdleProbe">, operationId: string,
 ): Promise<Row> {
   const probes: Row[] = [];
+  let probeVerifiedCount = 0;
+  let probeSkippedCount = 0;
   for (const scope of new Set(initialized.accounts.filter((item) => item.ok && item.scope).map((item) => item.scope!))) {
     const ids = initialized.accounts.filter((item) => item.ok && item.scope === scope).map((item) => item.accountId);
     try {
       const result = await operations.runIdleProbe(ids, 1, { operationId: `${operationId}:${scope}`, triggerType: "manual", scope });
-      probes.push({ scope, accountIds: ids, ...result,
-        verified: result.skipped !== true && Number(result.attempted) === ids.length
-          && Number(result.succeeded) === ids.length && Number(result.failed) === 0 });
+      const skipped = new Set(Array.isArray(result.modelSkippedAccountIds) ? result.modelSkippedAccountIds : []);
+      const skippedCount = ids.filter((id) => skipped.has(id)).length;
+      const expected = ids.length - skippedCount;
+      const complete = (result.skipped !== true || result.reason === "no-matching-probe-model")
+        && result.ok !== false && Number(result.attempted) === expected
+        && Number(result.succeeded) === expected && Number(result.failed) === 0;
+      probeSkippedCount += skippedCount;
+      if (complete) probeVerifiedCount += expected;
+      probes.push({ scope, accountIds: ids, ...result, verified: complete && expected > 0 });
     } catch (error) {
       probes.push({ scope, accountIds: ids, verified: false, error: error instanceof Error ? error.message : String(error) });
     }
   }
-  const verified = new Set(probes.filter((probe) => probe.verified === true).flatMap((probe) => probe.accountIds as number[]));
-  return { ...initialized, ok: initialized.ok && verified.size === initialized.targetCount,
-    status: initialized.ok && verified.size === initialized.targetCount ? "ready" : "partial",
-    probeVerifiedCount: verified.size, probes };
+  const ok = initialized.ok && probeVerifiedCount + probeSkippedCount === initialized.targetCount
+    && probes.every((probe) => probe.verified || (probe.reason === "no-matching-probe-model" && probe.ok === true));
+  return { ...initialized, ok, status: ok ? "ready" : "partial", probeVerifiedCount, probeSkippedCount, probes };
 }
 
 export async function finishUpstreamCreation(
