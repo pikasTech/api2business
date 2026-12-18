@@ -115,8 +115,9 @@ export class LotteryService {
         actualCost: Number(row.actual_cost ?? 0), requests: Number(row.requests ?? 0),
         tokens: Number(row.tokens ?? 0), rechargeCny: Number(row.recharge_cny ?? 0),
       })).filter(({ user }) => !excluded(user));
+      const economics = usageMargin(sourceRows.map(row => row.amounts), unit);
       const rows = sourceRows.map((row, index) => ({
-        economics: usageMargin([row.amounts], unit),
+        economics: usageMargin([row.amounts], unit, economics.matchedRate),
         rank: index + 1, displayName: rankingDisplayName(row.user), actualCost: row.actualCost,
         requests: row.requests, tokens: row.tokens, balanceUsd: row.user.balance, rechargeCny: row.rechargeCny,
       }));
@@ -124,7 +125,7 @@ export class LotteryService {
         this.reads, now, this.config.ranking.timezone, options.trendDays, excluded,
       );
       return {
-        excludeInternal, trend, costError, economics: usageMargin(sourceRows.map(row => row.amounts), unit),
+        excludeInternal, trend, costError, economics,
         rows, activeUsers: rows.length, pageSize: this.config.ranking.displayLimit,
         totals: sourceRows.reduce((totals, row) => ({
           actualCost: totals.actualCost + row.actualCost,

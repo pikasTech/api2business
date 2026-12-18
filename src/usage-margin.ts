@@ -11,7 +11,7 @@ export function usageAmounts(row: Row) {
   };
 }
 
-export function usageMargin(amounts: ReturnType<typeof usageAmounts>[], unit?: number) {
+export function usageMargin(amounts: ReturnType<typeof usageAmounts>[], unit?: number, poolRate?: number | null) {
   const total = amounts.reduce((a, x) => {
     a.billed += x.billed;
     a.missingBilled += x.missingBilled;
@@ -28,11 +28,31 @@ export function usageMargin(amounts: ReturnType<typeof usageAmounts>[], unit?: n
   const matchedProfitCny = matchedRevenueCny === null ? null : matchedRevenueCny - total.knownCost;
   const matchedMargin = matchedProfitCny !== null && matchedRevenueCny && matchedRevenueCny > 0
     ? matchedProfitCny / matchedRevenueCny : null;
+  const matchedRate = total.matchedBilled > 0 && !total.missingBilled
+    ? total.knownCost / total.matchedBilled : null;
+  let estimatedCostCny: number | null = 0;
+  let pooledRecords = 0;
+  for (const x of amounts) {
+    if (x.missingBilled) {
+      estimatedCostCny = null;
+      break;
+    }
+    if (x.records === x.matched) continue;
+    const personal = x.matchedBilled > 0;
+    const rate = personal ? x.knownCost / x.matchedBilled : poolRate ?? matchedRate;
+    if (rate === null) {
+      estimatedCostCny = null;
+      break;
+    }
+    if (!personal) pooledRecords += x.records - x.matched;
+    estimatedCostCny += Math.max(0, x.billed - x.matchedBilled) * rate;
+  }
+  const costCny = estimatedCostCny === null ? null : total.knownCost + estimatedCostCny;
+  const profitCny = revenueCny === null || costCny === null ? null : revenueCny - costCny;
+  const margin = profitCny !== null && revenueCny && revenueCny > 0 ? profitCny / revenueCny : null;
   return {
     balanceUnitCny: unit ?? null, revenueCny, knownCostCny, matchedRevenueCny, matchedProfitCny, matchedMargin,
     records: total.records, missingRecords: total.records - total.matched, complete,
-    costCny: complete ? knownCostCny : null,
-    profitCny: complete ? matchedProfitCny : null,
-    margin: complete ? matchedMargin : null,
+    matchedRate, estimatedCostCny, pooledRecords, costCny, profitCny, margin,
   };
 }

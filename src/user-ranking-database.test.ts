@@ -32,6 +32,13 @@ test("margin values actual debit once and divides aggregate profit by aggregate 
   expect(usageMargin([],0.25).margin).toBeNull();
   const gap = usageAmounts({actual_cost:8,usage_records:1,matched_records:0});
   expect(usageMargin([b,gap],0.25)).toMatchObject({revenueCny:5,knownCostCny:0.8,matchedRevenueCny:3,
-    matchedProfitCny:2.2,missingRecords:1,costCny:null,margin:null,profitCny:null});
+    matchedProfitCny:2.2,missingRecords:1,pooledRecords:1});
+  const pool = usageMargin([b,gap],0.25);
+  expect(pool.costCny).toBeCloseTo(0.8 * 20 / 12);
+  expect(usageMargin([gap],0.25,pool.matchedRate).costCny).toBeCloseTo(0.8 * 8 / 12);
+  expect(usageMargin([gap],0.25).profitCny).toBeNull();
+  const partial = {...b, billed:15, records:3};
+  expect(usageMargin([a,partial],0.25).costCny).toBeCloseTo(2.2);
+  expect(usageMargin([partial],0.25).profitCny).toBeCloseTo(2.75);
   expect(usageMargin([gap],0.25).knownCostCny).toBeNull();
 });

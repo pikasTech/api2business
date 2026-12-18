@@ -94,9 +94,14 @@ test("ranking distinguishes losses from unknown margins and refreshes all amount
   expect(view.node("#profit-note").textContent).toContain("缺少 1 笔");
   expect(view.node("#ranking-body").innerHTML).toContain("缺 1 笔");
   expect(view.node("#profit-rate").textContent).toBe("—");
-  Object.assign(economics,{matchedRevenueCny:0.5,knownCostCny:0.25,matchedProfitCny:0.25,matchedMargin:0.5});
+  Object.assign(economics,{records:100,costCny:0.5,profitCny:0.5,margin:0.5});
   view.renderRanking(data);
   expect(view.node("#profit-rate").textContent).toBe("50%");
-  expect(view.node("#profit-title").textContent).toContain("仅已匹配");
-  expect(view.node("#profit-revenue").textContent).toBe("0.5");
+  expect(view.node("#profit-title").textContent).toBe("用量毛利");
+  expect(view.node("#profit-revenue").textContent).toBe("1");
+  expect(view.node("#ranking-body").innerHTML).toContain("按个人比例估算");
+  expect(view.node("#ranking-body").innerHTML).toContain("50%");
+  economics.records = 99;
+  view.renderRanking(data);
+  expect(view.node("#profit-title").textContent).toContain("不足 99%");
 });

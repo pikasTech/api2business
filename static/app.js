@@ -234,26 +234,26 @@ function marginPercent(value) { return Number.isFinite(value) ? number(value * 1
 function profitTone(value) { return value < 0 ? 'profit-negative' : value > 0 ? 'profit-positive' : '' }
 
 function marginCells(e) {
-  const gap = e?.missingRecords ? `缺 ${number(e.missingRecords)} 笔` : '—'
+  const source = e?.pooledRecords ? '按整体比例估算' : '按个人比例估算'
+  const gap = e?.missingRecords ? `<br><small class="margin-gap">缺 ${number(e.missingRecords)} 笔 · ${e.costCny == null ? '无法估算' : source}</small>` : ''
   const tone = profitTone(e?.profitCny)
   return `<td class="ranking-number">${marginMoney(e?.revenueCny)}</td>
-    <td class="ranking-number">${e?.complete ? marginMoney(e.costCny) : gap}</td>
+    <td class="ranking-number">${marginMoney(e?.costCny)}${gap}</td>
     <td class="ranking-number ${tone}">${marginMoney(e?.profitCny)}</td>
     <td class="ranking-number ${tone}">${marginPercent(e?.margin)}</td>`
 }
 
 function renderMargin(e, error) {
-  const partial = e?.missingRecords > 0
-  const profit = partial ? e.matchedProfitCny : e?.profitCny
-  $('#profit-title').textContent = partial ? '用量毛利 · 仅已匹配记录' : '用量毛利'
-  $('#profit-revenue').textContent = marginMoney(partial ? e.matchedRevenueCny : e?.revenueCny)
-  $('#profit-cost').textContent = marginMoney(partial ? e.knownCostCny : e?.costCny)
-  $('#profit-value').textContent = marginMoney(profit)
-  $('#profit-rate').textContent = marginPercent(partial ? e.matchedMargin : e?.margin)
-  for (const id of ['#profit-value', '#profit-rate']) $(id).setAttribute('class', profitTone(profit))
-  $('#profit-coverage').textContent = e ? `成本已匹配 ${number(e.records - e.missingRecords)} / ${number(e.records)} 笔` : '等待成本数据'
+  const coverage = e?.records ? (e.records - e.missingRecords) / e.records : 1
+  $('#profit-title').textContent = coverage < 0.99 ? '用量毛利 · 成本覆盖不足 99%' : '用量毛利'
+  $('#profit-revenue').textContent = marginMoney(e?.revenueCny)
+  $('#profit-cost').textContent = marginMoney(e?.costCny)
+  $('#profit-value').textContent = marginMoney(e?.profitCny)
+  $('#profit-rate').textContent = marginPercent(e?.margin)
+  for (const id of ['#profit-value', '#profit-rate']) $(id).setAttribute('class', profitTone(e?.profitCny))
+  $('#profit-coverage').textContent = e ? `成本已匹配 ${number(e.records - e.missingRecords)} / ${number(e.records)} 笔 · ${number(coverage * 100, 2)}%` : '等待成本数据'
   const note = [error, e?.balanceUnitCny ? `按每 1 美元扣费余额折合 ¥${e.balanceUnitCny} 计算，未扣支付手续费和运维费用。` : '折算价不可用。']
-  if (partial) note.push(`全部折算收入 ${marginMoney(e.revenueCny)}。缺少 ${number(e.missingRecords)} 笔成本，这些记录的收入和成本均未计入上方指标。`)
+  if (e?.missingRecords) note.unshift(`缺少 ${number(e.missingRecords)} 笔成本，${e.costCny == null ? '无法估算。' : '已按扣费比例估算并计入毛利。'}`)
   $('#profit-note').textContent = note.filter(Boolean).join(' ')
 }
 
@@ -394,7 +394,7 @@ async function loadRanking(automatic = false, refresh = false) {
       && Array.isArray(value.ranking.rows) && Array.isArray(value.ranking.trend?.points)
     if (!complete(data) && !refresh) data = await requestJson(url, { refresh: true }, 60000)
     if (!complete(data)) throw new Error('用户用量响应缺少完整汇总或每日曲线')
-    if (!refresh && !data.ranking?.economics) data = await requestJson(url, { refresh: true }, 60000)
+    if (!refresh && data.ranking?.economics?.estimatedCostCny === undefined) data = await requestJson(url, { refresh: true }, 60000)
     renderRanking(data)
   }
   catch (error) { $('#ranking-state').textContent = `刷新失败：${error instanceof Error ? error.message : String(error)}`; throw error }
