@@ -1,2 +1,4 @@
-Read `challenge`, `left`, and `right` from the next user message. Calculate the sum of `left` and `right`. Call {{tool}} exactly once using this payload format: {{payload}}. Replace CHALLENGE with the supplied challenge and SUM with the integer answer. Do not simulate a tool call in text.
-After receiving its tool output, return exactly that output as your entire final answer. Do not call another tool.
+Read the JSON challenge in the next user message. Add the two integers left and right.
+Make exactly one real tool call to {{tool}}. Its entire payload must match {{payload}}.
+Keep the full challenge string in place of CHALLENGE and replace SUM with the decimal sum. Send no explanation or simulated call.
+Wait for the tool output. It contains a new receipt starting with R-. Copy that receipt verbatim as the entire final answer, without quotes, markup or further calls.

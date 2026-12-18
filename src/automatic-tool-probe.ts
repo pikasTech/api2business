@@ -16,7 +16,7 @@ export async function runAutomaticToolProbe(accountId: number, groupId: number, 
   const last = requests.at(-1);
   const ordinaryLogRecorded = requests.length > 0 && requests.every((request) => !!(request.clientRequestId || request.requestId))
     && last?.stage === result.stage && (last?.httpStatus ?? 0) >= 200 && (last?.httpStatus ?? 0) < 300
-    && result.reason !== 'transport_error' && result.reason !== 'timeout';
+    && !['transport_error', 'timeout', 'stream_timeout', 'stream_disconnected', 'sse_idle_timeout'].includes(result.reason);
   const end = Date.now();
   return { ...result, accountId, groupId, model, requestKind: 'single-tool', transport, requests, cacheMode: 'full',
     startedAt: new Date(started).toISOString(), completedAt: new Date(end).toISOString(), durationMs: end - started,

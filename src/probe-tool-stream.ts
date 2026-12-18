@@ -4,7 +4,7 @@ export class ToolProbeError extends Error {
   constructor(reason: string, readonly implicatedNames: string[] = []) { super(reason); }
 }
 
-export async function readProbeBody(response: Response): Promise<string> {
+async function* readChunks(response: Response) {
   if (!response.ok) {
     await response.body?.cancel();
     throw new ToolProbeError(`http_${response.status}`);
@@ -12,7 +12,7 @@ export async function readProbeBody(response: Response): Promise<string> {
   if (!response.body) throw new ToolProbeError('missing_response_body');
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
-  let body = "";
+
   let bytes = 0;
   try {
     while (true) {
@@ -23,32 +23,59 @@ export async function readProbeBody(response: Response): Promise<string> {
         await reader.cancel();
         throw new ToolProbeError("response_too_large");
       }
-      body += decoder.decode(chunk.value, { stream: true });
+      yield decoder.decode(chunk.value, { stream: true });
     }
   } finally {
+    void reader.cancel().catch(() => {});
     reader.releaseLock();
   }
-  body += decoder.decode();
+  yield decoder.decode();
+}
+
+export async function readProbeBody(response: Response): Promise<string> {
+  let body = "";
+  for await (const chunk of readChunks(response)) body += chunk;
   return body;
 }
 
+async function* eventBlocks(response: Response) {
+  let pending = "";
+  try {
+    for await (const chunk of readChunks(response)) {
+      const blocks = (pending + chunk).split(/\r?\n\r?\n/u);
+      pending = blocks.pop()!;
+      yield* blocks;
+    }
+  } catch (error) {
+    if (error instanceof ToolProbeError) throw error;
+    throw new ToolProbeError(error instanceof Error && /Timeout|Abort/u.test(error.name)
+      ? "stream_timeout" : "stream_disconnected");
+  }
+}
+
 export async function readToolTurn(response: Response, onUsage?: (usage: unknown) => void): Promise<Item[]> {
-  const body = await readProbeBody(response);
   const items: Item[] = [];
   let terminal: Item[] | undefined;
-  for (const block of body.split(/\r?\n\r?\n/u)) {
+  for await (const block of eventBlocks(response)) {
     const data = block.split(/\r?\n/u).filter((line) => line.startsWith("data:"))
       .map((line) => line.slice(5).trimStart()).join("\n");
-    if (!data || data === "[DONE]") continue;
+    if (!data) continue;
+    if (data === "[DONE]") break;
     let event;
     try { event = JSON.parse(data); } catch { throw new ToolProbeError("invalid_stream"); }
-    if (terminal || !event || typeof event.type !== "string") throw new ToolProbeError("invalid_stream");
-    if (["response.failed", "response.incomplete", "error"].includes(event.type)) throw new ToolProbeError("stream_failed");
+    if (!event || typeof event.type !== "string") throw new ToolProbeError("invalid_stream");
+    if (event.type === "response.incomplete") throw new ToolProbeError("stream_incomplete");
+    if (event.type === "response.failed" || event.type === "error") {
+      const message = event.response?.error?.message ?? event.error?.message ?? event.message;
+      throw new ToolProbeError(typeof message === "string" && /idle timeout waiting for SSE/i.test(message)
+        ? "sse_idle_timeout" : "stream_failed");
+    }
     if (event.type === "response.output_item.done") items.push(event.item);
     if (event.type === "response.completed") {
       if (event.response?.status !== "completed" || !Array.isArray(event.response.output)) throw new ToolProbeError("invalid_terminal");
       terminal = event.response.output;
       onUsage?.(event.response.usage);
+      break;
     }
   }
   if (!terminal) throw new ToolProbeError("missing_terminal");
