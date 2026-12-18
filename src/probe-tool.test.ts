@@ -96,3 +96,30 @@ test("stream must complete, identity must agree with done events", async () => {
   const done = 'data: {"type":"response.output_item.done","item":{"type":"function_call"}}\n\n';
   await expect(readToolTurn(new Response(done + await complete([{ type: "custom_tool_call" }]).text()))).rejects.toThrow("stream_item_mismatch");
 });
+
+test("a framed completion ends a turn without waiting for socket EOF", async () => {
+  let cancelled = false;
+  const wire = (await complete([]).text()).replaceAll("\n", "\r\n");
+  const response = new Response(new ReadableStream({
+    start(controller) {
+      for (const byte of new TextEncoder().encode(wire)) controller.enqueue(Uint8Array.of(byte));
+    },
+    cancel() { cancelled = true; },
+  }));
+  expect(await readToolTurn(response)).toEqual([]);
+  expect(cancelled).toBeTrue();
+});
+
+test("timeout evidence, incomplete and transport failure stay distinct", async () => {
+  for (const [event, reason] of [
+    [{ type: "error", message: "stream disconnected before completion: idle timeout waiting for SSE" }, "sse_idle_timeout"],
+    [{ type: "response.incomplete" }, "stream_incomplete"],
+    [{ type: "response.failed" }, "stream_failed"],
+  ] as const) {
+    await expect(readToolTurn(new Response("data: " + JSON.stringify(event) + "\n\n"))).rejects.toThrow(reason);
+  }
+  for (const name of ["TimeoutError", "NetworkError"]) {
+    const response = new Response(new ReadableStream({ start(c) { c.error(new DOMException("", name)); } }));
+    await expect(readToolTurn(response)).rejects.toThrow(name === "TimeoutError" ? "stream_timeout" : "stream_disconnected");
+  }
+});
