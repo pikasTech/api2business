@@ -95,16 +95,27 @@ export class LotteryService {
       const end = local.plus({ days: 1 }).startOf("day").toUTC().toISO()!;
       const todayStart = local.startOf("day").toUTC().toISO()!;
       const unit = this.config.ranking.balanceUnitCny;
-      let rates: Record<string, unknown>[] = [];
+      type RateEvent = Record<string, unknown> & { account_id: string | number; at: string | Date };
+      let rates: RateEvent[] = [];
       let costError = this.costStore ? null : "成本历史未接入";
       if (this.costStore) {
         try {
           const days = Math.max(this.config.ranking.windowDays, options.trendDays ?? 1);
           let until = now.toISOString();
+          let anchors = new Set<string>();
           for (let offset = 0; offset < days; offset += 7) {
             const span = Math.min(days, offset + 7);
             const since = local.minus({ days: span - 1 }).startOf("day").toUTC().toISO()!;
-            const batch = await this.costStore.observedCostRates(since, until);
+            const batch: RateEvent[] = await this.costStore.observedCostRates(since, until);
+            // An older segment cannot supply evidence missing in the newer one.
+            if (offset > 0) {
+              const accounts = new Set(batch.map(row => String(row.account_id)));
+              for (const id of accounts) {
+                if (!anchors.has(id)) rates.push({account_id: id, at: until, rate_cny: null, wallet_rate_cny: null});
+              }
+            }
+            anchors = new Set(batch.filter(row => new Date(row.at).getTime() === Date.parse(since))
+              .map(row => String(row.account_id)));
             rates = batch.concat(rates);
             until = since;
           }

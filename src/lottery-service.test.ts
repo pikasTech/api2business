@@ -98,3 +98,20 @@ test("a failed older rate segment preserves the recent margin and today's snapsh
   expect(result.costError).toContain("保留近期");
   expect(result.trend?.points.at(-1)?.profitCny).toBeCloseTo(0.6);
 });
+
+test("older cost intervals end at a missing recent anchor", async () => {
+  const config = loadConfig("config/api2business.example.yaml");
+  const starts: string[] = [];
+  const rates = { observedCostRates: async (since: string) => {
+    starts.push(since);
+    return starts.length === 2 ? [{account_id:7, at:since, rate_cny:0.2}] : [];
+  }};
+  const reads = {query: async ({parameters}: {parameters:unknown[]}) => {
+    expect(JSON.parse(String(parameters[2]))).toContainEqual({
+      account_id:"7",at:starts[0],rate_cny:null,wallet_rate_cny:null,
+    });
+    return {rows:[]};
+  }};
+  const service = new LotteryService(config, {} as LotteryStore, {} as Sub2ApiClient, reads as never, rates as never);
+  await service.ranking(new Date("2026-10-18T11:00:00Z"), {trendDays:30});
+});
