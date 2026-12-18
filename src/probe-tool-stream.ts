@@ -4,9 +4,16 @@ export class ToolProbeError extends Error {
   constructor(reason: string, readonly implicatedNames: string[] = []) { super(reason); }
 }
 
+function cancelProbeStream(stream: ReadableStream | ReadableStreamDefaultReader, status: number) {
+  void stream.cancel().catch((error) => {
+    console.error(JSON.stringify({ component: "probe-tool-stream", action: "cancel", status,
+      errorType: error instanceof Error ? error.name : "unknown", valuesPrinted: false }));
+  });
+}
+
 async function* readChunks(response: Response) {
   if (!response.ok) {
-    await response.body?.cancel();
+    if (response.body) cancelProbeStream(response.body, response.status);
     throw new ToolProbeError(`http_${response.status}`);
   }
   if (!response.body) throw new ToolProbeError('missing_response_body');
@@ -20,13 +27,12 @@ async function* readChunks(response: Response) {
       if (chunk.done) break;
       bytes += chunk.value.byteLength;
       if (bytes > 1024 * 1024) {
-        await reader.cancel();
         throw new ToolProbeError("response_too_large");
       }
       yield decoder.decode(chunk.value, { stream: true });
     }
   } finally {
-    void reader.cancel().catch(() => {});
+    cancelProbeStream(reader, response.status);
     reader.releaseLock();
   }
   yield decoder.decode();

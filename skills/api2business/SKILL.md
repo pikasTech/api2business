@@ -232,10 +232,11 @@ bun skills/api2business/scripts/api2business-cli.ts --config config/api2business
   通过原生 worker 执行一次指定作用域的手动优先级调整；作用域的
   `scoreRead`、`planRead`、`planWrite`、`priorityAutomation`、`idleProbe` 和
   `upstreamWrite` 只认 owning YAML；Codex、Claude、Grok、DeepSeek、Gemini 使用同一套平等作用域接口。
+  跟踪自动探活、漏测和扣分先用 `accounts idle-probe review`，见[单域复盘清单](references/upstream-scheduling.md#自动探活复盘清单)。
   自动探活的首次启用、换题和跨域验收走[自动选题与验收清单](references/upstream-scheduling.md#自动空闲探活选题)。
   V2 是唯一调度运行面；旧全局页面、工作流、写入 API、CLI 命令和
   配置字段已经删除，配置加载会拒绝这些退役字段，禁止兼容复活。
-- 两小时巡检按[巡检最短操作](references/observability.md#最短操作)合并五域和额度核对。
+- 两小时巡检按[巡检最短操作](references/observability.md#最短操作)合并本轮作用域和额度核对。
   仅原工作流未终态、读取失败或证据不足时用 `upstreams status --summary --json` 追原 ID。
 - 仅需单域下钻时用
   `upstream-scheduling-v2 snapshot --scope <scope> --summary --over-api <absolute-http(s)-URL>`

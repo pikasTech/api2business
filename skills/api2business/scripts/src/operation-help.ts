@@ -303,11 +303,17 @@ export function quotaMonitorSampleHelp(): Record<string, unknown> {
   };
 }
 
-const idleProbeActions = ["plan", "history", "verify", "coverage", "reconcile", "run"] as const;
+const idleProbeActions = ["review", "plan", "history", "verify", "coverage", "reconcile", "run"] as const;
 
 export function idleProbeHelp(action?: string): Record<string, unknown> {
   const selected = action && idleProbeActions.includes(action as typeof idleProbeActions[number]) ? action : null;
   if (action && !selected && action !== "--help") throw new Error(`unknown accounts idle-probe action ${action}`);
+  if (selected === "review") return {
+    ok: true, command: "accounts idle-probe review",
+    usage: `${entry} accounts idle-probe review --scope <scope> [--window-minutes N] --over-api <absolute-http(s)-URL> [--json]`,
+    behavior: "只读汇总单域自动轮次，按开始时间取最近 1 至 1440 分钟，默认 30 分钟。评分和优先级取当前快照。",
+    verification: "证据缺失或快照陈旧、残缺时退出非零。账号答错、请求失败和漏测见 reasons、issues 和 missing。",
+  };
   if (selected === 'verify') return { ok: true, command: 'accounts idle-probe verify',
     usage: `${entry} --config <owning-YAML> accounts idle-probe verify --scope <scope,...> --since <ISO-with-timezone> --over-api <absolute-http(s)-URL> [--json]`,
     behavior: '按作用域只读核对切换后最新自动轮次。不发探针、不调整优先级。', verification: '以终态、实际题型和 HTTP 证据判定生效；账号答错仍显示失败原因。任一作用域证据不足退出非零。' };
@@ -332,7 +338,7 @@ export function idleProbeHelp(action?: string): Record<string, unknown> {
     options["--accounts"] = "可选；正整数账号 ID、逗号列表或范围；省略表示该作用域全部候选账号";
   }
   if (selected === "history" || selected === null) options["--page"] = "可选；正整数页码，省略为 1";
-  if (selected === "coverage" || selected === null) options["--window-minutes"] = "可选；正整数覆盖窗口，省略为 20 分钟；生产核对同时查看 24 小时窗口";
+  if (selected === "coverage" || selected === null) options["--window-minutes"] = "可选；窗口为 1 到 1440 分钟，coverage 默认 20 分钟，review 默认 30 分钟；生产核对同时查看 24 小时窗口";
   if (selected === "run" || selected === null) options["--rounds"] = "可选；1 到 10 的整数，省略为 1";
   if (selected === "reconcile" || selected === "run" || selected === null) options["--confirm"] = "写入确认；省略时只返回预览并设置 mutation=false";
   const usageAction = selected ?? idleProbeActions.join('|');

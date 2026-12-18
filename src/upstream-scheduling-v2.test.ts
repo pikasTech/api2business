@@ -32,7 +32,7 @@ function fixture(usageRows: unknown[] = [{
     accountName: "codex-a",
     platform: "openai",
     accountType: "apikey",
-    groupIds: [2, 3],
+    groupIds: [2, 3, 727],
     groupNames: ["codex"],
     score: 92,
     grade: "A",
@@ -107,7 +107,7 @@ function fixture(usageRows: unknown[] = [{
         ? ({ ok: true, platform: "opencode-free", groupIds: [697], score: 82, grade: "C" })
       : platform === "grok"
         ? ({ ok: true, platform: "grok", groupIds: [62], score: 86, grade: "B" })
-        : ({ ok: true, platform: "codex", groupIds: [2, 3], score: 91, grade: "A" }),
+        : ({ ok: true, platform: "codex", groupIds: [2, 3, 727], score: 91, grade: "A" }),
     poolQualityErrors: async () => ({ ok: true, total: 0, rows: [] }),
     priorityHistory: async () => ({ ok: true, records: [] }),
     getPriorityAutomation: async () => ({ ok: true, automation: { enabled: false } }),

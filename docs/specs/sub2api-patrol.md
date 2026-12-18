@@ -51,7 +51,7 @@ bun scripts/cli.ts messages sources
 ```
 
 采集后立即用下列命令记进度，交付后再记一次。替换摘要和证据，写明 report.id、
-report.window、五域、缺口、额度 workflowId、邮件 job、实收、处置和下一步，分开记录交付与事故。
+report.window、本轮各域、缺口、额度 workflowId、邮件 job、实收、处置和下一步，分开记录交付与事故。
 写入成功直接复用回执中的检查点 ID，不再 list 验证，只有回执缺失才查原看板。
 
 ```bash
@@ -177,7 +177,7 @@ UltraFast 等报错集中的通道。没有充分证据时写明不改理由，�
 - 分开核对 report.sub2api 的排除 Luna 口径与 report.api2business 的管理接口 SLO、样本和覆盖，
   排除语音、探活和内部请求。allSub2api 是全平台归因，不能套到排除口径。
   按各 SLO.status 判定，coverage.complete=false 时即使零失败也不能宣称达标。
-  五域按 scope 关联四表和 details，核对池分、承流、可用账号、priority 与 previousAutomaticAt。
+  本轮各域按 scope 关联四表和 details，核对池分、承流、可用账号、priority 与 previousAutomaticAt。
   查看 cache.state、details 各域的 failedSources、pool.sampleStale。完整性与新鲜度分开判定。
   complete 但 stale 时标出缓存年龄，单凭此状态不循环补查，不能声明已刷新。
   UltraFast 单列用量、成本、首字延迟及可用供应商，缺独立样本就标缺，不挪用 OpenAI 汇总。
@@ -186,7 +186,7 @@ UltraFast 等报错集中的通道。没有充分证据时写明不改理由，�
 - 低分、陈旧、无样本、自动调度失败先区分供给、调度和证据不足。
   排查健康候选误筛、评分过期、优先级生效、容量和冷却。单个上游波动交调度器。
   需实际修复才按 skills/api2business/references/upstream-scheduling.md 对应小节
-  自愈、回读和五域复验，无自然流量保持待观察。
+  自愈、回读和本轮各域复验，无自然流量保持待观察。
   低成功率、模板漏配和切号配置优化按“用户错误驱动的切号模板与配置优化”章节执行。
 - 核对钱包新鲜度、冲突、滚动消耗和近期需求。用完整 results.reserves.advice 和
   recharge.review 按 walletKey 合并，别用只给三条的 --summary 写两表。

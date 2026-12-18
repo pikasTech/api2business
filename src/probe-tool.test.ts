@@ -123,3 +123,21 @@ test("timeout evidence, incomplete and transport failure stay distinct", async (
     await expect(readToolTurn(response)).rejects.toThrow(name === "TimeoutError" ? "stream_timeout" : "stream_disconnected");
   }
 });
+
+test("failed stream cleanup preserves HTTP reason and reports only safe diagnostics", async () => {
+  const { readProbeBody } = await import("./probe-tool-stream");
+  const response = new Response(new ReadableStream({
+    cancel() { throw new Error("private upstream body"); },
+  }), { status: 503 });
+  const errors: string[] = [];
+  const original = console.error;
+  try {
+    console.error = (message) => errors.push(message);
+    await expect(readProbeBody(response)).rejects.toThrow("http_503");
+    await Bun.sleep(0);
+  } finally {
+    console.error = original;
+  }
+  expect(errors.join()).toContain("probe-tool-stream");
+  expect(errors.join()).not.toContain("private upstream body");
+});

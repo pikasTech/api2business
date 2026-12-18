@@ -63,10 +63,8 @@ bun skills/api2business/scripts/api2business-cli.ts accounts tool-probe --scope 
 bun skills/api2business/scripts/api2business-cli.ts accounts tool-probe --scope codex --accounts 62 --model gpt-6.1-sol --mode codex-candy --json
 ```
 
-题目数字参考[公开糖果题](https://github.com/haowang02/codex-candy-eval/blob/55905f38b5e20ef73eae6796f4eda7857fe26dbc/codex_candy_eval.py#L19-L29)。
-每次只换挑战编号和回执。首轮必须用一次自定义工具提交编号和答案 21，
-工具输入只解析、不执行。首轮答错即止，第二轮只接受本次回执。
-只记录本次命令结果，不写自动探活历史。真实请求仍产生网关用量。
+[糖果题规则与评分](upstream-scheduling.md#codex-糖果题轮转和扣分)适用于自动轮次。
+手动试验复用判题规则，只记录本次命令结果，不写自动探活历史。真实请求仍产生网关用量。
 
 普通 JSON 函数题用 `--mode function`。两种工具题的判据见
 [手动工具探针](upstream-scheduling.md#手动工具探针)。

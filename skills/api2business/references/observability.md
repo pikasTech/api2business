@@ -20,11 +20,8 @@
 ## 最短操作
 
 - [巡检执行与交付](../../../docs/specs/operational-observability.md#自动巡检执行与交付)
-  使用 `observability patrol --scope codex,ultrafast,claude,grok,deepseek --start ISO --end ISO --over-api https://api2business.hwpod.com --json`。
-  从返回值取 `report.id`，核对 `report.window`、`snapshots`、`probeCosts` 和 `errors`。
-  用 `observability followup --id UUID --scope codex,ultrafast,claude,grok,deepseek --over-api https://api2business.hwpod.com --json` 补查。
-  已有本轮批次时附 `--workflow-id ID`，仅读取一次原额度工作流，见 `results.workflow`。
-  自动任务使用 [固定命令](../../../docs/specs/sub2api-patrol.md#新全巡首批) 的 `--brief --json`。
+  的作用域与命令见[首批](../../../docs/specs/sub2api-patrol.md#新全巡首批)和[补查](../../../docs/specs/sub2api-patrol.md#额度和补查)。
+  复用 report.id 和 report.window。仅追踪单域自动探活时，直接走[自动探活复盘清单](upstream-scheduling.md#自动探活复盘清单)。
   对象列表用 `columns` 和 `rows` 表示，空列表保留 `[]`，没有可读值用 null。
   `snapshots` 下按 scope 关联 summary、pool、priority、cache，缺自动轮时没有对应 priority 行。
   `details` 以域名为键，保留失败来源、账号样本、省略数、探活与停滞现状。

@@ -38,6 +38,7 @@ import { parseAccountIdSelector } from "../../../../src/account-batch-economics"
 import { runBoundedProcess } from "../../../../src/bounded-process";
 import { readSecret } from "../../../../src/secrets";
 import { runAccountProbeL0 } from "./account-probe-l0";
+import { probeReview } from "./probe-review";
 import { printProbeVerification, verifyIdleProbes } from "./verify-idle-probes";
 import { balanceNumber } from "../../../../static/balance-format.js";
 import { BugTeamClient } from "./bugteam-client";
@@ -453,6 +454,7 @@ function help(): Record<string, unknown> {
       "accounts oauth-runtime [--profile codex|grok] [--over-api <absolute-http(s)-URL>]",
       "accounts oauth-runtime-sample --over-api <absolute-http(s)-URL>",
       "accounts idle-probe plan [--accounts <id-or-range,...>] [--scope <configured-scope>] --over-api <absolute-http(s)-URL>",
+      "accounts idle-probe review --scope <scope> [--window-minutes N] --over-api <absolute-http(s)-URL>",
       "accounts idle-probe verify --scope <scope,...> --since <ISO> --over-api <absolute-http(s)-URL>",
       "accounts idle-probe history [--scope <configured-scope>] [--page N] --over-api <absolute-http(s)-URL>",
       "accounts idle-probe coverage [--scope <configured-scope>] [--window-minutes N] --over-api <absolute-http(s)-URL>",
@@ -1488,6 +1490,7 @@ async function remote(parsed: Parsed, config: ReturnType<typeof loadConfig>, tar
   if (group === "accounts" && action === "idle-probe") {
     const verb = parsed.command[2];
     const accountIds = parsed.accounts ? parseAccountIdSelector(parsed.accounts) : [];
+    if (verb === "review") return probeReview(client, parsed.scope, parsed.windowMinutes ?? 30);
     if (verb === 'verify') return verifyIdleProbes(client, config, parsed.scope, parsed.since);
     if (verb === "plan") return await client.idleProbePlan(accountIds, parsed.scope);
     if (verb === "history") return await client.idleProbeHistory(parsed.page ?? 1, parsed.scope);
@@ -1517,7 +1520,7 @@ async function remote(parsed: Parsed, config: ReturnType<typeof loadConfig>, tar
       };
       return await client.idleProbeRun(accountIds, rounds, parsed.scope);
     }
-    throw new Error("accounts idle-probe requires plan, history, verify, coverage, reconcile, or run");
+    throw new Error("accounts idle-probe requires plan, history, review, verify, coverage, reconcile, or run");
   }
   if (group === "accounts" && action === "delete") {
     if (!parsed.accounts) throw new Error("accounts delete requires --accounts");
@@ -1911,6 +1914,7 @@ export async function runCli(args: string[]): Promise<void> {
     const nativeReadCommand = (
       parsed.command[0] === "gateway" ||
       parsed.command.join(' ') === 'accounts idle-probe verify' ||
+      parsed.command.join(' ') === 'accounts idle-probe review' ||
       parsed.command.join(" ") === "scores rank"
       || parsed.command[0] === "upstream-scheduling-v2"
       || parsed.command[0] === "observability"
@@ -1946,7 +1950,7 @@ export async function runCli(args: string[]): Promise<void> {
     const result = target.mode === "embedded" ? await embedded(parsed, config, target) : await remote(parsed, config, target);
     const routedResult = target.mode === "http" ? bindRuntimeCommands(result, target.baseUrl) : result;
     const output: Record<string, unknown> = { target: targetId, canonicalUrl: target.mode === "http" ? target.baseUrl : null, transport: target.mode === "embedded" ? "local-dispatcher" : "http", ...routedResult as Record<string, unknown> };
-    if (["observability followup", "observability patrol", "accounts idle-probe verify", "upstream-scheduling-v2 verify", "upstreams template"].includes(summaryCommand) && output.ok === false) process.exitCode = 1;
+    if (["observability followup", "observability patrol", "accounts idle-probe review", "accounts idle-probe verify", "upstream-scheduling-v2 verify", "upstreams template"].includes(summaryCommand) && output.ok === false) process.exitCode = 1;
     if (parsed.json && ["observability patrol","observability followup"].includes(summaryCommand)) console.log(parsed.brief?formatPatrolBrief(output):JSON.stringify(output));
     else if (parsed.command.join(" ") === "scores rank") emitScoreRanking(output, parsed.json, parsed.summary);
     else if (parsed.command.join(' ') === 'accounts idle-probe verify' && !parsed.json) printProbeVerification(output);

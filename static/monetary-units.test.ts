@@ -6,6 +6,20 @@ import { buildSupplierQualityAssets } from "./upstream-quality-assets.js";
 import { sampleTimeDisplay } from "./sample-time.js";
 import { sortTableRows } from "./table-sort.js";
 
+const markup = await Bun.file(new URL("./upstream-scheduling-v2.html", import.meta.url)).text();
+const headers = markup.split('id="v2-account-table"')[1].split('</thead>')[0];
+function column(key: string) {
+  const index = [...headers.matchAll(/<th\b[^>]*>/g)].findIndex(m => m[0].includes('data-sort-key="' + key + '"'));
+  if (index < 0) throw new Error("Missing score column " + key);
+  return index + 1;
+}
+
+test("score and priority lead the account table, followed by identity and probe results", () => {
+  expect(["score", "priority", "accountName", "candy"].map(column)).toEqual([1, 2, 3, 4]);
+  const width = [...headers.matchAll(/<th\b/g)].length;
+  expect(markup).toContain('id="v2-account-body"><tr><td colspan="' + width + '"');
+});
+
 async function renderer() {
   const source = await Bun.file(new URL("./upstream-scheduling-v2.js", import.meta.url)).text();
   const nodes = new Map<string, { textContent: string; innerHTML: string; disabled: boolean }>();
@@ -51,10 +65,10 @@ test("V2 renders converted CNY balances while output and hourly usage remain USD
     usage: { apiAmountUsd: 42, costRateCnyPerApiUsd: 0.2 } }];
   view.renderAccounts();
   const cells = view.node("#v2-account-body").innerHTML.split("<td");
-  expect(cells[5]).toContain("¥70.00");
-  expect(cells[5]).not.toContain("$10.000");
-  expect(cells[6]).toContain("¥0.2000/API 美元");
-  expect(cells[7]).toContain("$42.000");
+  expect(cells[column("balance")]).toContain("¥70.00");
+  expect(cells[column("balance")]).not.toContain("$10.000");
+  expect(cells[column("cost")]).toContain("¥0.2000/API 美元");
+  expect(cells[column("output")]).toContain("$42.000");
 });
 
 test("V2 preserves converted CNY debt precision and distinguishes zero from missing money", async () => {
@@ -66,7 +80,7 @@ test("V2 preserves converted CNY debt precision and distinguishes zero from miss
   }));
   view.renderAccounts();
   const rows = view.node("#v2-account-body").innerHTML.split("<tr>").slice(1);
-  const cells = rows.map((row: string) => row.split("<td")[5]);
+  const cells = rows.map((row: string) => row.split("<td")[column("balance")]);
   expect(cells[0]).toContain("¥-0.000028");
   expect(cells[0]).not.toContain("¥-0.00<");
   expect(cells[1]).toContain("¥0.00");
@@ -90,7 +104,7 @@ test("V2 sorts by converted balances and keeps missing valuation distinct from r
   const html = view.node("#v2-account-body").innerHTML;
   expect(html.indexOf("higher-cny-value")).toBeLessThan(html.indexOf("higher-raw-usd"));
   expect(html.indexOf("higher-raw-usd")).toBeLessThan(html.indexOf("missing-valuation"));
-  const missingBalance = html.split("<tr>")[3].split("<td")[5];
+  const missingBalance = html.split("<tr>")[3].split("<td")[column("balance")];
   expect(missingBalance).toContain("—");
   expect(missingBalance).not.toContain("1,000");
   expect(view.accountSortValue(view.state.accounts[0], "balance")).toBe(10);
