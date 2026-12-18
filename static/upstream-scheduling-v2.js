@@ -1,3 +1,4 @@
+import { decimal, fullTime } from './format.js'
 import { renderDonut, poolParticipationColors } from './score-visuals.js'
 import { buildSupplierQualityAssets } from './upstream-quality-assets.js?v=signed-balance-v1'
 import { balanceNumber } from './balance-format.js?v=signed-balance-v1'
@@ -27,11 +28,11 @@ function externalUpstreamUrl(row) {
   }
   return null
 }
-function number(value, digits = 0) { const parsed = Number(value); return Number.isFinite(parsed) ? parsed.toLocaleString('zh-CN', { maximumFractionDigits: digits, minimumFractionDigits: digits }) : '—' }
+function number(value, digits = 0) { const parsed = Number(value); return Number.isFinite(parsed) ? decimal(digits).format(parsed) : '—' }
 function percent(value, digits = 1) { const parsed = Number(value); return Number.isFinite(parsed) ? `${(parsed * 100).toFixed(digits)}%` : '—' }
 function cny(value) { return value == null ? '—' : `¥${balanceNumber(value, 2)}` }
 function usd(value) { return value == null ? '—' : `$${balanceNumber(value, 3)}` }
-function time(value) { if (!value) return '—'; const date = new Date(value); return Number.isFinite(date.getTime()) ? date.toLocaleString('zh-CN', { hour12: false }) : '—' }
+function time(value) { if (!value) return '—'; const date = new Date(value); return Number.isFinite(date.getTime()) ? fullTime(date) : '—' }
 function age(seconds) { const value = Number(seconds); if (!Number.isFinite(value) || value < 0) return '—'; if (value < 60) return `${Math.round(value)} 秒`; if (value < 3600) return `${Math.round(value / 60)} 分钟`; return `${number(value / 3600, 1)} 小时` }
 function scopeLabel(scope) { return scope === 'ultrafast' ? 'UltraFast' : scope === 'claude' ? 'Claude' : scope === 'codex' ? 'Codex' : scope === 'grok' ? 'Grok' : scope === 'deepseek' ? 'DeepSeek' : String(scope ?? '') }
 function enabledScope(scope) { return state.scopes.find((item) => item.enabled && item.name === scope)?.name ?? null }
@@ -81,6 +82,7 @@ function scheduleAutoRefresh() {
   renderRefreshCountdown()
   state.refreshCountdownTimer = setInterval(renderRefreshCountdown, 1000)
   state.refreshTimer = setTimeout(async () => {
+    if (document.hidden) return scheduleAutoRefresh()
     state.refreshDueAt = null
     renderRefreshCountdown()
     await loadScope(true)

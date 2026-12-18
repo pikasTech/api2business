@@ -1,3 +1,4 @@
+import { decimal, time, escapeHtml } from './format.js'
 import { quotaAccountAvailable, quotaAvailabilityTotals } from './quota-availability.js?v=signed-balance-v1'
 import { balanceNumber } from './balance-format.js?v=signed-balance-v1'
 import { bindHistoryChartTooltip, finiteChartValue, historyChartMarkup } from './history-chart.js?v=signed-balance-v1'
@@ -7,44 +8,32 @@ import { bindTableSortHeaders, sortTableRows, updateTableSortHeaders } from './t
 const page = document.body.dataset.page
 export const $ = (selector) => document.querySelector(selector)
 
-export function escapeHtml(value) {
-  const node = document.createElement('span')
-  node.textContent = String(value ?? '')
-  return node.innerHTML
-}
+export { time, escapeHtml }
 
 export function number(value, digits = 0) {
   if (value === null || value === undefined || Number.isNaN(Number(value))) return '—'
-  return Number(value).toLocaleString('zh-CN', { maximumFractionDigits: digits, minimumFractionDigits: digits })
+  return decimal(digits).format(Number(value))
 }
 export function duration(value) { return Number.isFinite(Number(value)) ? `${number(Number(value) / 1000, 1)}s` : '—' }
 
 export function usd(value, digits = 3) {
   const numeric = Number(value)
   if (value === null || value === undefined || !Number.isFinite(numeric)) return '<span class="usd-value is-empty">—</span>'
-  const formatter = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: digits, minimumFractionDigits: digits })
-  const parts = formatter.formatToParts(numeric)
-  const whole = parts.filter(({ type }) => ['minusSign', 'plusSign', 'integer', 'group'].includes(type)).map(({ value: part }) => part).join('')
-  const point = parts.find(({ type }) => type === 'decimal')?.value ?? '.'
-  const fraction = parts.find(({ type }) => type === 'fraction')?.value ?? ''.padEnd(digits, '0')
-  const label = `$${formatter.format(numeric)}`
+  const formatted = decimal(digits).format(numeric)
+  const [whole, fraction = ''] = formatted.split('.')
+  const point = '.'
+  const label = '$' + formatted
   return `<span class="usd-value" aria-label="${escapeHtml(label)}"><span class="usd-symbol" aria-hidden="true">$</span><span class="usd-whole" aria-hidden="true">${escapeHtml(whole)}</span><span class="usd-point" aria-hidden="true">${escapeHtml(point)}</span><span class="usd-fraction" aria-hidden="true">${escapeHtml(fraction)}</span></span>`
 }
 
+const compactFormat = new Intl.NumberFormat('zh-CN', { notation: 'compact', maximumFractionDigits: 2 })
 export function compact(value) {
   if (value === null || value === undefined) return '—'
-  return new Intl.NumberFormat('zh-CN', { notation: 'compact', maximumFractionDigits: 2 }).format(Number(value))
+  return compactFormat.format(Number(value))
 }
 
 export function percent(value) {
   return value === null || value === undefined ? '—' : `${number(Number(value) * 100, 1)}%`
-}
-
-export function time(value) {
-  if (!value) return '—'
-  return new Intl.DateTimeFormat('zh-CN', {
-    timeZone: 'Asia/Shanghai', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
-  }).format(new Date(value))
 }
 
 export async function requestJson(url, options = {}, timeoutMs = 20000) {
@@ -313,12 +302,16 @@ function renderRanking(data) {
 }
 
 let rankingTrendResizeObserver = null
+let rankingWidth = 0
+let selectedDate = null
+const rankingWindows = new Map()
 
 function renderRankingTrend(ranking) {
   const { trend } = ranking
   const points = trend.points.map((point) => ({ ...point, sampledAt: `${point.date}T12:00:00Z` }))
   const chart = $('#ranking-trend-chart')
   const chartWidth = Math.max(220, chart.parentElement.clientWidth)
+  rankingWidth = chartWidth
   const mobile = chartWidth < 540
   const chartHeight = mobile ? 196 : 244
   const plotLeft = mobile ? 46 : 72
@@ -326,7 +319,7 @@ function renderRankingTrend(ranking) {
   chart.setAttribute('viewBox', `0 0 ${chartWidth} ${chartHeight}`)
   if (!rankingTrendResizeObserver) {
     rankingTrendResizeObserver = new ResizeObserver(() => {
-      if (rankingSnapshot?.trend) renderRankingTrend(rankingSnapshot)
+      if (rankingSnapshot?.trend && Math.max(220, chart.parentElement.clientWidth) !== rankingWidth) renderRankingTrend(rankingSnapshot)
     })
     rankingTrendResizeObserver.observe(chart.parentElement)
   }
@@ -352,7 +345,8 @@ function renderRankingTrend(ranking) {
   }
   const columns = chart.querySelectorAll?.('.chart-hover-column')
   let selected = -1
-  const show = i => {
+  const show = (i, explicit = true) => {
+    if (explicit) selectedDate = points[i].date
     if (selected === i) return
     columns?.[selected]?.classList.remove('selected')
     selected = i
@@ -370,10 +364,18 @@ function renderRankingTrend(ranking) {
     chart.setAttribute('aria-valuetext', `${p.date} 收入 ${marginMoney(p.revenueCny)} 毛利 ${marginMoney(p.profitCny)} 自用成本 ${marginMoney(p.selfCostCny)}`)
   }
   chart.setAttribute('aria-valuemax', String(last))
-  chart.onpointerdown = chart.onpointermove = event => {
+  const pick = event => {
     const bounds = chart.getBoundingClientRect()
     const px = (event.clientX - bounds.left) * chartWidth / bounds.width
     show(Math.max(0, Math.min(last, Math.round((px - plotLeft) * last / (plotRight - plotLeft)))))
+  }
+  chart.onpointerdown = event => {
+    if (event.isPrimary === false) return
+    chart.setPointerCapture?.(event.pointerId)
+    pick(event)
+  }
+  chart.onpointermove = event => {
+    if (event.buttons === 1 && chart.hasPointerCapture?.(event.pointerId)) pick(event)
   }
   chart.onkeydown = event => {
     const index = { ArrowLeft: selected - 1, ArrowRight: selected + 1, Home: 0, End: last }[event.key]
@@ -381,7 +383,9 @@ function renderRankingTrend(ranking) {
     event.preventDefault()
     show(Math.max(0, Math.min(last, index)))
   }
-  show(last)
+  const index = points.findIndex(point => point.date === selectedDate)
+  if (index < 0) selectedDate = null
+  show(index < 0 ? last : index, false)
   $('#ranking-trend-state').textContent = `最近 ${trend.days} 天 · ${trend.startDate} 至 ${trend.endDate} · ${trend.timezone} · 今日尚未结束 · 自用不计入收入和毛利 · 列表${ranking.excludeInternal ? '已排除内部测试账号' : '包含内部测试账号'}`
 }
 
@@ -391,7 +395,7 @@ function syncRankingFilters() {
 }
 
 async function changeRankingFilters(days, excludeInternal) {
-  if (rankingLoading) return
+  if (rankingLoading || (days === rankingTrendDays && excludeInternal === rankingExcludeInternal)) return
   const previous = { days: rankingTrendDays, excludeInternal: rankingExcludeInternal }
   rankingTrendDays = days
   rankingExcludeInternal = excludeInternal
@@ -399,10 +403,8 @@ async function changeRankingFilters(days, excludeInternal) {
   const previousState = state.textContent
   state.textContent = `正在加载最近 ${days} 天，暂时保留上次曲线…`
   try {
-    await loadRanking(false, true)
+    await loadRanking(false, false, true)
     syncRankingFilters()
-    rankingPageNumber = 1
-    renderRankingRows()
   } catch (error) {
     state.textContent = `切换失败，${error instanceof Error ? error.message : String(error)} · ${previousState}`
     rankingTrendDays = previous.days
@@ -438,25 +440,27 @@ function scheduleRankingRefresh() {
   renderRankingRefreshCountdown()
   rankingRefreshCountdownTimer = setInterval(renderRankingRefreshCountdown, 1000)
   rankingRefreshTimer = setTimeout(async () => {
+    if (document.hidden) return scheduleRankingRefresh()
     try { await loadRanking(true, true) } catch { $('#ranking-refresh-countdown').textContent = '刷新失败，等待下次重试' }
     scheduleRankingRefresh()
   }, interval * 1000)
 }
 
-async function rankingResponse(url, days, refresh) {
+async function rankingResponse(url, days, refresh, automatic) {
+  const today = trend => new Intl.DateTimeFormat('sv-SE', { timeZone: trend.timezone }).format(new Date())
   const valid = value => typeof value?.ranking?.activeUsers === 'number'
     && Array.isArray(value.ranking.rows) && Array.isArray(value.ranking.trend?.points)
     && value.ranking.trend.days === days && value.ranking.trend.points.length === days
     && value.ranking.trend.points.every(point => point?.profitCny !== undefined && point.selfCostCny !== undefined)
   if (!refresh) {
     try {
-      const cached = await requestJson(url, { refresh: false }, 60000)
-      if (valid(cached)) return cached
+      const cached = rankingWindows.get(url) ?? await requestJson(url, { refresh: false }, 60000)
+      if (valid(cached) && cached.ranking.trend.endDate === today(cached.ranking.trend)) return cached
     } catch (error) {
       if (!(error instanceof Error) || error.message !== '缓存尚未刷新') throw error
     }
   }
-  const fresh = await requestJson(url, { refresh: true }, 60000)
+  const fresh = await requestJson(url, { refresh: true, headers: automatic ? { 'x-ranking-incremental': '1' } : {} }, 60000)
   if (!valid(fresh)) throw new Error(`用户用量响应缺少汇总或完整的 ${days} 天毛利曲线`)
   return fresh
 }
@@ -467,7 +471,7 @@ async function refreshRankingPage(refresh) {
   finally { scheduleRankingRefresh() }
 }
 
-async function loadRanking(automatic = false, refresh = false) {
+async function loadRanking(automatic = false, refresh = false, resetPage = false) {
   if (rankingLoading) return
   rankingLoading = true
   const button = $('#ranking-refresh')
@@ -476,7 +480,19 @@ async function loadRanking(automatic = false, refresh = false) {
   $('#ranking-state').textContent = automatic ? '自动刷新中，正在排队读取…' : refresh ? '正在刷新用户用量…' : '正在读取用户用量缓存…'
   try {
     const url = `/api/ranking?days=${rankingTrendDays}&excludeInternal=${rankingExcludeInternal}`
-    const data = await rankingResponse(url, rankingTrendDays, refresh)
+    const data = await rankingResponse(url, rankingTrendDays, refresh, automatic)
+    // A cached window can predate a newer sample on the other tab.
+    const current = rankingSnapshot
+    const next = data.ranking
+    if (!refresh && current?.trend && current.excludeInternal === next.excludeInternal
+        && current.trend.endDate === next.trend.endDate && !current.costError && !next.costError
+        && Date.parse(current.queryCompletedAt) > Date.parse(next.queryCompletedAt)) {
+      const trend = { ...next.trend, points: [...next.trend.points.slice(0, -1), current.trend.points.at(-1)] }
+      data.ranking = { ...current, trend }
+    }
+    if (refresh && !automatic) rankingWindows.clear()
+    if (!data.ranking.costError) rankingWindows.set(url, data)
+    if (resetPage) rankingPageNumber = 1
     renderRanking(data)
   }
   catch (error) { $('#ranking-state').textContent = `刷新失败：${error instanceof Error ? error.message : String(error)}`; throw error }
@@ -738,7 +754,7 @@ async function quotaMonitorPage() {
     $('#quota-monitor-refresh')?.addEventListener('click', runQuotaRefresh)
     $('#quota-monitor-sample')?.addEventListener('click', runQuotaSample)
     const interval = $('#quota-monitor-refresh-interval')
-    const scheduleAutoRefresh = () => { if (quotaMonitorAutoTimer) clearTimeout(quotaMonitorAutoTimer); const seconds = Math.max(10, Number(interval?.value ?? 30)); quotaMonitorAutoTimer = setTimeout(async () => { await runQuotaRefresh(); scheduleAutoRefresh() }, seconds * 1000) }
+    const scheduleAutoRefresh = () => { if (quotaMonitorAutoTimer) clearTimeout(quotaMonitorAutoTimer); const seconds = Math.max(10, Number(interval?.value ?? 30)); quotaMonitorAutoTimer = setTimeout(async () => { if (!document.hidden) await runQuotaRefresh(); scheduleAutoRefresh() }, seconds * 1000) }
     interval?.addEventListener('change', scheduleAutoRefresh); scheduleAutoRefresh()
   }
   const state = $('#quota-monitor-state'); if (state && !quotaMonitorLoading) state.textContent = '正在读取已有额度缓存…'
@@ -889,6 +905,11 @@ function signed(value) {
 }
 
 function renderOperations(ledger, audits) {
+  renderCash(ledger)
+  renderAudits(audits)
+}
+
+function renderCash(ledger) {
   $('#ops-income').textContent = cny(ledger.summary.incomeCny)
   $('#ops-expense').textContent = cny(ledger.summary.expenseCny)
   $('#ops-profit').textContent = cny(ledger.summary.grossProfitCny)
@@ -912,6 +933,9 @@ function renderOperations(ledger, audits) {
     })
     await loadOperations({ refresh: true })
   }))
+}
+
+function renderAudits(audits) {
   $('#audit-body').innerHTML = audits.records?.length ? audits.records.map((row) => `<tr>
     <td>${time(row.created_at)}</td><td>${escapeHtml(row.action)}</td><td>${escapeHtml(row.status)}</td>
     <td>${escapeHtml(row.operator)}</td><td><code>${escapeHtml(JSON.stringify(row.input_summary))}</code></td>
@@ -954,15 +978,25 @@ async function loadOperations({ showCached = false, refresh = false } = {}) {
 
 export function usdText(value, digits = 2) {
   const numeric = Number(value)
-  return Number.isFinite(numeric) ? `$${numeric.toLocaleString('zh-CN', { maximumFractionDigits: digits, minimumFractionDigits: digits })}` : '—'
+  return Number.isFinite(numeric) ? `$${decimal(digits).format(numeric)}` : '—'
 }
 
 async function operationsPage() {
   $('#cash-date').value = operatingDay()
-  $('#cash-prev').addEventListener('click', async () => { cashPage -= 1; await loadOperations({ refresh: true }) })
-  $('#cash-next').addEventListener('click', async () => { cashPage += 1; await loadOperations({ refresh: true }) })
-  $('#audit-prev').addEventListener('click', async () => { auditPage -= 1; await loadOperations({ refresh: true }) })
-  $('#audit-next').addEventListener('click', async () => { auditPage += 1; await loadOperations({ refresh: true }) })
+  for (const kind of ['cash', 'audit']) {
+    const cash = kind === 'cash'
+    let generation = 0
+    for (const [button, delta] of [['prev', -1], ['next', 1]]) {
+      $('#' + kind + '-' + button).addEventListener('click', async () => {
+        const current = ++generation
+        const page = (cash ? cashPage : auditPage) + delta
+        const data = await requestJson(`/api/operations/${cash ? 'ledger' : 'audits'}?page=${page}`, { refresh: true })
+        if (current !== generation) return
+        if (cash) { cashPage = page; renderCash(data) }
+        else { auditPage = page; renderAudits(data) }
+      })
+    }
+  }
   $('#cash-form').addEventListener('submit', async (event) => {
     event.preventDefault()
     await requestJson('/api/operations/cash', { method: 'POST', body: JSON.stringify({

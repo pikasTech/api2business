@@ -10,7 +10,7 @@ export async function collectUserUsageTrend(
   reads: Sub2ApiReadClient,
   now: Date,
   timezone: string,
-  days: 7 | 30,
+  days: 1 | 7 | 30,
   excluded: (user: Sub2ApiUser) => boolean,
   rates: Record<string, unknown>[] = [],
   unit?: number,
@@ -24,13 +24,13 @@ export async function collectUserUsageTrend(
     key: JSON.stringify(["users.usage-trend", parameters[0], parameters[1], timezone]),
     kind: "users.usage-trend",
     sql: `${pricedUsageSql}
-      SELECT to_char(l.created_at AT TIME ZONE $4, 'YYYY-MM-DD') AS date,
+      SELECT to_char((l.created_at AT TIME ZONE $4)::date, 'YYYY-MM-DD') AS date,
       u.id, u.username, u.email, u.role, u.status, ${usageAggregatesSql}
       FROM priced l JOIN users u ON u.id = l.user_id
       WHERE u.deleted_at IS NULL
         AND u.email <> 'monitor-user@sub2api.platform-infra.local'
         AND u.email NOT LIKE 'api2business-probe-%@sub2api.platform-infra.local'
-      GROUP BY date, u.id ORDER BY date, u.id`,
+      GROUP BY (l.created_at AT TIME ZONE $4)::date, u.id`,
     parameters,
     priority: "manual",
     cacheMode: "bypass-cache",
@@ -67,3 +67,5 @@ export async function collectUserUsageTrend(
     }),
     queryCompletedAt: result.queryCompletedAt, databaseQueries: result.cached ? 0 : 1 };
 }
+
+export type UsageTrend = Awaited<ReturnType<typeof collectUserUsageTrend>>;

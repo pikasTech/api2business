@@ -121,6 +121,7 @@ test("an explicit refresh writes the cache and returns that cache", async () => 
   });
   let release!: () => void;
   const gate = new Promise<void>((resolve) => { release = resolve; });
+  let readbacks = 0;
   let refreshes = 0;
   const inflight = new Map();
   const pending = refreshThenReadApiCache(
@@ -131,7 +132,7 @@ test("an explicit refresh writes the cache and returns that cache", async () => 
       await gate;
       return Response.json({ ok: true, ranking: { queryCompletedAt: "2026-09-23T03:40:00.000Z" } });
     },
-    async (key) => stored.get(key) ?? null,
+    async (key) => { readbacks++; return stored.get(key) ?? null; },
     async (key, status, headers, body) => {
       stored.set(key, { status, headers, body, cached_at: "2026-09-23T03:40:00.000Z" });
     },
@@ -143,12 +144,13 @@ test("an explicit refresh writes the cache and returns that cache", async () => 
       refreshes += 1;
       return Response.json({ ok: true, ranking: { queryCompletedAt: "other" } });
     },
-    async (key) => stored.get(key) ?? null,
+    async (key) => { readbacks++; return stored.get(key) ?? null; },
     async () => { throw new Error("second refresh must wait for the first write"); },
   );
   release();
   const [first, second] = await Promise.all([pending, joined]);
   expect(refreshes).toBe(1);
+  expect(readbacks).toBe(1);
   expect(first.headers.get("x-api2business-cache")).toBe("refreshed");
   expect(await first.text()).toContain("2026-09-23T03:40:00.000Z");
   expect(await second.text()).toContain("2026-09-23T03:40:00.000Z");

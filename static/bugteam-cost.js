@@ -1,3 +1,4 @@
+import { decimal, time } from './format.js'
 import { bindHistoryChartTooltip, historyChartMarkup } from './history-chart.js'
 
 const $ = (selector) => document.querySelector(selector)
@@ -12,14 +13,7 @@ let sampleRunning = false
 function number(value, digits = 2) {
   const numeric = Number(value)
   if (value === null || value === undefined || !Number.isFinite(numeric)) return '—'
-  return numeric.toLocaleString('zh-CN', { minimumFractionDigits: digits, maximumFractionDigits: digits })
-}
-
-function time(value) {
-  if (!value) return '—'
-  return new Intl.DateTimeFormat('zh-CN', {
-    timeZone: 'Asia/Shanghai', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
-  }).format(new Date(value))
+  return decimal(digits).format(numeric)
 }
 
 function escapeHtml(value) {
@@ -236,6 +230,11 @@ async function submitPurchase(event) {
   }
 }
 
+function autoLoad() {
+  if (document.hidden) refreshTimer = setTimeout(autoLoad, 60000)
+  else void load()
+}
+
 async function load() {
   const button = $('#bugteam-refresh')
   button.classList.add('is-loading')
@@ -248,7 +247,7 @@ async function load() {
   } finally {
     button.classList.remove('is-loading')
     clearTimeout(refreshTimer)
-    refreshTimer = setTimeout(load, 60000)
+    refreshTimer = setTimeout(autoLoad, 60000)
   }
 }
 

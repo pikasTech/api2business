@@ -1,3 +1,4 @@
+const collator = new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base' })
 function missing(value) {
   return value === null || value === undefined || value === '' || (typeof value === 'number' && !Number.isFinite(value))
 }
@@ -10,18 +11,18 @@ export function compareTableValues(left, right) {
     const rightNumber = Number(right)
     if (Number.isFinite(leftNumber) && Number.isFinite(rightNumber)) return leftNumber - rightNumber
   }
-  return String(left).localeCompare(String(right), 'zh-CN', { numeric: true, sensitivity: 'base' })
+  return collator.compare(String(left), String(right))
 }
 
 export function sortTableRows(rows, sort, read, tieBreak = () => 0) {
   const direction = sort?.direction === 'asc' ? 1 : -1
-  return rows.slice().sort((left, right) => {
-    const leftValue = read(left, sort?.key)
-    const rightValue = read(right, sort?.key)
+  return rows.map(row => ({row, value: read(row, sort?.key)})).sort((
+    {row:left, value:leftValue}, {row:right, value:rightValue},
+  ) => {
     const result = compareTableValues(leftValue, rightValue)
     if (missing(leftValue) || missing(rightValue)) return result === 0 ? tieBreak(left, right) : result
     return result === 0 ? tieBreak(left, right) : result * direction
-  })
+  }).map(item => item.row)
 }
 
 export function updateTableSortHeaders(root, sort) {

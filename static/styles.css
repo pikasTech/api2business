@@ -1276,6 +1276,7 @@ body[data-page="upstream-scheduling-v2"] .score-head-actions .icon-command { min
 #trend-profit { color:var(--signal); }
 #trend-detail { color:var(--muted); font:12px/1.6 var(--sans); margin-top:12px; }
 .ranking-trend-figure .chart-profit { stroke:var(--signal); }
+#ranking-trend-chart .chart-hover-column:not(.selected) line { opacity:0; }
 .ranking-trend-figure .chart-hover-column.selected line { opacity:.6; }
 .ranking-trend-figure foreignObject, .ranking-trend-figure .chart-cap-label { display:none; }
 #ranking-trend-chart { height:auto; min-height:0; touch-action:pan-y pinch-zoom; cursor:crosshair; }

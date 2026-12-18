@@ -70,7 +70,7 @@ export function isApiResponseCacheable(request: Request): boolean {
 }
 
 type ApiCacheRefreshResult =
-  | { ok: true }
+  | { ok: true; cached: ApiCacheRow | null }
   | { ok: false; status: number; headers: Record<string, string>; body: string };
 
 type ApiCacheRow = {
@@ -128,12 +128,13 @@ export async function refreshThenReadApiCache(
       const body = await response.text();
       if (!response.ok) return { ok: false as const, status: response.status, headers, body };
       await write(key, response.status, headers, body);
-      return { ok: true as const };
+      return { ok: true as const, cached: await read(key) };
     })();
     inflight.set(key, job);
-    void job.finally(() => {
+    const cleanup = () => {
       if (inflight.get(key) === job) inflight.delete(key);
-    });
+    };
+    void job.then(cleanup, cleanup);
   }
   const result = await job;
   if (!result.ok) {
@@ -142,7 +143,7 @@ export async function refreshThenReadApiCache(
       headers: { ...result.headers, "cache-control": "no-store" },
     });
   }
-  const cached = await read(key);
+  const cached = result.cached;
   if (!cached) return json({ ok: false, error: "服务暂时不可用，请稍后重试" }, 503);
   return responseFromApiCache(cached, "refreshed");
 }
@@ -292,7 +293,7 @@ export function createHandler(
 ): (request: Request) => Promise<Response> {
   const cacheKey = (request: Request) => {
     const url = new URL(request.url);
-    const policy = url.pathname === "/api/ranking" ? JSON.stringify(config.ranking) : "";
+    const policy = url.pathname === "/api/ranking" ? JSON.stringify([config.ranking, config.lottery?.eligibility]) : "";
     return createHash("sha256").update(`${request.method} ${url.pathname}${url.search}${policy}`).digest("hex");
   };
   const cacheRefreshes = new Map<string, Promise<ApiCacheRefreshResult>>();
@@ -331,6 +332,7 @@ export function createHandler(
       if ((request.method === "GET" || request.method === "HEAD") && url.pathname === "/styles.css") return await staticFile("styles.css", "text/css; charset=utf-8");
       if ((request.method === "GET" || request.method === "HEAD") && url.pathname === "/observability.js") return await staticFile("observability.js", "text/javascript; charset=utf-8");
       if ((request.method === "GET" || request.method === "HEAD") && url.pathname === "/app.js") return await staticFile("app.js", "text/javascript; charset=utf-8");
+      if ((request.method === "GET" || request.method === "HEAD") && url.pathname === "/format.js") return await staticFile("format.js", "text/javascript; charset=utf-8");
       if ((request.method === "GET" || request.method === "HEAD") && url.pathname === "/upstream-scheduling-v2.js") return await staticFile("upstream-scheduling-v2.js", "text/javascript; charset=utf-8");
       if ((request.method === "GET" || request.method === "HEAD") && url.pathname === "/ledger-pages.js") return await staticFile("ledger-pages.js", "text/javascript; charset=utf-8");
       if ((request.method === "GET" || request.method === "HEAD") && url.pathname === "/score-visuals.js") return await staticFile("score-visuals.js", "text/javascript; charset=utf-8");
@@ -1001,8 +1003,16 @@ export function createHandler(
         if (!query) {
           return json({ ok: false, error: "days must be 7 or 30; excludeInternal must be true or false" }, 400);
         }
+        let history;
+        if (request.headers.get("x-ranking-incremental") === "1") {
+          const previous = await operations.getApiCache(cacheKey(request));
+          if (previous) {
+            const ranking = JSON.parse(String(previous.body)).ranking;
+            if (ranking?.costError === null) history = ranking.trend;
+          }
+        }
         return json({ ok: true, ranking: await dispatcher.dispatch({
-          kind: "ranking.get", ...query,
+          kind: "ranking.get", ...query, history,
         }) });
       }
       if (request.method === "GET" && url.pathname === "/api/lottery") return json(await dispatcher.dispatch({ kind: "lottery.publicState" }));

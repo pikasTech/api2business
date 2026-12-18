@@ -1,3 +1,4 @@
+import { decimal, fullTime } from "./format.js";
 import { expect, test } from "bun:test";
 import { runInNewContext } from "node:vm";
 import { balanceNumber } from "./balance-format.js";
@@ -28,6 +29,7 @@ async function renderer() {
     return nodes.get(selector)!;
   };
   const context: any = {
+    decimal, fullTime,
     document: { querySelector: node }, balanceNumber, buildSupplierQualityAssets,
     historyChartMarkup, sampleTimeDisplay, sortTableRows,
     renderDonut: () => {}, bindHistoryChartTooltip: () => {}, updateTableSortHeaders: () => {},

@@ -294,7 +294,7 @@ function scheduleOauthCostRefresh() {
   oauthRefreshTimer = setTimeout(async () => {
     oauthRefreshDueAt = null
     renderOauthRefreshCountdown()
-    await loadOauthCost({ automatic: true, refresh: true }).catch(() => null)
+    if (!document.hidden) await loadOauthCost({ automatic: true, refresh: true }).catch(error => console.error('自动刷新失败', error))
     scheduleOauthCostRefresh()
   }, interval * 1000)
 }
@@ -388,7 +388,7 @@ async function runExternalCutoff() {
 function startOauthCutoffHistoryRefresh() {
   if (oauthCutoffHistoryTimer !== null) clearInterval(oauthCutoffHistoryTimer)
   oauthCutoffHistoryTimer = setInterval(() => {
-    void loadOauthCutoffHistory().catch(() => null)
+    if (!document.hidden) void loadOauthCutoffHistory().catch(error => console.error('历史读取失败', error))
   }, 5000)
 }
 function renderOauthCutoffLogs() {
@@ -889,7 +889,7 @@ export async function upstreamsPage() {
     quotaRefreshTimer = setTimeout(async () => {
       quotaRefreshDueAt = null
       renderQuotaRefreshCountdown()
-      await loadQuotaSummary()
+      if (!document.hidden) await loadQuotaSummary()
       scheduleQuotaRefresh()
     }, interval * 1000)
   }
@@ -971,8 +971,8 @@ export async function upstreamsPage() {
     const labels = { running: 'worker 正在执行运行面操作', completed: '作业完成，正在校验终态', failed: '作业执行失败', cancelled: '作业已取消', terminated: '作业已终止', timed_out: '作业执行超时' }
     appendJobLog(scope, 'workflow', labels[state] ?? `状态更新：${state}`, state === 'completed' ? 'done' : state === 'running' ? 'running' : 'failed')
   }
+  const initialSummary = loadQuotaSummary()
   try {
-    await loadQuotaSummary()
     const options = await requestJson('/api/upstreams/options')
     upstreamGroupOptions = Array.isArray(options.groups) ? options.groups : []
     applyUpstreamValuationPolicy(options.valuation)
@@ -1018,23 +1018,27 @@ export async function upstreamsPage() {
     }).join('') : '<tr><td colspan="11" class="empty">没有符合条件的 API-key 上游</td></tr>'
     renderPager('upstream', data)
   }
+  let listGeneration = 0
   const load = async () => {
+    const generation = ++listGeneration
     setState('读取中', 'refreshing')
     try {
       const query = new URLSearchParams({ page: String(upstreamPage) })
       if (upstreamSearch) query.set('search', upstreamSearch)
       const data = await requestJson(`/api/upstreams?${query}`)
+      if (generation !== listGeneration) return
       upstreamPage = Number(data.page ?? upstreamPage)
       render(data)
       const ids = lastUpstreamRows.map((row) => Number(row.id)).filter(Number.isSafeInteger)
       if (ids.length) {
         const cachedUsage = await requestJson(`/api/upstreams/usage-cache?accountIds=${ids.join(',')}`)
+        if (generation !== listGeneration) return
         for (const result of cachedUsage.results ?? []) upstreamUsageById.set(Number(result.accountId), result)
         render(data)
       }
       setState('已更新', 'ready')
-      await loadQuotaSummary()
     } catch (error) {
+      if (generation !== listGeneration) return
       setState('读取失败', 'unavailable')
       $('#upstream-query-state').textContent = error instanceof Error ? error.message : String(error)
       $('#upstream-body').innerHTML = `<tr><td colspan="11" class="empty">${escapeHtml(error instanceof Error ? error.message : String(error))}</td></tr>`
@@ -1114,6 +1118,7 @@ export async function upstreamsPage() {
   scheduleQuotaRefresh()
   $('#upstream-search-form').addEventListener('submit', async (event) => {
     event.preventDefault()
+    clearTimeout(searchTimer)
     upstreamSearch = $('#upstream-search').value.trim()
     upstreamPage = 1
     await load()
@@ -1189,7 +1194,7 @@ export async function upstreamsPage() {
       $('#upstream-create-state').dataset.state = 'success'
       $('#upstream-create-api-key').value = ''
       createOperationId = null
-      await load()
+      await Promise.all([load(), loadQuotaSummary()])
       setTimeout(() => { if (createDialog.open) createDialog.close() }, 350)
     } catch (error) {
       $('#upstream-create-state').textContent = error instanceof Error ? error.message : String(error)
@@ -1232,7 +1237,7 @@ export async function upstreamsPage() {
       $('#upstream-edit-state').textContent = recharge?.recovered ? '调整与充值完成，已恢复调度。' : '调整完成。'
       $('#upstream-edit-state').dataset.state = 'success'
       editRechargeOperationId = null
-      await load()
+      await Promise.all([load(), loadQuotaSummary()])
       setTimeout(() => { if (editDialog.open) editDialog.close() }, 350)
     } catch (error) {
       $('#upstream-edit-state').textContent = error instanceof Error ? error.message : String(error)
@@ -1240,7 +1245,7 @@ export async function upstreamsPage() {
       appendJobLog('edit', 'failed', error instanceof Error ? error.message : String(error), 'failed')
     } finally { button.disabled = false }
   })
-  await load()
+  await Promise.all([load(), initialSummary])
   if (route.get('action') === 'create') {
     $('#upstream-create').click()
   }

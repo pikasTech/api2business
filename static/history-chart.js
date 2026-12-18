@@ -1,10 +1,9 @@
-function escapeHtml(value) {
-  return String(value ?? '').replace(/[&<>"']/gu, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]))
-}
+import { decimal, escapeHtml } from './format.js'
+const axisClock = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', hour: '2-digit', minute: '2-digit', hour12: false })
 
 function number(value, digits = 0) {
   if (value === null || value === undefined || Number.isNaN(Number(value))) return '—'
-  return Number(value).toLocaleString('zh-CN', { maximumFractionDigits: digits, minimumFractionDigits: digits })
+  return decimal(digits).format(Number(value))
 }
 
 export function finiteChartValue(value) {
@@ -73,7 +72,7 @@ export function historyChartMarkup(points, { series, valueFormatter, timeFormatt
     return `${polylines}${currentPoint}${clippedHigh}${clippedLow}`
   }).join('')
   const first = new Date(chartPoints[0].sampledAt), last = new Date(chartPoints.at(-1).sampledAt)
-  const label = timeFormatter ?? ((date) => date.toLocaleTimeString('zh-CN', { timeZone: 'Asia/Shanghai', hour: '2-digit', minute: '2-digit', hour12: false }))
+  const label = timeFormatter ?? axisClock.format
   const hasMissing = missingKey !== null && chartPoints.some((point) => Boolean(point[missingKey]))
   const legend = `${series.map(({ className, label: seriesLabel }) => `<span class="history-chart-legend-item ${className}">${escapeHtml(seriesLabel ?? '')}</span>`).join('')}${hasMissing ? '<span class="history-chart-legend-item chart-missing-legend">缺数据沿用</span>' : ''}`
   const hoverWidth = (plotRight - plotLeft) / Math.max(1, chartPoints.length - 1)

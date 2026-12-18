@@ -18,7 +18,7 @@ async function renderer(page = 1) {
   };
   const ranking = source.slice(source.indexOf("const rankingRefreshIntervals"), source.indexOf("let quotaMonitorRows"));
   const pager = source.slice(source.indexOf("export function renderPager"), source.indexOf("\nfunction signed"));
-  runInNewContext(`${ranking}\n${pager.replace('export function', 'function')}\nthis.view = { renderRanking, changeRankingPage };`, context);
+  runInNewContext(`${ranking}\n${pager.replace('export function', 'function')}\nthis.view = { renderRanking, changeRankingPage, redraw: () => renderRankingTrend(rankingSnapshot) };`, context);
   return { node, ...context.view };
 }
 
@@ -86,6 +86,9 @@ test("ranking shows the daily trend window and internal-account filter state", a
   chart.onpointerdown({clientX:46});
   expect(view.node('#trend-profit').textContent).toBe('0.1');
   expect(view.node('#trend-self').textContent).toBe('0');
+  chart.onpointermove({clientX:348,buttons:0});
+  view.redraw();
+  expect(view.node('#trend-date').textContent).toBe('11-24');
   chart.onkeydown({key:'ArrowRight',preventDefault() {}});
   expect(view.node('#trend-profit').textContent).toBe('-0.5');
   expect(view.node('#ranking-trend-chart').innerHTML).toBe('<polyline />');
@@ -122,7 +125,7 @@ test("ranking refreshes an obsolete window once, accepts missing profit, and sur
   const fn = source.slice(source.indexOf("async function rankingResponse"), source.indexOf("async function refreshRankingPage"));
   const calls: boolean[] = [];
   const snapshot = (days:number) => ({ranking:{activeUsers:0,rows:[],trend:{days,points:Array.from({length:days},()=>({profitCny:null,selfCostCny:null}))}}});
-  const read = runInNewContext(fn + "\nrankingResponse", {requestJson: async (_:string, opts:{refresh:boolean}) => {
+  const read = runInNewContext(fn + "\nrankingResponse", {rankingWindows: new Map(), requestJson: async (_:string, opts:{refresh:boolean}) => {
     calls.push(opts.refresh);
     return snapshot(opts.refresh ? 30 : 7);
   }});
@@ -143,4 +146,29 @@ test("non-JSON HTTP errors keep status, authentication redirects first", async (
   status = 401;
   await expect(read("/api/ranking")).rejects.toThrow("登录状态已失效");
   expect(redirect).toBe("/login");
+});
+
+test("December 12 stays selected through refresh, resize and switching to 30 days", async () => {
+  const view = await renderer();
+  const load = (days: number) => {
+    const data = snapshot(1, "2026-12-18");
+    const points = Array.from({length:days}, (_, i) => ({
+      date:new Date(Date.UTC(2026,11,19-days+i)).toISOString().slice(0,10),
+      profitCny:i, selfCostCny:0, revenueCny:i,
+    }));
+    Object.assign(data.ranking,{trend:{days,points,timezone:"Asia/Shanghai"}});
+    view.renderRanking(data);
+  };
+  const chart = view.node("#ranking-trend-chart");
+  chart.insertAdjacentHTML = () => {};
+  chart.getBoundingClientRect = () => ({left:0,width:360});
+  load(7);
+  chart.onpointerdown({clientX:46});
+  chart.onpointermove({clientX:348,buttons:0});
+  load(7);
+  chart.parentElement.clientWidth = 900;
+  view.redraw();
+  load(30);
+  expect(view.node("#trend-date").textContent).toBe("12-12");
+  expect(view.node("#trend-profit").textContent).toBe("23");
 });

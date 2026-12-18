@@ -1,7 +1,8 @@
+import { decimal, fullTime } from './format.js'
 const $ = id => document.getElementById(id)
 const escape = value => String(value ?? '—').replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' })[c])
-const number = (value, digits = 2) => value == null ? '未知' : Number(value).toLocaleString('zh-CN', { maximumFractionDigits:digits })
-const timeIn = (value, timeZone) => value ? new Date(value).toLocaleString('zh-CN', { hour12:false, timeZone }) : '无证据'
+const number = (value, digits = 2) => value == null ? '未知' : decimal(digits, 0).format(Number(value))
+const timeIn = (value, timeZone) => value ? fullTime(new Date(value), timeZone) : '无证据'
 const time = value => timeIn(value, 'Asia/Shanghai')
 const status = value => ({ met:'达标', missed:'未达标', insufficient_data:'覆盖不足' })[value] ?? '未知'
 const grade = slo => `<span class="${slo.status === 'met' ? 'slo-good' : 'slo-warn'}">${status(slo.status)}</span>`
