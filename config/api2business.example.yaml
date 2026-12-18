@@ -566,6 +566,7 @@ lottery:
 
 ranking:
   balanceUnitCny: 0.25
+  accountCostCnyPerApiUsd: {}
   internalIdentities: [test_user]
   timezone: Asia/Shanghai
   windowDays: 1

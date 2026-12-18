@@ -6,28 +6,34 @@ import { loadConfig } from "../../../../src/config";
 export function configureEconomics(path: string, file: string, confirm: boolean) {
   const input = JSON.parse(readFileSync(file, "utf8"));
   const keys = Object.keys(input ?? {});
-  if (!keys.length || keys.some(k => !["codexCostWeight", "balanceUnitCny"].includes(k)
-    || !Number.isFinite(input[k]))) throw new Error("expected codexCostWeight and/or balanceUnitCny as numbers");
+  const costKey = "accountCostCnyPerApiUsd";
+  if (!keys.length || keys.some(k => k === costKey
+    ? !input[k] || typeof input[k] !== "object" || Array.isArray(input[k])
+    : !["codexCostWeight", "balanceUnitCny"].includes(k) || !Number.isFinite(input[k]))) {
+    throw new Error("expected numeric codexCostWeight, balanceUnitCny or accountCostCnyPerApiUsd map");
+  }
   const original = readFileSync(path, "utf8");
   const before = loadConfig(path);
   let next = original;
   for (const key of keys) {
     const doc = parseDocument(next);
-    const field = key === "balanceUnitCny" ? ["ranking", key] : ["sub2api", "priorityPlan", "costWeight"];
+    const value = JSON.stringify(input[key]);
+    const field = key !== "codexCostWeight" ? ["ranking", key] : ["sub2api", "priorityPlan", "costWeight"];
     const node = doc.getIn(field, true);
-    if (isScalar(node) && node.range) {
-      next = next.slice(0, node.range[0]) + input[key] + next.slice(node.range[1]);
-    } else if (!node && key === "balanceUnitCny") {
+    if ((isScalar(node) || (key === costKey && isMap(node))) && node.range) {
+      next = next.slice(0, node.range[0]) + value + (next[node.range[1]-1] === "\n" ? "\n" : "") + next.slice(node.range[1]);
+    } else if (!node && key !== "codexCostWeight") {
       const ranking = doc.get("ranking", true);
       if (!isMap(ranking) || !ranking.range) throw new Error("missing ranking configuration");
       const pos = ranking.range[0];
       const indent = next.slice(next.lastIndexOf("\n", pos) + 1, pos);
-      next = next.slice(0, pos) + key + ": " + input[key] + "\n" + indent + next.slice(pos);
+      next = next.slice(0, pos) + key + ": " + value + "\n" + indent + next.slice(pos);
     } else throw new Error("missing " + field.join("."));
   }
   const tmp = path + "." + randomUUID() + ".tmp";
   const summary = (c: typeof before) => ({codexCostWeight:c.sub2api.priorityPlan.costWeight,
-    balanceUnitCny:c.ranking.balanceUnitCny ?? null});
+    balanceUnitCny:c.ranking.balanceUnitCny ?? null,
+    ...(keys.includes(costKey) ? {accountCostCnyPerApiUsd:c.ranking.accountCostCnyPerApiUsd} : {})});
   try {
     writeFileSync(tmp, next, {flag:"wx",mode:statSync(path).mode & 0o777});
     const after = loadConfig(tmp);

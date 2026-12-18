@@ -115,3 +115,32 @@ test("older cost intervals end at a missing recent anchor", async () => {
   const service = new LotteryService(config, {} as LotteryStore, {} as Sub2ApiClient, reads as never, rates as never);
   await service.ranking(new Date("2026-10-18T11:00:00Z"), {trendDays:30});
 });
+
+test("relay estimates replace wallet rates once across the ranking and the entire trend", async () => {
+  const config = loadConfig("config/api2business.example.yaml");
+  config.ranking.timezone = "Asia/Shanghai";
+  config.ranking.accountCostCnyPerApiUsd = {"1554":0.7,"1557":0.7};
+  const rates = {observedCostRates: async (at: string) => [
+    {account_id:1557, at, wallet_rate_cny:1},
+    {account_id:"1554", at, rate_cny:14},
+    {account_id:42, at, rate_cny:0.3},
+  ]};
+  for (const trendDays of [7,30] as const) {
+    const seen: string[] = [];
+    const reads = {query: async ({parameters,kind}: {parameters:unknown[],kind:string}) => {
+      seen.push(kind);
+      const events = JSON.parse(String(parameters[2])) as Array<{account_id:string|number}>;
+      const at = trendDays === 7 ? "2026-12-11T16:00:00.000Z" : "2026-11-18T16:00:00.000Z";
+      for (const id of ["1554","1557"]) {
+        expect(events.filter(e=>String(e.account_id)===id)).toEqual([
+          {account_id:id,at,rate_cny:0.7,wallet_rate_cny:null},
+        ]);
+      }
+      expect(events).toContainEqual({account_id:42,at,rate_cny:0.3});
+      return {rows:[]};
+    }};
+    const service = new LotteryService(config, {} as LotteryStore, {} as Sub2ApiClient, reads as never, rates as never);
+    await service.ranking(new Date("2026-12-18T12:21:00Z"), {trendDays});
+    expect(seen).toEqual(["users.daily-ranking","users.usage-trend"]);
+  }
+});

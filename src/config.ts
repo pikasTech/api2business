@@ -314,7 +314,7 @@ export interface AppConfig {
       notes: string;
     };
   };
-  ranking: { balanceUnitCny?: number; timezone: string; windowDays: number; sourceLimit: number; displayLimit: number; internalIdentities: string[] };
+  ranking: { accountCostCnyPerApiUsd?: Record<string, number>; balanceUnitCny?: number; timezone: string; windowDays: number; sourceLimit: number; displayLimit: number; internalIdentities: string[] };
   records: { publicLimit: number };
   operations: {
     writePolicy: {
@@ -894,6 +894,12 @@ export function loadConfig(path: string): AppConfig {
   const automaticCredit = object(lottery.automaticCredit, "lottery.automaticCredit");
   const creditTest = object(lottery.creditTest, "lottery.creditTest");
   const ranking = object(raw.ranking, "ranking");
+  const costPath = "ranking.accountCostCnyPerApiUsd";
+  const costs = object(ranking.accountCostCnyPerApiUsd === undefined ? {} : ranking.accountCostCnyPerApiUsd, costPath);
+  const accountCostCnyPerApiUsd = Object.fromEntries(Object.keys(costs).map(id => {
+    if (!/^[1-9]\d*$/.test(id) || !Number.isSafeInteger(Number(id))) throw new Error(costPath + " requires positive account IDs");
+    return [id, numberValue(costs, id, costPath, Number.MIN_VALUE)];
+  }));
   const records = object(raw.records, "records");
   const operations = object(raw.operations, "operations");
   const retiredConfigKeys = ["legacyScheduling", "automationPollMs", "automationRunTimeoutMs", "automationFailureBackoffMaxMs", "automationFailureRetryLimit", "automationFailureCooldownMs"];
@@ -1290,6 +1296,7 @@ export function loadConfig(path: string): AppConfig {
       },
     },
     ranking: {
+      accountCostCnyPerApiUsd,
       balanceUnitCny: ranking.balanceUnitCny === undefined ? undefined : numberValue(ranking, "balanceUnitCny", "ranking", Number.MIN_VALUE),
       internalIdentities: ranking.internalIdentities === undefined ? [] : strings(ranking, "internalIdentities", "ranking"),
       timezone: timezoneValue(ranking, "timezone", "ranking"),

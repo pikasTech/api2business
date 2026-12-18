@@ -290,7 +290,11 @@ export function createHandler(
   observability?: OperationalObservability,
   loginThrottle: LoginThrottle = createLoginThrottle(),
 ): (request: Request) => Promise<Response> {
-  const cacheKey = (request: Request) => createHash("sha256").update(`${request.method} ${new URL(request.url).pathname}${new URL(request.url).search}`).digest("hex");
+  const cacheKey = (request: Request) => {
+    const url = new URL(request.url);
+    const policy = url.pathname === "/api/ranking" ? JSON.stringify(config.ranking) : "";
+    return createHash("sha256").update(`${request.method} ${url.pathname}${url.search}${policy}`).digest("hex");
+  };
   const cacheRefreshes = new Map<string, Promise<ApiCacheRefreshResult>>();
   const handle = async (request: Request) => {
     const url = new URL(request.url);

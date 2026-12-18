@@ -124,6 +124,17 @@ export class LotteryService {
           console.error(JSON.stringify({component:"ranking-costs", errorType:error instanceof Error ? error.name : "unknown", valuesPrinted:false}));
         }
       }
+      // Contract estimates replace every wallet observation for the selected
+      // relay, including gaps, from the earliest day in either query.
+      const prices = this.config.ranking.accountCostCnyPerApiUsd ?? {};
+      if (Object.keys(prices).length) {
+        const span = Math.max(this.config.ranking.windowDays, options.trendDays ?? 1);
+        const at = local.minus({days: span - 1}).startOf("day").toUTC().toISO()!;
+        rates = rates.filter(row => !Object.hasOwn(prices, String(row.account_id)));
+        for (const [account_id, rate_cny] of Object.entries(prices)) {
+          rates.push({account_id, at, rate_cny, wallet_rate_cny: null});
+        }
+      }
       const query = await collectUserRanking(this.reads, start, end, todayStart, "manual", rates);
       const sourceRows = query.rows.map((row) => ({
         amounts: usageAmounts(row),
