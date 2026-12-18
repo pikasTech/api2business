@@ -234,7 +234,7 @@ function marginPercent(value) { return Number.isFinite(value) ? number(value * 1
 function profitTone(value) { return value < 0 ? 'profit-negative' : value > 0 ? 'profit-positive' : '' }
 
 function marginCells(e) {
-  const source = e?.pooledRecords ? '按整体比例估算' : '按个人比例估算'
+  const source = e?.pooledRecords ? '整体估算' : '估算'
   const gap = e?.missingRecords ? `<br><small class="margin-gap">缺 ${number(e.missingRecords)} 笔 · ${e.costCny == null ? '无法估算' : source}</small>` : ''
   const tone = profitTone(e?.profitCny)
   return `<td class="ranking-number">${marginMoney(e?.revenueCny)}</td>

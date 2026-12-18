@@ -99,7 +99,7 @@ test("ranking distinguishes losses from unknown margins and refreshes all amount
   expect(view.node("#profit-rate").textContent).toBe("50%");
   expect(view.node("#profit-title").textContent).toBe("用量毛利");
   expect(view.node("#profit-revenue").textContent).toBe("1");
-  expect(view.node("#ranking-body").innerHTML).toContain("按个人比例估算");
+  expect(view.node("#ranking-body").innerHTML).toContain("笔 · 估算");
   expect(view.node("#ranking-body").innerHTML).toContain("50%");
   economics.records = 99;
   view.renderRanking(data);
