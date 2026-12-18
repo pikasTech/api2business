@@ -6,6 +6,21 @@ import { loadConfig } from "./config";
 
 const configDir = resolve(import.meta.dir, "../config");
 
+test("Codex retries subscription sharing input restrictions only on HTTP 400", () => {
+  const { failoverRulesByPlatform } = loadConfig(join(configDir, "api2business.example.yaml")).operations.upstreamManagement;
+  const message = "User subscription sharing currently supports only text, image, and file messages, item references, additional tools";
+  const match = (status: number, text: string) => {
+    const body = JSON.stringify({ error: { type: "invalid_request_error", param: "input", message: text } }).toLowerCase();
+    return failoverRulesByPlatform.openai.find(rule =>
+      rule.error_code === status && rule.keywords.some(keyword => body.includes(keyword.toLowerCase())));
+  };
+  expect(match(400, message)?.duration_minutes).toBe(3);
+  expect(match(422, message)).toBeUndefined();
+  expect(match(400, "User subscription sharing is disabled")).toBeUndefined();
+  expect(match(400, "Remove unsupported input items or use an API key instead.")).toBeUndefined();
+  expect(match(400, "input must be a list")).toBeUndefined();
+});
+
 test('automatic tool selectors are scoped and math remains the default', () => {
   const config = loadExampleWithMutation(raw => { raw.operations.upstreamSchedulingV2.scopes.codex!.idleProbeMode = 'codex-custom'; });
   expect(config.operations.upstreamSchedulingV2!.scopes.codex!.idleProbeMode).toBe('codex-custom');

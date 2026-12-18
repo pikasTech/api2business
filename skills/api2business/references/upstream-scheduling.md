@@ -306,6 +306,9 @@
       - 当前 API-key 账号冷却 3 分钟，再切换候选。
     - HTTP 400 的 Provider 不支持规则仍匹配完整模型短语。
       - 不泛化成所有 `unknown provider for model` 或参数错误。
+    - Codex 上游返回 HTTP 400 且明确列出订阅共享支持的输入类型时，
+      按模板中的英文前缀匹配，冷却当前 API-key 账号 3 分钟并切换候选。
+      保留原始输入，不单独匹配 `invalid_request_error`、`input` 或改用 API key 的提示。
     - `400 No tool call found for function call output` 是用户明确选择的短暂切号例外：
       只匹配这条完整、稳定的上游短语，按 3 分钟冷却当前 API-key 账号；不得扩展为泛化的工具调用或 `invalid_request_error` 规则。
     - `401` 的 API key 认证失效可以进入模板，并进入较长的临时冷却；
