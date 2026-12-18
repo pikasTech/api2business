@@ -29,3 +29,24 @@ export function poolProbeHealth(accounts: Row[], fresh: boolean) {
   return { state, candidates: candidates.length, passed: passed.length,
     repeatedFailures: failed.map(row => row.accountId) };
 }
+
+// Newest first. Only completed automatic candy answers carry reasoning evidence.
+export function candyScores(facts: Row[]) {
+  const windows = new Map<number, Map<string, boolean>>();
+  for (const fact of facts) {
+    if (fact.mode !== "codex-candy" || fact.trigger_type !== "automatic" || fact.reachability_only) continue;
+    const id = Number(fact.account_id);
+    const key = String(fact.client_request_id || fact.request_id || "");
+    const wrong = fact.quality_ok === false && fact.error_marker === "wrong_answer";
+    if (!Number.isSafeInteger(id) || !key || (!wrong && fact.quality_ok !== true)) continue;
+    const sample = windows.get(id) ?? new Map<string, boolean>();
+    if (sample.size >= 5 || sample.has(key)) continue;
+    sample.set(key, wrong);
+    windows.set(id, sample);
+  }
+  return new Map(Array.from(windows, ([id, sample]) => {
+    const wrong = [...sample.values()].filter(Boolean).length;
+    const penalty = 60 * wrong / Math.max(3, sample.size);
+    return [id, { valid: sample.size, wrong, penalty }] as const;
+  }));
+}

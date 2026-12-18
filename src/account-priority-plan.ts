@@ -522,7 +522,8 @@ function buildPriorityProfile(
       + balanceScore(row) * policy.balanceWeight
       - costPenalty * policy.costWeight) / totalWeight;
   };
-  const economicScore = (row: ScoreRow): number => baseEconomicScore(row);
+  const economicScore = (row: ScoreRow): number => baseEconomicScore(row)
+    - (profile === "codex" ? number(record(row.candy)?.penalty) ?? 0 : 0);
   const observedAnchorScore = eligible.length === 0
     ? null
     : eligible.reduce((best, row) => Math.max(best, economicScore(row)), -Infinity);
@@ -626,6 +627,7 @@ function buildPriorityProfile(
       accountBalanceCny: number(row.accountBalanceCny),
       costSource: resolvedCostSource(row),
       combinedScore,
+      ...(profile === "codex" && row.candy ? { candy: row.candy } : {}),
       rank,
       rankCount: ranked.length,
       normalizationTopK: policy.normalizationTopK,

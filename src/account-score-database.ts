@@ -13,7 +13,7 @@ import {
   stableUpstreamErrorPatternsSql,
 } from "./scoring-error-policy";
 
-import { recentProbeOutcomes } from "./probe-outcomes";
+import { candyScores, recentProbeOutcomes } from "./probe-outcomes";
 
 type Row = Record<string, unknown>;
 
@@ -476,6 +476,7 @@ export function scoreRecentDatabaseRow(
   policy: AppConfig["sub2api"]["scorePolicy"],
   now = Date.now(),
   billingErrorPatterns: string[] = [],
+  candy?: { valid: number; wrong: number; penalty: number },
 ): Row {
   if (policy.ttftZeroScoreMs <= policy.ttftFullScoreMs) throw new Error("ttft zero-score boundary must exceed full-score boundary");
   const totalWeight = policy.reliabilityWeight + policy.failoverWeight + policy.latencyWeight + policy.baselineWeight;
@@ -534,9 +535,10 @@ export function scoreRecentDatabaseRow(
     + (failover === null ? 0 : policy.failoverWeight)
     + (latency === null ? 0 : policy.latencyWeight)
     + policy.baselineWeight;
-  const score = observedAttempts > 0
+  const baseScore = observedAttempts > 0
     ? Math.round(((reliability ?? 0) + (failover ?? 0) + (latency ?? 0) + policy.baselineWeight) / availableWeight * 1_000) / 10
     : null;
+  const score = baseScore === null ? null : Math.max(0, Math.round((baseScore - (candy?.penalty ?? 0)) * 10) / 10);
   const comparable = observedAttempts >= 10 && firstTokenSamples >= 5;
   const accountGrade = grade(score);
   const untilActive = (value: unknown): boolean => {
@@ -577,6 +579,7 @@ export function scoreRecentDatabaseRow(
     weeklyRemainingPercent,
     score,
     grade: accountGrade,
+    ...(candy ? { candy: { ...candy, baseScore } } : {}),
     assessment: ({ A: "preferred", B: "healthy", C: "watch", D: "degraded", E: "poor" } as Row)[accountGrade] ?? "insufficient-evidence",
     confidence: observedAttempts >= 50 && firstTokenSamples >= 20 ? "high" : observedAttempts >= 10 && firstTokenSamples >= 5 ? "medium" : "low",
     scoreComparable: comparable,
@@ -746,6 +749,7 @@ export async function collectRecentCallScoresFromDatabase(
           : platform === "opencode_go"
             ? (config.sub2api.opencodePriorityPlan ?? config.sub2api.priorityPlan)
             : config.sub2api.priorityPlan;
+    const candy = candyScores(idleProbeFacts);
     const reachability = recentProbeOutcomes(idleProbeFacts);
     const accounts = sortScores(selected
       .filter((row) => !isOAuthAccount(row))
@@ -755,6 +759,7 @@ export async function collectRecentCallScoresFromDatabase(
         scorePolicyFor(String(row.platform)),
         Date.now(),
         priorityPlanFor(String(row.platform)).procurementAdvice.billingErrorPatterns,
+        row.platform === "openai" ? candy.get(Number(row.account_id)) : undefined,
       )).map((row) => ({ ...row, probeOutcome: reachability.get(Number(row.accountId)) ?? "unknown" })));
   return {
       ok: true,

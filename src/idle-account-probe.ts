@@ -52,12 +52,12 @@ WITH target_accounts AS MATERIALIZED (
       CONCAT('api2business-probe-', ta.platform, '-', ta.account_id::text)
     )
 ), usage_events AS (
-  SELECT ta.account_id, u.created_at, u.cache_read_tokens
+  SELECT ta.account_id, u.created_at, u.cache_read_tokens, u.group_id
   FROM target_accounts ta
   JOIN usage_logs u ON u.account_id = ta.account_id
     AND u.created_at >= NOW() - INTERVAL '8 hours'
   UNION ALL
-  SELECT pg.account_id, u.created_at, u.cache_read_tokens
+  SELECT pg.account_id, u.created_at, u.cache_read_tokens, u.group_id
   FROM probe_groups pg
   JOIN usage_logs u ON u.account_id IS NULL
     AND u.group_id = pg.group_id
@@ -91,13 +91,13 @@ WITH target_accounts AS MATERIALIZED (
     COALESCE(SUM(cache_hit_samples), 0)::int AS platform_cache_hit_samples
   FROM cache_evidence
 ), error_events AS (
-  SELECT ta.account_id, o.created_at, o.error_message, o.error_phase,
+  SELECT ta.account_id, o.created_at, o.group_id, o.error_message, o.error_phase,
     o.error_type, o.error_body, o.upstream_error_message, o.upstream_error_detail
   FROM target_accounts ta
   JOIN ops_error_logs o ON o.account_id = ta.account_id
     AND o.created_at >= NOW() - INTERVAL '8 hours'
   UNION ALL
-  SELECT pg.account_id, o.created_at, o.error_message, o.error_phase,
+  SELECT pg.account_id, o.created_at, o.group_id, o.error_message, o.error_phase,
     o.error_type, o.error_body, o.upstream_error_message, o.upstream_error_detail
   FROM probe_groups pg
   JOIN ops_error_logs o ON o.account_id IS NULL
@@ -137,10 +137,12 @@ WITH target_accounts AS MATERIALIZED (
 ), recent_activity AS (
   SELECT account_id, MAX(created_at) AS latest_at
   FROM (
-    SELECT account_id, created_at FROM usage_events
+    SELECT account_id, created_at, group_id FROM usage_events
     UNION ALL
-    SELECT account_id, created_at FROM error_events
+    SELECT account_id, created_at, group_id FROM error_events
   ) all_activity
+  WHERE NOT $9::boolean OR EXISTS (SELECT 1 FROM probe_groups pg
+    WHERE pg.account_id = all_activity.account_id AND pg.group_id = all_activity.group_id)
   GROUP BY account_id
 )
 SELECT ta.account_id, ta.account_name, ta.platform, ta.priority,
@@ -160,7 +162,7 @@ LEFT JOIN cache_by_account cb ON cb.account_id = ta.account_id
 CROSS JOIN platform_cache pc
 -- Explicit plans retain mismatches for skip reporting. Filter scheduled rounds before LIMIT.
 WHERE $6::boolean OR (
-  (COALESCE(sc.available_sample_count, 0) < 100 OR ru.account_id IS NULL OR re.account_id IS NULL)
+  ($9::boolean OR COALESCE(sc.available_sample_count, 0) < 100 OR ru.account_id IS NULL OR re.account_id IS NULL)
   AND (NOT ta.model_mapping_configured OR EXISTS (
     SELECT 1 FROM unnest(ta.model_mapping_keys) AS m(name)
     WHERE lower(trim(m.name)) IN (SELECT jsonb_array_elements_text($8::jsonb))
@@ -376,6 +378,7 @@ export class IdleAccountProbeService {
         explicit.length > 0,
         explicit.length > 0 && !scopeName,
         JSON.stringify(preferredModels.map((model) => model.toLowerCase())),
+        scope?.idleProbeMode === "codex-candy",
       ],
       priority,
       cacheMode: "bypass-cache",

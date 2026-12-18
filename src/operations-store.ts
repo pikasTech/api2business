@@ -1065,6 +1065,7 @@ export class OperationsStore {
           'setup_keys', CASE WHEN evidence->>'requestKind' = 'single-tool' AND jsonb_array_length(evidence->'requests') = 2
             THEN jsonb_build_array(evidence#>>'{requests,0,requestId}', 'client:' || (evidence#>>'{requests,0,clientRequestId}')) ELSE '[]'::jsonb END,
           'completed_at', NULLIF(evidence->>'completedAt', '')::timestamptz,
+          'mode', evidence->>'mode', 'trigger_type', r.trigger_type,
           'quality_ok', COALESCE((evidence->>'qualityOk')::boolean, false),
           'ttft_ms', NULLIF(evidence->>'ttftMs', '')::numeric,
           'reachability_only', COALESCE(evidence->>'requestKind' = 'single-tool', false)

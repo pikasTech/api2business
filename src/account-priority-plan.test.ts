@@ -1253,3 +1253,15 @@ test("recovered accounts cannot anchor to the unavailable tail when better ranks
   const plan = buildAccountPriorityPlan({ recentCallLimit: 1000, accounts }, config);
   expect(plan.priorities).toMatchObject({ "1": 100, "2": 111 });
 });
+
+test("Codex candy penalty reduces dynamic scheduling score once", () => {
+  const plan = buildAccountPriorityPlan({ recentCallLimit:1000, accounts:[
+    {...account(721,"one",95),candy:{valid:2,wrong:2,penalty:40},score:55},
+    account(722,"two",95),
+  ] },config);
+  const changes = plan.changes as Array<Record<string,any>>;
+  const bad = changes.find(x=>x.accountId===721)!;
+  const good = changes.find(x=>x.accountId===722)!;
+  expect(good.combinedScore-bad.combinedScore).toBeCloseTo(40);
+  expect(bad.rank).toBeGreaterThan(good.rank);
+});
