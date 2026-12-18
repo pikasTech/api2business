@@ -22,10 +22,10 @@ test("Codex retries subscription sharing input restrictions only on HTTP 400", (
 });
 
 test('automatic tool selectors are scoped and math remains the default', () => {
-  const config = loadExampleWithMutation(raw => { raw.operations.upstreamSchedulingV2.scopes.codex!.idleProbeMode = 'codex-custom'; });
-  expect(config.operations.upstreamSchedulingV2!.scopes.codex!.idleProbeMode).toBe('codex-custom');
+  const config = loadExampleWithMutation(raw => { raw.operations.upstreamSchedulingV2.scopes.codex!.idleProbeMode = 'codex-candy'; });
+  expect(config.operations.upstreamSchedulingV2!.scopes.codex!.idleProbeMode).toBe('codex-candy');
   expect(config.operations.upstreamSchedulingV2!.scopes.claude!.idleProbeMode).toBe('math');
-  expect(() => loadExampleWithMutation(raw => { raw.operations.upstreamSchedulingV2.scopes.claude!.idleProbeMode = 'codex-custom'; })).toThrow('idleProbeMode');
+  expect(() => loadExampleWithMutation(raw => { raw.operations.upstreamSchedulingV2.scopes.claude!.idleProbeMode = 'codex-candy'; })).toThrow('idleProbeMode');
 });
 
 type ExampleConfig = {

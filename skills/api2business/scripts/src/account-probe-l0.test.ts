@@ -7,7 +7,7 @@ test("math-probe accepts Gemini and rejects unsupported scopes", () => {
     .toThrow("accounts math-probe does not support scope unsupported");
 });
 
-test("candy is only a manual Codex tool probe", async () => {
+test("candy manual probe requires Codex", async () => {
   const { runAccountProbeL0 } = await import("./account-probe-l0");
   const parsed = { command: ["accounts","tool-probe"], mode: "codex-candy", scope: "claude" };
   await expect(runAccountProbeL0(parsed as Parameters<typeof runAccountProbeL0>[0], {} as Parameters<typeof runAccountProbeL0>[1]))

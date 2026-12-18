@@ -822,7 +822,7 @@ export function operationHelp(args: string[]): Record<string, unknown> | null {
   if (position("accounts", "tool-probe") >= 0) return {
     ok: true, command: "accounts tool-probe",
     usage: "accounts tool-probe --scope <configured-scope> --accounts <ids> [--model <id>] [--mode exec|submit_sum|submit_product|codex-custom|codex-candy|function] [--json]",
-    behavior: "L0 独立单工具题。codex-candy 为固定黑袋摸糖题，仅限 Codex 手动测试。调用、答案与回执正确即通过。只观察回执轮缓存，未命中或未知不判错。标准模式跨作用域，codex-custom（默认）及 function 限 codex。",
+    behavior: "L0 独立单工具题。codex-candy 为固定黑袋摸糖题，仅限 Codex，自动探活可另行配置。调用、答案与回执正确即通过。只观察回执轮缓存，未命中或未知不判错。标准模式跨作用域，codex-custom（默认）及 function 限 codex。",
   };
   if (idleProbe >= 0) return idleProbeHelp(actionAfter(idleProbe + 1, idleProbeActions));
   const quotaMonitorSample = position("upstreams", "quota-monitor");

@@ -19,6 +19,7 @@ function trial(change = (input: string) => input, stale = false, textOnly = fals
     expect(question).toContain("| 圆形 | 7 | 9 | 8 |");
     expect(question).toContain("| 五角星形 | 7 | 6 | 4 |");
     expect(question).not.toMatch(/21|{{/);
+    expect(question).toContain("text('C-abcdef0000000000:83')");
     const values = JSON.parse(last.content);
     expect(Object.keys(values)).toEqual(["challenge"]);
     seen.push(values.challenge);
@@ -38,6 +39,7 @@ test("same candy question, fresh challenge, verified receipt", async () => {
 });
 test("wrong submissions never get a receipt", async () => {
   for (const [t, reason] of [
+    [trial(() => "text('C-abcdef0000000000:83')"), "challenge_mismatch"],
     [trial(x => x.replace(":21", ":20")), "wrong_answer"],
     [trial(x => x.replace(/C-\w+/, "C-dead")), "challenge_mismatch"],
     [trial(x => x + ";extra()"), "invalid_payload"],
@@ -68,4 +70,18 @@ test("the fixed bag admits exactly one minimum guaranteed draw", () => {
     if (paired) guarantees.push([r, s]);
   }
   expect(guarantees).toEqual([[9, 12]]);
+});
+
+import { runAutomaticToolProbe } from "./automatic-tool-probe";
+
+test("automatic candy preserves both hops and the verified receipt", async () => {
+  const result = await runAutomaticToolProbe(1, 2, "test", "codex-candy", "responses", async body => {
+    const last = (body.input as Record<string,string>[]).at(-1)!;
+    const response = last.output
+      ? completed([{type:"message",role:"assistant",content:[{type:"output_text",text:last.output}]}])
+      : completed([{type:"custom_tool_call",name:"exec",call_id:"call",input:`text('${JSON.parse(last.content).challenge}:21')`}]);
+    response.headers.set("x-request-id",last.output ? "second" : "first");
+    return response;
+  });
+  expect(result).toMatchObject({mode:"codex-candy",qualityOk:true,ordinaryLogRecorded:true,requestIds:["first","second"]});
 });

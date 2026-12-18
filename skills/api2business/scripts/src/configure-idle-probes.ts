@@ -13,7 +13,7 @@ export function configureIdleProbes(path: string, changesFile: string, confirm: 
     const policy = value as {mode?: string; enabled?: boolean; intervalSeconds?: number};
     if (!policy || typeof policy !== 'object' || Array.isArray(policy) || !Object.keys(policy).length
       || Object.keys(policy).some(key => !['mode','enabled','intervalSeconds'].includes(key))
-      || (policy.mode !== undefined && !['math','codex-custom','submit_sum'].includes(policy.mode))
+      || (policy.mode !== undefined && !['math','codex-custom','codex-candy','submit_sum'].includes(policy.mode))
       || (policy.intervalSeconds !== undefined && (!Number.isInteger(policy.intervalSeconds) || policy.intervalSeconds < 10 || policy.intervalSeconds > 3600))) {
       throw new Error('invalid probe policy');
     }

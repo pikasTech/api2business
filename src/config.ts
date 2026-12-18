@@ -186,7 +186,7 @@ export interface UpstreamSchedulingV2Features {
 }
 
 export interface UpstreamSchedulingV2Scope {
-  idleProbeMode?: 'math' | 'codex-custom' | 'submit_sum';
+  idleProbeMode?: 'math' | 'codex-custom' | 'codex-candy' | 'submit_sum';
   enabled: boolean;
   platform: "openai" | "anthropic" | "grok" | "deepseek" | "opencode_go" | "command_code" | "gemini";
   eligibleGroupIds: number[];
@@ -751,8 +751,8 @@ function readUpstreamSchedulingV2(value: unknown, path: string): UpstreamSchedul
     }
     const idleProbeEnabled = booleanValue(features, "idleProbe", `${scopePath}.features`);
     const idleProbeMode = scope.idleProbeMode ?? 'math';
-    if (idleProbeMode !== 'math' && idleProbeMode !== 'submit_sum' && !(idleProbeMode === 'codex-custom' && name === 'codex' && platform === 'openai')) {
-      throw new Error(`${scopePath}.idleProbeMode must be math, submit_sum or (Codex only) codex-custom`);
+    if (idleProbeMode !== 'math' && idleProbeMode !== 'submit_sum' && !((idleProbeMode === 'codex-custom' || idleProbeMode === 'codex-candy') && name === 'codex' && platform === 'openai')) {
+      throw new Error(`${scopePath}.idleProbeMode must be math, submit_sum or (Codex only) codex-custom or codex-candy`);
     }
     if (name === "opencode-free" && idleProbeEnabled && idleProbeCandidateLimit !== 1) {
       throw new Error(`${scopePath}.idleProbeCandidateLimit must be 1 for shared-outlet protection`);

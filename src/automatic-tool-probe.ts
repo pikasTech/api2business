@@ -3,7 +3,7 @@ import { runToolProbe } from './probe-tool';
 import type { MathProbeTransport } from './probe-math';
 
 type Hop = { stage: string; requestId: string | null; clientRequestId: string | null; httpStatus: number };
-export async function runAutomaticToolProbe(accountId: number, groupId: number, model: string, mode: 'codex-custom' | 'submit_sum', transport: MathProbeTransport, send: (body: Record<string, unknown>) => Promise<Response>) {
+export async function runAutomaticToolProbe(accountId: number, groupId: number, model: string, mode: 'codex-custom' | 'codex-candy' | 'submit_sum', transport: MathProbeTransport, send: (body: Record<string, unknown>) => Promise<Response>) {
   const started = Date.now();
   const requests: Hop[] = [];
   const tracked = async (body: Record<string, unknown>) => {
@@ -12,7 +12,7 @@ export async function runAutomaticToolProbe(accountId: number, groupId: number, 
       clientRequestId: response.headers.get('x-client-request-id'), httpStatus: response.status });
     return response;
   };
-  const result = mode === 'codex-custom' ? await runToolProbe(model, mode, tracked) : await runSingleToolProbe(model, mode, transport, tracked);
+  const result = mode !== 'submit_sum' ? await runToolProbe(model, mode, tracked) : await runSingleToolProbe(model, mode, transport, tracked);
   const last = requests.at(-1);
   const ordinaryLogRecorded = requests.length > 0 && requests.every((request) => !!(request.clientRequestId || request.requestId))
     && last?.stage === result.stage && (last?.httpStatus ?? 0) >= 200 && (last?.httpStatus ?? 0) < 300

@@ -44,9 +44,10 @@
 
 ## 自动空闲探活选题
 
-- 每个作用域从 `idleProbeMode` 选一道题；缺省 `math`，`submit_sum` 跨域，`codex-custom` 仅限 Codex。
+- 每个作用域从 `idleProbeMode` 选一道题；缺省 `math`，`submit_sum` 跨域，`codex-custom`（加法）和 `codex-candy`（固定糖果题）仅限 Codex。
 - `features.idleProbe` 仍独立决定是否排程；通过 `config idle-probes --file <策略.json> [--confirm]` 预览或应用。
-  策略形如 `{"codex":{"mode":"codex-custom"},"claude":{"mode":"submit_sum"}}`；`enabled` 可选，不传则不改启停。恢复 `math` 不删除历史。
+  糖果题沿用单次试验的题号、工具和回执校验，wrong_answer 表示答案错误，unexpected_text 表示首轮出现文字。
+  策略形如 `{"codex":{"mode":"codex-candy"},"claude":{"mode":"submit_sum"}}`；`enabled` 可选，不传则不改启停。恢复 `math` 不删除历史。
 - 单工具题复用就绪的单账号隔离绑定，只试本轮所选模型，不切模型或回退数字题。缓存只观察回执轮。
 - 质量按题、计量按请求。历史一条题证据包含首轮和回执轮各自的请求 ID、HTTP；首轮失败没有回执轮。
   首轮与回执均进入正常网关用量；评分不把准备调用再当一个成功，不因无归属的传输错误给账号扣分。

@@ -56,7 +56,7 @@ bun skills/api2business/scripts/api2business-cli.ts accounts math-probe --scope 
 bun skills/api2business/scripts/api2business-cli.ts accounts tool-probe --scope codex --accounts 1496 --model gpt-6.1-sol --mode codex-custom --json
 ```
 
-固定黑袋摸糖题仅供 Codex 单次试验。显式传入已绑定且可调度的账号。
+固定黑袋摸糖题支持 Codex 自动探活和单次试验。显式传入已绑定且可调度的账号。
 在独立实验工作树运行时，用 `--config` 指定主工作区的配置绝对路径。
 
 ```bash

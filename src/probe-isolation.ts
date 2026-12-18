@@ -807,7 +807,7 @@ export class ProbeIsolationService {
     return mode === "mixed" || mode === "functions" ? runComboProbe(model, mode, transport, send) : runSingleToolProbe(model, mode, transport, send);
   }
 
-  async automaticToolProbe(accountId: number, model: string, mode: 'codex-custom' | 'submit_sum', scope: ProbeIsolationScope, timeoutMs: number): Promise<Record<string, unknown>> {
+  async automaticToolProbe(accountId: number, model: string, mode: 'codex-custom' | 'codex-candy' | 'submit_sum', scope: ProbeIsolationScope, timeoutMs: number): Promise<Record<string, unknown>> {
     const binding = this.get(accountId, scope);
     const stored = this.readFile().records[String(accountId)];
     if (!binding || !stored || binding.groupId !== stored.groupId) throw new Error('账号缺少就绪的单账号隔离绑定');
