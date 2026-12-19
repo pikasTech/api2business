@@ -61,8 +61,11 @@ async function readOperationPage(kind, page) {
     if (cash) globalThis.__a2bView?.finish()
     return data
   } catch (error) {
-    if (cash && generation === operationReads[kind]) globalThis.__a2bView?.finish('error')
     if (generation !== operationReads[kind]) return
+    if (cash) {
+      $('#cash-pending')?.remove()
+      globalThis.__a2bView?.finish('error')
+    }
     label.dataset.ready = 'false'
     label.textContent = `${cash ? '收支' : '操作记录'}读取失败：${error.message}`
     throw error

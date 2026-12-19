@@ -148,6 +148,31 @@ test('submitting login disables only submit, allows visibility toggle and safely
   expect(env.$('#login-error').textContent).toBe('校验失败')
 })
 
+test('ledger releases its initial space on empty or error, without clearing the last good rows', async () => {
+  const env = harness()
+  const pending = env.$('#cash-pending')
+  const rows = env.$('#cash-body')
+  rows.innerHTML = 'pending'
+  pending.remove = () => { if (rows.innerHTML === 'pending') rows.innerHTML = '' }
+  let fail = true
+  const load = runInNewContext(await pageCode('operations','let cashPage =', 'async function loadOperations')+'\nreadOperationPage',{
+    ...env, renderPager:noop, requestJson:async () => {
+      if (fail) throw Error('offline')
+      return { summary:{}, records:[] }
+    },
+  })
+  await expect(load('cash',1)).rejects.toThrow('offline')
+  expect(rows.innerHTML).toBe('')
+  expect(env.$('#cash-page').textContent).toContain('读取失败')
+  fail = false
+  await load('cash',1)
+  expect(rows.innerHTML).toContain('暂无经营记录')
+  rows.innerHTML = 'retained'
+  fail = true
+  await expect(load('cash',2)).rejects.toThrow('offline')
+  expect(rows.innerHTML).toBe('retained')
+})
+
 test('a late cash save retains the next edited entry, updates both lists and blocks a duplicate submission', async () => {
   const env = harness()
   const form = env.$('#cash-form')

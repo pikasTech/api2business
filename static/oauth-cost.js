@@ -269,25 +269,29 @@ function scheduleOauthCostRefresh() {
   }, interval * 1000)
 }
 
-async function loadRuntime(profile) {
+async function loadRuntime(profile, switching = false) {
   const request = ++runtimeRequest
+  const mark = switching || request === 1 ? globalThis.__a2bView?.switchView?.(
+    switching ? 'poolRuntime' : 'oauthRuntime', () => request === runtimeRequest && profile === oauthProfile) : null
   const label = $('#oauth-runtime-state')
   label.dataset.state = 'loading'
   try {
-    const data = await requestJson(`/api/oauth/runtime-summary?profile=${profile}`)
+    const data = await requestJson(`/api/oauth/runtime-summary?profile=${profile}`, {}, 60000)
     if (request !== runtimeRequest) return
     // The first runtime read may finish after the cost table has painted.
     // Later profiles and refreshes must not create an initial paint sample.
     renderOauthRuntimeSummary(data, request === 1)
     label.dataset.state = 'ready'
+    mark?.(data)
   } catch (error) {
     if (request !== runtimeRequest) return
+    mark?.(null)
     label.dataset.state = 'error'
     label.textContent = '采样读取失败：' + error.message
   }
 }
 
-async function loadOauthCost({ automatic = false, refresh = false, page = oauthPage, archivedPage = oauthArchivedPage, paging = false } = {}) {
+async function loadOauthCost({ automatic = false, refresh = false, page = oauthPage, archivedPage = oauthArchivedPage, paging = false, switching = false } = {}) {
   const request = ++oauthRequest
   const profile = oauthProfile
   const button = $('#oauth-cost-refresh')
@@ -298,7 +302,9 @@ async function loadOauthCost({ automatic = false, refresh = false, page = oauthP
   button.setAttribute('aria-busy', 'true')
   state.dataset.state = 'loading'
   state.textContent = automatic ? '正在自动刷新…' : '正在读取号池成本…'
-  if (!paging) void loadRuntime(profile)
+  const mark = switching ? globalThis.__a2bView?.switchView?.(
+    'poolSwitch', () => request === oauthRequest && profile === oauthProfile) : null
+  if (!paging) void loadRuntime(profile, switching)
   try {
     const data = await requestJson(`/api/operations/oauth-cost?profile=${profile}&page=${page}&archivedPage=${archivedPage}`, { refresh }, 60000)
     if (request !== oauthRequest) return
@@ -307,9 +313,11 @@ async function loadOauthCost({ automatic = false, refresh = false, page = oauthP
     oauthArchivedPage = Number(data.archived?.pagination?.page ?? archivedPage)
     state.dataset.state = 'ready'
     delete document.body.dataset.oauthPending
+    mark?.(data)
     globalThis.__a2bView?.finish()
   } catch (error) {
     if (request !== oauthRequest) return
+    mark?.(null)
     globalThis.__a2bView?.finish('error')
     state.dataset.state = 'error'
     state.textContent = `核算失败：${error.message}，请刷新重试`
@@ -509,7 +517,7 @@ async function oauthCostPage() {
         candidate.setAttribute('aria-selected', String(active))
         candidate.setAttribute('tabindex', active ? '0' : '-1')
       })
-      await loadOauthCost({ refresh: true })
+      await loadOauthCost({ refresh: true, switching: true })
     })
   })
   const refreshInterval = $('#oauth-cost-refresh-interval')

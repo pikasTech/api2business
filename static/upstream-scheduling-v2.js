@@ -468,6 +468,8 @@ async function loadScope(forceRefresh = false, initialRead = null) {
   }
   const scope = state.activeScope
   const requestId = ++state.scopeRequestId
+  const mark = state.snapshot && state.snapshot.scope !== scope
+    ? globalThis.__a2bView?.switchView?.('scopeSwitch', () => requestId === state.scopeRequestId && state.activeScope === scope) : null
   const button = $('#v2-refresh')
   button.disabled = true
   $('#v2-data-state').textContent = forceRefresh ? '刷新中' : '读取中'
@@ -483,9 +485,11 @@ async function loadScope(forceRefresh = false, initialRead = null) {
     const display = renderSnapshot(data)
     delete document.body.dataset.scopePending
     if (display.previous) globalThis.__a2bView?.detail?.('previousSnapshot')
+    mark?.(display.usable ? data : null)
     globalThis.__a2bView?.finish(display.usable ? 'ready' : 'error')
   } catch (error) {
     if (requestId !== state.scopeRequestId || state.activeScope !== scope) return
+    mark?.(null)
     globalThis.__a2bView?.finish('error')
     const message = error instanceof Error ? error.message : String(error)
     $('#v2-data-state').textContent = forceRefresh ? '刷新失败' : '读取失败'

@@ -21,7 +21,7 @@ export function watchFirstView(page) {
   let observer, elementObserver
   const warn = () => console.warn('未能采集网页性能数据')
   const mark = name => performance.mark('a2b:' + name)
-  const safe = fn => (...args) => { try { fn(...args) } catch { warn() } }
+  const safe = fn => (...args) => { try { return fn(...args) } catch { warn() } }
   mark('module')
   metrics.moduleMs = performance.now()
   if (metrics.assetRetryMs != null) metrics.assetRecoveryMs = Math.max(0, metrics.moduleMs - metrics.assetRetryMs)
@@ -298,26 +298,40 @@ export function watchFirstView(page) {
   }
   addEventListener('error', event => fault(/^ResizeObserver loop/u.test(/** @type {ErrorEvent} */ (event).message ?? '') ? 'resizeWarnings' : 'runtimeErrors'))
   addEventListener('unhandledrejection', () => fault('rejections'))
+  // Keep the first visible success and first error per action. A response
+  // replaced between rendering and painting no longer owns this selection.
+  function selection(action, current, fromNavigation = false) {
+    if (ended || hidden || (!fromNavigation && outcome !== 'ready')) return
+    const start = fromNavigation ? 0 : performance.now()
+    return safe(data => {
+      const key = action + (data ? 'ViewMs' : 'ErrorMs')
+      if (ended || metrics[key] != null) return
+      const phase = data && rankingReads?.get(data)
+      requestAnimationFrame(() => requestAnimationFrame(safe(() => {
+        if (ended || metrics[key] != null || !current() || document.visibilityState === 'hidden') return
+        metrics[key] = performance.now() - start
+        if (data && action === 'auto' && phase) servicePhases(phase, 'auto')
+        if (data && action === 'poolSwitch') {
+          if (Number.isFinite(data.queryDurationMs)) metrics.poolSwitchQueryMs = data.queryDurationMs
+          if (Number.isFinite(data.queueDurationMs)) metrics.poolSwitchQueueMs = data.queueDurationMs
+        }
+        mark((rankingReads ? 'ranking-' : '') + action + (data ? '-view' : '-error'))
+        if (rankingReads) publish(false, true)
+        else reportLateMetrics()
+      })))
+    })
+  }
   return {
     finish,
-    // One foreground measurement per action and outcome. Superseded
-    // selections cannot report a duration after a newer view took over.
     ranking: (action, current) => {
-      if (!rankingReads || ended || outcome !== 'ready' || !['week','month','auto'].includes(action)) return
-      const start = performance.now()
-      return safe(data => {
-        const key = action + (data ? 'ViewMs' : 'ErrorMs')
-        if (ended || metrics[key] != null) return
-        const phase = data && rankingReads.get(data)
-        requestAnimationFrame(() => requestAnimationFrame(safe(() => {
-          if (ended || metrics[key] != null || !current() || document.visibilityState === 'hidden') return
-          metrics[key] = performance.now() - start
-          if (data && action === 'auto' && phase) servicePhases(phase, 'auto')
-          mark('ranking-' + action + (data ? '-view' : '-error'))
-          publish(false, true)
-        })))
-      })
+      if (rankingReads && ['week','month','auto'].includes(action)) return selection(action, current)
     },
+    switchView: safe((action, current) => {
+      if (page === 'upstream-scheduling-v2' && action === 'scopeSwitch') return selection(action, current)
+      if (page === 'oauth-cost' && ['oauthRuntime','poolSwitch','poolRuntime'].includes(action)) {
+        return selection(action, current, action === 'oauthRuntime')
+      }
+    }),
     detail: safe((key, error = false) => {
       if (ended) return
       if (page === 'ranking' && key === 'alternateDaily') {
