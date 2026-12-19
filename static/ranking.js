@@ -212,7 +212,7 @@ function scheduleRankingRefresh(checkAge = false) {
   }, delay)
 }
 
-async function rankingResponse(url, days, refresh, automatic) {
+async function rankingResponse(url, days, refresh, automatic, onCold = undefined) {
   const valid = (value, count = days) => validRanking(value, count)
   if (!refresh) {
     try {
@@ -229,15 +229,44 @@ async function rankingResponse(url, days, refresh, automatic) {
           }
         }
       }
-      const cached = prior ?? await requestJson(url, { refresh: false }, 60000)
+      const cached = prior ?? await cachedRankingRead(url)
       if (valid(cached) && cached.ranking.trend.endDate === rankingToday(cached.ranking.trend)) return cached
     } catch (error) {
       if (!(error instanceof Error) || error.message !== '缓存尚未刷新') throw error
     }
   }
+  if (!refresh) onCold?.()
   const fresh = await requestJson(url, { refresh: true, headers: automatic || !refresh ? { 'x-ranking-incremental': '1' } : {} }, 60000)
   if (!valid(fresh)) throw new Error(`用户用量响应缺少汇总或完整的 ${days} 天毛利曲线`)
   return fresh
+}
+
+// When the requested window needs a rebuild, its other same-filter window
+// may already hold today's cards. A second click shares this cache-only GET.
+const rankingCacheReads = new Map()
+function cachedRankingRead(url) {
+  if (!rankingCacheReads.has(url)) {
+    const read = requestJson(url, { refresh: false }, 60000)
+    rankingCacheReads.set(url, read.finally(() => rankingCacheReads.delete(url)))
+  }
+  return rankingCacheReads.get(url)
+}
+
+async function previewRankingDay(days, exclude, generation) {
+  if (rankingSnapshot || globalThis.__a2bSummaryPending || generation !== rankingRequest) return
+  const alternate = days === 30 ? 7 : 30
+  try {
+    const data = await cachedRankingRead(`/api/ranking?days=${alternate}&excludeInternal=${exclude}`)
+    const rank = data?.ranking
+    if (generation !== rankingRequest || !rankingLoading || rankingSnapshot || globalThis.__a2bSummaryPending ||
+        !validRanking(data,alternate) || rank.excludeInternal !== exclude || rank.costError || !rank.totals ||
+        rank.endDate !== rank.trend.endDate || rank.endDate !== rankingToday(rank.trend)) return
+    renderRankingSummary($, rank, true)
+    $('#ranking-trend-state').textContent = `已显示当日汇总 · 正在计算最近 ${days} 天曲线…`
+    globalThis.__a2bView?.detail?.('alternateDaily')
+  } catch (error) {
+    if (error?.message !== '缓存尚未刷新') console.warn('未能提前读取当日汇总，继续计算所选窗口')
+  }
 }
 
 async function refreshRankingPage(refresh) {
@@ -249,6 +278,9 @@ async function refreshRankingPage(refresh) {
 async function loadRanking(automatic = false, refresh = false, resetPage = false) {
   if (automatic && rankingLoading) return
   const generation = ++rankingRequest
+  const switching = !refresh && !resetPage && rankingSnapshot && rankingSnapshot.trend?.days !== rankingTrendDays
+  const action = automatic ? 'auto' : switching ? (rankingTrendDays === 7 ? 'week' : 'month') : null
+  const measured = action && globalThis.__a2bView?.ranking?.(action, () => generation === rankingRequest)
   rankingLoading = true
   const button = $('#ranking-refresh')
   button.disabled = true; button.classList.add('is-loading'); button.setAttribute('aria-busy', 'true')
@@ -257,7 +289,9 @@ async function loadRanking(automatic = false, refresh = false, resetPage = false
     const url = `/api/ranking?days=${rankingTrendDays}&excludeInternal=${rankingExcludeInternal}`
     const key = url + (refresh ? automatic ? ':auto' : ':manual' : ':cached')
     if (!rankingPending.has(key)) {
-      rankingPending.set(key, rankingResponse(url, rankingTrendDays, refresh, automatic)
+      const days = rankingTrendDays, exclude = rankingExcludeInternal
+      const onCold = generation === 1 ? () => { void previewRankingDay(days, exclude, generation) } : undefined
+      rankingPending.set(key, rankingResponse(url, days, refresh, automatic, onCold)
         .finally(() => rankingPending.delete(key)))
     }
     const data = await rankingPending.get(key)
@@ -288,10 +322,12 @@ async function loadRanking(automatic = false, refresh = false, resetPage = false
       }
     }
     renderRanking(data)
+    measured?.(data)
     globalThis.__a2bView?.finish()
   }
   catch (error) {
     if (generation !== rankingRequest) return
+    measured?.(null)
     globalThis.__a2bView?.finish('error')
     $('#ranking-state').textContent = '刷新失败：' + error.message
     throw error

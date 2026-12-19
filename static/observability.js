@@ -166,6 +166,10 @@ const perfFields = {
   documentTransferBytes: '文档传输量', documentDecodedBytes: '文档解压后大小', scriptCount: '主模块启动前脚本数',
   scriptTransferBytes: '首批脚本传输量', scriptDecodedBytes: '首批脚本解压后大小',
   lastScriptEndMs: '首批脚本接收完成', moduleStartWaitMs: '脚本收齐至主模块执行',
+  weekViewMs: '切到 7 天', monthViewMs: '切到 30 天', weekErrorMs: '切换 7 天报错', monthErrorMs: '切换 30 天报错',
+  autoViewMs: '用量自动刷新', autoErrorMs: '用量自动刷新报错', autoServerMs: '自动刷新服务端处理',
+  autoRatesMaxMs: '刷新费率最长读取', autoQueryMaxMs: '刷新用量最长查询', autoQueueMaxMs: '刷新用量最长排队',
+  ratesMaxMs: '历史费率最长读取', probeRatesMaxMs: '探活历史费率最长读取',
   probeServerMs: '探活成本服务端处理', probeOperationsMaxMs: '探活成本经营库最长读取',
   probeQueryMaxMs: '探活成本最长查询', probeQueueMaxMs: '探活成本排队最长等待',
   probeCostsMs: '探活成本就绪', probeErrorMs: '探活成本报错',
@@ -196,7 +200,7 @@ function perfDetails(row) {
     <p class="section-state">版本 ${escape(row.revision)} · ${time(row.latest)} · 成功 ${row.ready} · 失败 ${row.errors} · 提前离开 ${row.abandoned} · 脚本错误 ${row.scriptErrors}</p>
     <p class="section-state">首屏读取异常访问数 · 网络 ${row.networkErrors ?? 0} · 超时 ${row.readTimeouts ?? 0} · HTTP ${row.httpErrors ?? 0} · 响应异常 ${row.responseErrors ?? 0}</p>
     <p class="section-state">随文档返回 ${row.prefilled ?? 0} · 内存命中 ${row.memory} · 持久缓存或快照命中 ${row.hits} · 缓存缺失 ${row.misses} · 网络重试 ${row.retried ?? 0} 次访问</p>
-    <p class="section-state">入口脚本重试 ${row.assetRetries ?? 0} · 成功恢复 ${row.assetsRecovered ?? 0} · 样式重试 ${row.styleRetries ?? 0} · 样式失败 ${row.styleErrors ?? 0}${row.page === 'upstream-scheduling-v2' ? ' · 沿用上次快照 ' + (row.previousSnapshots ?? 0) : ''}</p>
+    <p class="section-state">入口脚本重试 ${row.assetRetries ?? 0} · 成功恢复 ${row.assetsRecovered ?? 0} · 样式重试 ${row.styleRetries ?? 0} · 样式失败 ${row.styleErrors ?? 0}${row.page === 'upstream-scheduling-v2' ? ' · 沿用上次快照 ' + (row.previousSnapshots ?? 0) : row.page === 'ranking' ? ' · 沿用当日汇总 ' + (row.alternateDaily ?? 0) : ''}</p>
     ${timingTable(success,'首屏成功')}
     ${timingTable(row.failureTimings,'首屏失败')}
     ${timingTable(row.exitTimings,'提前离开')}

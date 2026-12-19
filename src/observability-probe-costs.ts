@@ -86,11 +86,13 @@ export const probeCostSql = `WITH ${observedRateEventsSql}, probe_keys AS (
 ), group_rows AS (
   SELECT id,name FROM groups WHERE id IN (SELECT group_id FROM probe_costs WHERE group_id IS NOT NULL)
 )
-SELECT jsonb_build_object(
-  'probeCosts',COALESCE((SELECT jsonb_agg(t) FROM probe_costs t),'[]'::jsonb),
-  'days',COALESCE((SELECT jsonb_agg(t ORDER BY t.day) FROM days t),'[]'::jsonb),
-  'accounts',COALESCE((SELECT jsonb_agg(t) FROM account_rows t),'[]'::jsonb),
-  'groups',COALESCE((SELECT jsonb_agg(t) FROM group_rows t),'[]'::jsonb)
+-- This single response is read once by the caller. Build the wire JSON
+-- directly instead of constructing a binary tree and serializing it again.
+SELECT json_build_object(
+  'probeCosts',COALESCE((SELECT json_agg(t) FROM probe_costs t),'[]'::json),
+  'days',COALESCE((SELECT json_agg(t ORDER BY t.day) FROM days t),'[]'::json),
+  'accounts',COALESCE((SELECT json_agg(t) FROM account_rows t),'[]'::json),
+  'groups',COALESCE((SELECT json_agg(t) FROM group_rows t),'[]'::json)
 ) AS facts`;
 
 interface CostResolution {

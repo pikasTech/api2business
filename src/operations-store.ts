@@ -488,7 +488,11 @@ export class OperationsStore {
     return await this.withConnectionRecovery(() => this.readDeadline(operation(), this.readTimeoutMs));
   }
 
-  private async readQuery<T>(query: () => PromiseLike<T> & { cancel?: () => void }, timeoutMs = this.readTimeoutMs): Promise<T> {
+  private async readQuery<T>(
+    query: () => PromiseLike<T> & { cancel?: () => void },
+    timeoutMs = this.readTimeoutMs,
+    phase?: "rates_max",
+  ): Promise<T> {
     const atCall = new Error();
     return await this.withConnectionRecovery(async () => {
       const startedAt = performance.now();
@@ -500,7 +504,11 @@ export class OperationsStore {
           caller, durationMs: Math.round(performance.now() - startedAt),
           errorType: error instanceof Error ? error.name : "unknown", valuesPrinted: false }));
         throw error;
-      } finally { recordPhase("ops_max", performance.now() - startedAt); }
+      } finally {
+        const elapsed = performance.now() - startedAt;
+        recordPhase("ops_max", elapsed);
+        if (phase) recordPhase(phase, elapsed);
+      }
     }, timeoutMs < this.readTimeoutMs);
   }
 
@@ -646,7 +654,13 @@ export class OperationsStore {
   }
 
   async observedCostRates(start: string, end: string) {
-    const rows = await this.readQuery(() => readRateChanges(this.sql,start,end));
+    // JSON expansion and generated day ranges inflate the estimated cost by
+    // orders of magnitude. LLVM compilation can take longer than the read
+    // itself. Apply this hint only to the single, retryable read transaction.
+    const rows = await this.readQuery(() => this.sql.begin("READ ONLY", async tx => {
+      await tx.unsafe("SET LOCAL jit = off");
+      return await readRateChanges(tx,start,end);
+    }), this.readTimeoutMs, "rates_max");
     const updates = rows.at(-1)?.updates;
     if (updates) {
       rows.pop();
