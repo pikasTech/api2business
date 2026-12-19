@@ -89,3 +89,32 @@ test.skipIf(!process.env.TEST_OPERATIONS_POOL)("monitoring continues while all b
     await store.close();
   }
 }, 30000);
+
+test.skipIf(!process.env.TEST_OPERATIONS_POOL)("cache commits stay independent of dashboard reads and failed writes retain prior results", async () => {
+  const url=process.env.API2BUSINESS_DATABASE_URL;
+  if (!url?.includes("@127.0.0.1:")) throw Error("use isolated PostgreSQL");
+  for (const prepare of [false,true]) {
+    const store: OperationsStore=new OperationsStore(url,undefined,prepare);
+    const main=store["sql"];
+    const held: Array<{release(): void}> = [];
+    const key=crypto.randomUUID();
+    try {
+      await store.migrate();
+      for (let i=0;i<2;i++) held.push(await main.reserve());
+      const body=JSON.stringify({name:"月度流水",rows:"界".repeat(90000)});
+      const reply=await store.setApiCache(key,200,{"content-type":"application/json"},body);
+      expect(reply.body).toBe(body);
+      await expect(store.setApiCache(key,200,{},"invalid\x00row")).rejects.toThrow();
+      for (const connection of held.splice(0)) connection.release();
+      const stored=await store.getApiCache(key);
+      expect(stored?.body).toBe(body);
+      expect(stored?.cached_at).toEqual(reply.cached_at);
+      const next=await store.setApiCache(key,200,{},"replacement");
+      expect((await store.getApiCache(key))?.body).toEqual(next.body);
+      expect(store.connectionStatus().connectionRecycles).toBe(0);
+    } finally {
+      for (const connection of held) connection.release();
+      await store.close();
+    }
+  }
+}, 45000);

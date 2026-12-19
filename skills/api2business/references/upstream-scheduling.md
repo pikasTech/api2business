@@ -1331,7 +1331,9 @@ bun skills/api2business/scripts/api2business-cli.ts accounts idle-probe review \
   避免批量历史刷新占满收支、审计和健康检查所在的主池。
   平台质量曲线只取各采样的时间、评分、失败率和首字延迟。
   仅最新一点读取参与账号与全部统计。错误列表已有截止时间时跳过采样查询，否则只读最新时间。
-  费率只读事务使用 `-rates`，最多 2 个。批量写事务使用 `-mutations`，最多 1 个。
+  费率只读事务使用 `-rates`，最多 2 个。批量写与响应缓存写事务使用 `-mutations`，最多 1 个。
+  缓存正文写入不占用主池的页面读取连接。仅在提交后采用数据库返回的状态、头、正文和时间，
+  不重放提交状态未知的写入。失败保留旧快照，当前刷新明确报错，见[连接隔离测试](../../../src/operations-pools.test.ts)。
   `-observations` 独占 1 个连接写[观测记录和心跳](../../../docs/specs/operational-observability.md)。
   以上事务和观测池按需建立。`-priority` 独占 1 个连接持有调度锁。每个实例合计最多 8 个常驻连接。
 - [模型同步历史](../../../src/model-sync-history.ts)先对轮次分页，再关联账号。
