@@ -1,3 +1,4 @@
+import { observationErrorKind } from "./observation-write";
 import { DateTime } from "luxon";
 import { monitorEventLoopDelay } from "node:perf_hooks";
 import type { WebSample } from "./web-performance";
@@ -249,16 +250,29 @@ export class OperationalObservability {
     const oldest=Date.now()-this.config.observability.retentionDays*86400000;
     this.failedWriteTimes=this.failedWriteTimes.filter(at=>Date.parse(at)>=oldest);
     this.beat=this.store.observeInstance(this.instanceId,this.startedAt,this.failedWrites,this.config.observability.retentionDays,[...this.failedWriteTimes])
-      .catch(() => { this.failedWrites++; this.failedWriteTimes.push(new Date().toISOString()); console.error(JSON.stringify({ observedAt:new Date().toISOString(), component:"observability",error:"heartbeat_write_failed" })); })
+      .catch(error => this.failedObservation(error, new Date().toISOString()))
       .finally(() => { this.beat=null; });
     return this.beat;
+  }
+  private failedObservation(error: unknown, observedAt: string, path?: string) {
+    this.failedWrites++;
+    this.failedWriteTimes.push(observedAt);
+    console.error(JSON.stringify({ observedAt, component: "observability", path, reason: observationErrorKind(error),
+      error: path ? "http_observation_write_failed" : "heartbeat_write_failed", valuesPrinted: false }));
+  }
+  private async flushObservations() {
+    // A concurrent heartbeat may already have copied the failure counts
+    // before one of the pending samples failed. Flush a fresh snapshot.
+    await Promise.all(this.pending);
+    await this.beat;
+    await this.touch();
   }
   observe(request: Request, response: Response, durationMs: number) {
     const path=observationPath(new URL(request.url).pathname);
     if (!path || !this.config.observability) return;
     const completedAt=new Date().toISOString();
     const write=this.store.observeHttp(completedAt,this.instanceId,path,response.status,durationMs)
-      .catch(() => { this.failedWrites++; this.failedWriteTimes.push(completedAt); console.error(JSON.stringify({ observedAt:completedAt, component:"observability",error:"http_observation_write_failed" })); })
+      .catch(error => this.failedObservation(error, completedAt, path))
       .finally(() => this.pending.delete(write));
     this.pending.add(write);
   }
@@ -275,7 +289,7 @@ export class OperationalObservability {
     return { ok: true, window, rows };
   }
 
-  async close() { this.loop?.disable(); if (this.heartbeat) clearInterval(this.heartbeat); await Promise.all(this.pending); await this.touch(); }
+  async close() { this.loop?.disable(); if (this.heartbeat) clearInterval(this.heartbeat); await this.flushObservations(); }
   async get(id: string) {
     if (!/^[\da-f-]{36}$/u.test(id)) throw new Error("invalid report id");
     const stored=await this.store.getSnapshot(`observability:${id}`);
@@ -401,7 +415,7 @@ export class OperationalObservability {
   async report(start?: string | null,end?: string | null) {
     if (!this.config.observability) throw new Error("observability is not configured in owning YAML");
     const window=observationWindow(start,end);
-    await Promise.all(this.pending); await this.touch();
+    await this.flushObservations();
     // The local evidence, observer history and wallet snapshot are
     // independent. All native queries still go through the same broker.
     const [query, http, sourceCoverage, walletSnapshot] = await Promise.all([

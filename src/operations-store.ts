@@ -1,3 +1,4 @@
+import { observationSchema, persistSample } from "./observation-write";
 import { readRateChanges, saveRateDays } from "./observed-rates";
 import { webPerformanceSql, type WebSample } from "./web-performance";
 import { recordPhase } from "./request-timing";
@@ -67,26 +68,7 @@ export class OperationsStore {
 
   async migrate(): Promise<void> {
     await this.sql.unsafe(`
-      CREATE TABLE IF NOT EXISTS api2business_http_observations (
-        completed_at timestamptz NOT NULL, instance_id text NOT NULL,
-        path text NOT NULL, status integer NOT NULL, duration_ms double precision NOT NULL
-      );
-      CREATE INDEX IF NOT EXISTS api2business_http_observations_time
-        ON api2business_http_observations(completed_at);
-      CREATE INDEX IF NOT EXISTS api2business_http_observations_path_time
-        ON api2business_http_observations(path, completed_at);
-      CREATE TABLE IF NOT EXISTS api2business_web_observations (
-        sample_id uuid PRIMARY KEY, received_at timestamptz NOT NULL DEFAULT now(),
-        page text NOT NULL, viewport text NOT NULL, source text NOT NULL, revision text NOT NULL,
-        outcome text NOT NULL, cache text NOT NULL, final boolean NOT NULL, metrics jsonb NOT NULL
-      );
-      CREATE INDEX IF NOT EXISTS api2business_web_observations_time ON api2business_web_observations(received_at);
-      CREATE TABLE IF NOT EXISTS api2business_observer_instances (
-        instance_id text PRIMARY KEY, started_at timestamptz NOT NULL,
-        last_seen_at timestamptz NOT NULL, failed_writes integer NOT NULL DEFAULT 0
-      );
-      ALTER TABLE api2business_observer_instances
-        ADD COLUMN IF NOT EXISTS failed_write_times jsonb;
+      ${observationSchema}
       CREATE TABLE IF NOT EXISTS api2business_cash_entries (
         id uuid PRIMARY KEY,
         occurred_on date NOT NULL,
@@ -609,15 +591,17 @@ export class OperationsStore {
   }
 
   async observeHttp(completedAt: string, instanceId: string, path: string, status: number, durationMs: number) {
-    await this.persistQuery(() => this.sql`INSERT INTO api2business_http_observations
-      (completed_at,instance_id,path,status,duration_ms)
-      VALUES (${completedAt},${instanceId},${path},${status},${durationMs})`);
+    const eventId = crypto.randomUUID();
+    await persistSample("http", () => this.persistQuery(() => this.sql`INSERT INTO api2business_http_observations
+      (event_id,completed_at,instance_id,path,status,duration_ms)
+      VALUES (${eventId}::uuid,${completedAt},${instanceId},${path},${status},${durationMs})
+      ON CONFLICT(event_id) WHERE event_id IS NOT NULL DO NOTHING`));
   }
 
   async observeWeb(sample: WebSample) {
     // A detail fills gaps. CLS is monotonic during this visit and can cross
     // the good threshold long after the first packet. A final beacon wins.
-    await this.persistQuery(() => this.sql`
+    await persistSample("web", () => this.persistQuery(() => this.sql`
       INSERT INTO api2business_web_observations AS previous
         (sample_id,page,viewport,source,revision,outcome,cache,final,metrics)
       VALUES (${sample.id}::uuid,${sample.page},${sample.viewport},${sample.source},${sample.revision},
@@ -637,7 +621,7 @@ export class OperationsStore {
         AND previous.cache=EXCLUDED.cache
         AND previous.page=EXCLUDED.page AND previous.source=EXCLUDED.source
         AND previous.revision=EXCLUDED.revision AND previous.viewport=EXCLUDED.viewport
-        AND previous.outcome=EXCLUDED.outcome`);
+        AND previous.outcome=EXCLUDED.outcome`));
   }
 
   async webPerformance(start: string, end: string) {
