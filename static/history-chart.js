@@ -1,5 +1,9 @@
 import { decimal, escapeHtml } from './format.js'
-const axisClock = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', hour: '2-digit', minute: '2-digit', hour12: false })
+let axisClock
+function clockLabel(date) {
+  axisClock ??= new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', hour: '2-digit', minute: '2-digit', hour12: false })
+  return axisClock.format(date)
+}
 
 function number(value, digits = 0) {
   if (value === null || value === undefined || Number.isNaN(Number(value))) return '—'
@@ -71,7 +75,7 @@ export function historyChartMarkup(points, { series, valueFormatter, timeFormatt
     return `${polylines}${currentPoint}${clippedHigh}${clippedLow}`
   }).join('')
   const first = new Date(chartPoints[0].sampledAt), last = new Date(chartPoints.at(-1).sampledAt)
-  const label = timeFormatter ?? axisClock.format
+  const label = timeFormatter ?? clockLabel
   const hasMissing = missingKey !== null && chartPoints.some((point) => Boolean(point[missingKey]))
   const legend = `${series.map(({ className, label: seriesLabel }) => `<span class="history-chart-legend-item ${className}">${escapeHtml(seriesLabel ?? '')}</span>`).join('')}${hasMissing ? '<span class="history-chart-legend-item chart-missing-legend">缺数据沿用</span>' : ''}`
   const hoverWidth = (plotRight - plotLeft) / Math.max(1, chartPoints.length - 1)
@@ -104,7 +108,7 @@ function historyPaths(values, points, missingKey, className, x, y) {
 
 export function historyTooltip(point, { series, valueFormatter, timeFormatter, unit, missingKey, pointDetails }) {
   const format = valueFormatter ?? (value => number(value, 2))
-  const lines = [(timeFormatter ?? axisClock.format)(new Date(point.sampledAt))]
+  const lines = [(timeFormatter ?? clockLabel)(new Date(point.sampledAt))]
   for (const { key, label } of series) {
     const value = finiteChartValue(point[key])
     lines.push(`${label ?? key}：${value === null ? '无数据' : format(value) + (unit ? ' ' + unit : '')}`)

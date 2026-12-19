@@ -31,7 +31,25 @@ export function watchFirstView(page) {
     })
     observer.observe({ type: 'longtask', buffered: true })
   }
+  const cardKey = page === 'ranking' ? 'usage-total' : page === 'upstream-scheduling-v2' ? 'quality-score' : 'primary-total'
   elementObserver = globalThis.__a2bElementObserver
+  // The early cards can have painted before this module loaded. The buffer
+  // supplies the actual paint time, not the observer's registration time.
+  if (!elementObserver && ['ranking', 'upstream-scheduling-v2', 'operations', 'upstreams', 'oauth-cost', 'quota-monitor', 'lottery', 'observability', 'bugteam-cost'].includes(page)
+      && globalThis.PerformanceObserver?.supportedEntryTypes?.includes('element')) {
+    try {
+      elementObserver = new PerformanceObserver(list => {
+        const entries = /** @type {Array<PerformanceEntry & {identifier:string,renderTime:number}>} */ (list.getEntries())
+        const entry = entries.find(e => e.identifier === cardKey && e.renderTime > 0)
+        if (entry) {
+          globalThis.__a2bElementPaint = entry.renderTime
+          elementObserver.disconnect()
+          globalThis.__a2bView?.detail?.('cardPaint')
+        }
+      })
+      elementObserver.observe({type:'element', buffered:true})
+    } catch { elementObserver = undefined; warn() }
+  }
   // Classify the first visible layout movement by a fixed page region.
   // Never send a selector, DOM text, URL, stack, or error description.
   function shiftRegion(entry) {
@@ -196,8 +214,7 @@ export function watchFirstView(page) {
     if (!outcome && !final) return
     if (!firstSent) timings()
     if (elementObserver) {
-      const key = page === 'ranking' ? 'usage-total' : 'quality-score'
-      const first = elementObserver.takeRecords().find(e => e.identifier === key && e.renderTime > 0)
+      const first = elementObserver.takeRecords().find(e => e.identifier === cardKey && e.renderTime > 0)
       const paint = globalThis.__a2bElementPaint ?? first?.renderTime
       metrics.elementSupported = 1
       if (paint > 0) metrics.summaryPaintMs ??= paint

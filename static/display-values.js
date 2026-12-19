@@ -37,3 +37,27 @@ export function usdText(value, digits = 2) {
   const numeric = Number(value)
   return Number.isFinite(numeric) ? `$${decimal(digits).format(numeric)}` : '—'
 }
+
+
+// Only the inline build runs with a currentScript. The actual entry also
+// imports these renderers, but owns the request by the time it runs.
+export function previewCards(render) {
+  if (!globalThis.document?.currentScript?.hasAttribute('data-cards')) return
+  const onCards = globalThis.__a2bOnCards
+  delete globalThis.__a2bOnCards
+  onCards?.(data => render(selector => document.querySelector(selector), data))
+    .catch(() => console.warn('未能提前展示摘要，将通过页面主程序加载'))
+}
+
+// No timing marker on a placeholder or on a later refresh. Never collect the value.
+export function cardNumber(node, raw, text) {
+  if (raw != null && Number.isFinite(Number(raw)) && !globalThis.__a2bCard && globalThis.document?.body && !document.body.dataset.firstView) {
+    globalThis.__a2bCard = true
+    node.setAttribute('elementtiming', 'primary-total')
+    if (globalThis.performance?.mark && typeof requestAnimationFrame === 'function') {
+      performance.mark('a2b:summary-dom')
+      requestAnimationFrame(() => requestAnimationFrame(() => performance.mark('a2b:summary-view')))
+    }
+  }
+  if (node.textContent !== text) node.textContent = text
+}

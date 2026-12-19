@@ -1,3 +1,4 @@
+import { lotteryCards } from './cards-lottery.js'
 import { boot, $, requestJson } from './app.js'
 import { time, escapeHtml } from './format.js'
 import { number } from './display-values.js'
@@ -7,10 +8,7 @@ function creditLabel(status) {
 }
 
 function renderLottery(data) {
-  $('#lottery-prize').textContent = number(data.prizeAmountUsd, 0)
-  $('#lottery-remaining').textContent = number(data.remainingDraws)
-  $('#lottery-eligible').textContent = number(data.eligibleUserCount)
-  $('#lottery-next').textContent = time(data.nextGrantAt)
+  lotteryCards($, data)
   $('#lottery-mode').textContent = data.automaticCredit?.enabled ? creditLabel(data.automaticCredit.mode) : '自动充值关闭'
   $('#draw-button').disabled = Number(data.remainingDraws) < 1 || Number(data.eligibleUserCount) < 1
   $('#draw-status').textContent = Number(data.remainingDraws) < 1 ? '今天的机会已用完' : `${data.eligibleUserCount} 名候选用户已就绪`

@@ -472,7 +472,7 @@ button:disabled { cursor: wait; opacity: .48; }
   .ranking-metrics strong, .ranking-metrics .usd-value { font-size: 21px; }
 }
 .ranking-toolbar { flex-wrap: wrap; }
-.ranking-table-wrap { width: 100%; }
+.ranking-table-wrap { width: 100%; container: ranking / inline-size; }
 .ranking-table { min-width: 942px; table-layout: fixed; }
 .ranking-table th { height: 34px; padding: 0 6px; }
 .ranking-table td { height: 38px; padding: 6px; }
@@ -1701,3 +1701,26 @@ body[data-page=observability] .slo-pending::before { position: absolute; top: 65
 @media (max-width: 360px) {
   .table-scroll:not([hidden]) { gap: 7px; }
 }
+
+
+/* Keep both identity columns and a whole number of values inside the viewport. */
+@container ranking (width < 942px) {
+  .ranking-table {
+    --names: clamp(126px, 100cqi - 192px, 144px);
+    --count: 1;
+    --value: calc((100cqi - var(--names)) / var(--count));
+    min-width: calc(var(--names) + 9 * var(--value));
+  }
+  .ranking-table .ranking-col-user { width: calc(var(--names) - 36px); }
+  .ranking-table col:nth-child(n + 3) { width: var(--value); }
+  .ranking-table :is(td,th):nth-child(2) { left: 36px; }
+  .ranking-table :is(td,th):first-child:not([colspan]) { position: sticky; left: 0; z-index: 3; }
+  .ranking-table .ranking-rank { background: var(--ink); }
+  .ranking-table-wrap .ranking-table .usd-value { gap: .06em; font-size: 12px; }
+}
+@container ranking (318px <= width < 444px) { .ranking-table { --count: 2; } }
+@container ranking (444px <= width < 544px) { .ranking-table { --count: 3; } }
+@container ranking (544px <= width < 644px) { .ranking-table { --count: 4; } }
+@container ranking (644px <= width < 744px) { .ranking-table { --count: 5; } }
+@container ranking (744px <= width < 844px) { .ranking-table { --count: 6; } }
+@container ranking (844px <= width < 942px) { .ranking-table { --count: 7; } }

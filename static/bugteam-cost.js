@@ -138,6 +138,9 @@ function render(data) {
     $('#bugteam-sample-state').textContent = data.lastError
       ? `${reason}，显示最近成功样本`
       : `每 ${data.sampling.intervalSeconds} 秒采样 · ${data.product}`
+    if (!document.body.dataset.firstView && Number.isFinite(latest.available)) {
+      $('#bugteam-available').setAttribute('elementtiming', 'primary-total')
+    }
     $('#bugteam-available').textContent = latest.available ?? '—'
     $('#bugteam-unit-price').textContent = displayLatest.unitPriceCny === null ? '—' : `¥${number(displayLatest.unitPriceCny, 2)}`
     $('#bugteam-cost-range').textContent = displayLatest.expectedCostCnyPerApiUsd === null

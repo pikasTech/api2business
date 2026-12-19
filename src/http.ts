@@ -269,6 +269,7 @@ const browserModules = new Set([
   "quota-monitor", "quota-availability", "quota-grouping", "upstream-values",
   "upstreams", "ranking", "ranking-summary", "operations", "oauth-cost", "account-import",
   "bugteam-cost", "lottery", "login", "observability",
+  "cards-operations", "cards-upstreams", "cards-oauth-cost", "cards-lottery", "cards-quota-monitor",
 ].map(name => "/" + name + ".js"));
 
 async function staticFile(name: string, contentType: string): Promise<Response> {

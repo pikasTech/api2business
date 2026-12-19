@@ -1,3 +1,6 @@
+import { ledgerCards } from './cards-operations.js'
+import { lotteryCards } from './cards-lottery.js'
+import { quotaAssets } from './cards-quota-monitor.js'
 import {scopeLabel} from './scheduling-summary.js'
 import {quotaDashboard} from '../src/quota-dashboard'
 import { expect, test } from 'bun:test'
@@ -24,7 +27,7 @@ function harness() {
     })
     return elements.get(id)
   }
-  return { $, document:{querySelectorAll:()=>[],body:{dataset:{}}}, location:{search:''}, URLSearchParams,
+  return { $, ledgerCards, lotteryCards, quotaAssets, document:{querySelectorAll:()=>[],body:{dataset:{}}}, location:{search:''}, URLSearchParams,
     number:String, cny:String, escapeHtml:String, time:String, compact:String, clearTimeout:noop, setTimeout:noop }
 }
 

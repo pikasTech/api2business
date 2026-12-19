@@ -126,7 +126,7 @@ test('wide table controls only show for scrollable columns, settle once per fram
   table.parentElement = wrap
   const bind = new Function('document','requestAnimationFrame','ResizeObserver','HTMLButtonElement','getComputedStyle',
     source + 'return bindTableNavigation')({createElement:()=>controls}, (fn:Function)=>frames.push(fn),
-    class { constructor(cb:Function) {resize=cb} observe(t:any){observed.push(t)} }, Button, () => ({overflowX}))
+    class { constructor(cb:Function) {resize=cb} observe(t:any){observed.push(t)} }, Button, (element:any) => ({overflowX,...element.style}))
   bind([wrap])
   expect(observed.length).toBe(2)
   const update = () => { resize(observed.map(target => ({target}))); expect(frames).toHaveLength(1); frames.shift()!() }
@@ -158,4 +158,19 @@ test('wide table controls only show for scrollable columns, settle once per fram
   wrap.clientWidth = 960
   update()
   expect(controls.hidden).toBeFalse()
+  wrap.clientWidth = 360
+  wrap.scrollLeft = 0
+  wrap.scrollWidth = 1116
+  const cells = [36,108,...Array(9).fill(108)].map((width,i)=>({
+    style:{position:'sticky',left:i<2 ? (i ? '36px' : '0px') : 'auto'},
+    getBoundingClientRect:()=>({width}),
+  }))
+  table.tHead = { rows:[{cells}] }
+  update()
+  click({target:controls.lastElementChild})
+  update()
+  expect(wrap.scrollLeft).toBe(216)
+  click({target:controls.firstElementChild})
+  update()
+  expect(wrap.scrollLeft).toBe(0)
 })

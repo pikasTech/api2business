@@ -17,6 +17,10 @@ async function bundle(entry:string, format: 'esm' | 'iife' = 'iife') {
   if (format === 'iife' && /<\/script/iu.test(code)) throw new Error('Invalid inline script ' + entry)
   return code.trimEnd()
 }
+const previews = new Map<string,string>()
+for (const page of ['operations', 'upstreams', 'oauth-cost', 'lottery', 'quota-monitor']) {
+  previews.set(page, await bundle('cards-' + page + '.js'))
+}
 const recovery = await bundle('asset-recovery.js')
 const firstRead = await bundle('first-request.js')
 const handoff = await bundle('first-handoff.js')
@@ -55,6 +59,11 @@ await build({
           + (page === 'login' ? '' : '<script data-cold="1" data-page="' + page + '">' + firstRead + '</script>')
         const header = html.replace(/<meta name="viewport"[^>]+>/iu, meta => meta + boot)
           .replace('<div data-shell></div>', () => '<div data-shell>' + navigation(page) + '</div>')
+        const preview = previews.get(page)
+        if (preview) {
+          if (!header.includes('</main>')) throw new Error('Missing card anchor for ' + page)
+          return header.replace('</main>', () => '</main><script data-cards>' + preview + '</script>')
+        }
         if (page !== 'ranking') return header
         return header.replace('<section class="ranking-trend"', tag =>
           '<script>' + mark + '</script><script data-cold="1">' + summary + '</script>' + tag)

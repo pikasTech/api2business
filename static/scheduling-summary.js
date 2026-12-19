@@ -36,6 +36,9 @@ export function renderQualitySummary($, quality, scope) {
   const label = scopeLabel(scope)
   $('#v2-quality-title').textContent = `${label} 综合质量`
   $('#v2-quality-state').textContent = `最近 ${number(quality?.recentCallLimit)} 次被动调用 · 评分采样 ${time(quality?.sampledAt)}${quality?.sampleStale ? '（陈旧）' : ''} · 排除语音和内部探活`
+  if (Number.isFinite(score) && globalThis.document?.body && !document.body.dataset.firstView) {
+    $('#v2-quality-score').setAttribute('elementtiming', 'quality-score')
+  }
   $('#v2-quality-score').textContent = Number.isFinite(score) ? score.toFixed(1) : '—'
   $('#v2-quality-grade').textContent = grade === 'insufficient' ? '证据不足' : `${grade} 级`
   $('#v2-quality-outcomes').textContent = `${number(quality?.rawSuccessRequests ?? quality?.successRequests)} / ${number(quality?.rawFailureRequests ?? quality?.failureRequests)}`

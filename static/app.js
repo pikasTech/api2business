@@ -63,6 +63,27 @@ export async function requestJson(url, options = {}, timeoutMs = 20000) {
 // Batch all reads before writes. Some tables live inside collapsed panels,
 // change width after a refresh, or become cards at narrow breakpoints.
 function bindTableNavigation(wraps) {
+  function pageStep(wrap, table, direction) {
+    const width = wrap.clientWidth
+    const headers = table.tHead?.rows[0]?.cells
+    if (!headers?.length) return Math.max(48, width - Math.min(140, width / 2)) * direction
+    let x = 0, pinned = 0
+    const stops = []
+    for (const cell of headers) {
+      const size = cell.getBoundingClientRect().width
+      const style = getComputedStyle(cell)
+      if (style.position === 'sticky' && style.left !== 'auto') pinned = Math.max(pinned, parseFloat(style.left) + size)
+      else if (size > 0) stops.push(x)
+      x += size
+    }
+    const distance = Math.max(width - pinned, 48)
+    const offset = wrap.scrollLeft + pinned
+    // Prefer a whole-column boundary. An oversized column still has to
+    // scroll by one viewport at a time so no content can be skipped.
+    const steps = stops.map(left => (left - offset) * direction)
+      .filter(delta => delta > 1 && delta <= distance + 1)
+    return direction * (steps.length ? Math.max(...steps) : distance)
+  }
   const links = new Map()
   const pending = new Set()
   let frame = 0
@@ -108,8 +129,8 @@ function bindTableNavigation(wraps) {
     controls.innerHTML = '<button type="button" aria-label="查看左侧列">←</button><span>左右滑动查看更多</span><i aria-hidden="true"></i><button type="button" aria-label="查看右侧列">→</button>'
     controls.addEventListener('click', event => {
       if (!(event.target instanceof HTMLButtonElement)) return
-      const step = Math.max(48, wrap.clientWidth - Math.min(140, wrap.clientWidth / 2))
-      wrap.scrollBy({ left: event.target === controls.firstElementChild ? -step : step })
+      const direction = event.target === controls.firstElementChild ? -1 : 1
+      wrap.scrollBy({ left: pageStep(wrap, table, direction) })
     })
     links.set(wrap, controls)
     wrap.before(controls)

@@ -1,9 +1,10 @@
+import { upstreamCards } from './cards-upstreams.js'
 import { boot, $, requestJson, refreshIntervals } from './app.js'
 import { time, escapeHtml } from './format.js'
 import { number, usd, compact, cny, percent, usdText } from './display-values.js'
 import { renderPager } from './pager.js'
 import { balanceNumber } from './balance-format.js'
-import { renderHistoryChart, finiteChartValue } from './history-chart.js'
+import { renderHistoryChart } from './history-chart.js'
 import { renderDonut } from './score-visuals.js'
 import { displayAccountName, applyUpstreamValuationPolicy, upstreamBalancePresentation, upstreamStatus, upstreamGroupMarkup, upstreamOperationId, upstreamUsageMarkup, upstreamMultiplierPresentation, waitUpstreamJob } from './upstream-values.js'
 
@@ -103,24 +104,7 @@ async function upstreamsPage() {
     try {
       const summary = await requestJson('/api/upstreams/quota-summary')
       if (generation !== summaryGeneration) return
-      const points = Array.isArray(summary.history) ? summary.history : []
-      const total = Number(summary.totalRemainingCny), schedulable = Number(summary.schedulableRemainingCny)
-      const known = summary.totalRemainingCny != null && Number.isFinite(total)
-      $('#quota-total').textContent = known ? cny(total) : '—'
-      $('#quota-schedulable').textContent = summary.schedulableRemainingCny == null ? '—' : cny(schedulable)
-      $('#quota-consumed').textContent = summary.consumedCny == null ? '暂不可计算' : cny(summary.consumedCny)
-      $('#quota-output').textContent = summary.apiAmountUsd == null ? '暂不可计算' : usdText(summary.apiAmountUsd, 3)
-      const rollingCost = finiteChartValue(summary.realtimeCostCnyPerApiUsd)
-      $('#quota-realtime-cost').textContent = rollingCost === null ? '暂不可计算' : `¥${number(rollingCost, 4)}/API 美元`
-      const hours = summary.estimatedAvailableHours == null ? null : Number(summary.estimatedAvailableHours)
-      $('#quota-estimated-hours').textContent = hours !== null && Number.isFinite(hours) ? (hours >= 24 ? `${number(hours / 24, 1)} 天` : `${number(hours, 1)} 小时`) : '暂不可估算'
-      const latestPoint = points.at(-1) ?? {}
-      const sampleSpeed = finiteChartValue(latestPoint.sampleApiAmountUsdPerHour)
-      const rollingSpeed = finiteChartValue(latestPoint.rollingApiAmountUsdPerHour)
-      const sampleCost = finiteChartValue(summary.sampleRealtimeCostCnyPerApiUsd)
-      $('#quota-sample-speed').textContent = sampleSpeed === null ? '暂不可计算' : usdText(sampleSpeed, 2)
-      $('#quota-rolling-speed').textContent = rollingSpeed === null ? '暂不可计算' : usdText(rollingSpeed, 2)
-      $('#quota-sample-cost').textContent = sampleCost === null ? '暂不可计算' : `¥${number(sampleCost, 4)}/API 美元`
+      const { points, known, total } = upstreamCards($, summary)
       const walletDistribution = Array.isArray(summary.walletDistribution) ? summary.walletDistribution : []
       renderDonut({
         ring: $('#quota-ring'), detail: $('#quota-ring-detail'), items: walletDistribution,
@@ -128,7 +112,6 @@ async function upstreamsPage() {
         itemLabel: (item) => item.wallet,
         itemDetail: (item) => `${percent(item.ratio)} · ${cny(item.remainingCny)}${item.remainingUsd == null ? '' : ` · $${balanceNumber(item.remainingUsd, 2)}`}${item.schedulable ? '' : ' · 不可调度'}`,
       })
-      $('#quota-monitor-state').textContent = `${summary.sampledAt ? time(summary.sampledAt) : '尚无采样'} · ${number(summary.knownWallets)} 个钱包余额已知${summary.warning ? ` · ${String(summary.warning).replaceAll('个 wallet ', '个钱包')}` : ''}`
       renderQuotaCharts(points)
       globalThis.__a2bView?.finish()
     } catch (error) {

@@ -1,3 +1,4 @@
+import { quotaAssets } from './cards-quota-monitor.js'
 import { boot, $, requestJson } from './app.js'
 import { escapeHtml } from './format.js'
 import { number, cny } from './display-values.js'
@@ -96,7 +97,8 @@ function renderQuotaMonitor() {
   const totalPages = Math.max(1, Math.ceil(sorted.length / quotaMonitorPageSize)); quotaMonitorPageNumber = Math.min(quotaMonitorPageNumber, totalPages)
   const pageRows = sorted.slice((quotaMonitorPageNumber - 1) * quotaMonitorPageSize, quotaMonitorPageNumber * quotaMonitorPageSize)
   const body = $('#quota-monitor-body'); if (body) body.innerHTML = pageRows.length ? pageRows.map((row) => `<tr><td>${upstreamWalletMarkup(row)}<small>${number(row.accountCount)} 个账号 · ${escapeHtml(row.wallet)}</small></td><td>${quotaDisplay(row.remaining)}</td><td>${quotaDisplay(row.consumed24h)}</td><td>${quotaDisplay(row.consumption['codex-mix'])}</td><td>${quotaDisplay(row.consumption['no-degrade'])}</td><td>${quotaDisplay(row.consumption.ultrafast)}<small>${number(row.ultraRequests)} 次</small></td><td>${quotaDisplay(row.consumption.claude)}</td><td>${quotaDisplay(row.consumption['claude-kiro'])}</td><td>${quotaDisplay(row.consumption.grok)}</td><td>${escapeHtml(row.groups.join('、') || '—')}</td></tr>`).join('') : '<tr><td colspan="10" class="empty">暂无额度缓存数据</td></tr>'
-  const state = $('#quota-monitor-state'); if (state.dataset.state === 'ready') state.textContent = `上游总资产 ${quotaDisplay(quotaMonitorTotalRemaining)} · ${quotaRangeLabel(quotaMonitorRange)} · 已过滤 ${number(quotaMonitorExcludedWallets.size)} 个自有钱包 · 读取 ${number(quotaMonitorRows.length)} 个上游钱包 · 共 ${totalPages} 页 · ${quotaReadAt.toLocaleTimeString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false })}`
+  const state = $('#quota-monitor-state')
+  if (state.dataset.state === 'ready') quotaAssets($, quotaMonitorTotalRemaining, `${quotaRangeLabel(quotaMonitorRange)} · 已过滤 ${number(quotaMonitorExcludedWallets.size)} 个自有钱包 · 读取 ${number(quotaMonitorRows.length)} 个上游钱包 · 共 ${totalPages} 页 · ${quotaReadAt.toLocaleTimeString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false })}`)
   const consumptionLabel = $('#quota-monitor-consumption-label'); if (consumptionLabel) consumptionLabel.textContent = `${quotaRangeLabel(quotaMonitorRange)}消耗`
   const pageLabel = $('#quota-monitor-page'); if (pageLabel) pageLabel.textContent = `${quotaMonitorPageNumber} / ${totalPages} · ${number(sorted.length)} 条`
   $('#quota-monitor-prev')?.toggleAttribute('disabled', quotaMonitorPageNumber <= 1); $('#quota-monitor-next')?.toggleAttribute('disabled', quotaMonitorPageNumber >= totalPages)

@@ -5,7 +5,7 @@
   const page = document.currentScript.dataset.page
   const query = new URLSearchParams(location.search)
   const pending = new Map()
-  function start(url, refresh = false, timeoutMs = 20000) {
+  function start(url, refresh = false, timeoutMs = 20000, primary = false) {
     const controller = new AbortController()
     const headers = { 'content-type': 'application/json' }
     if (refresh) headers['x-api2business-refresh'] = '1'
@@ -23,7 +23,7 @@
       globalThis.__a2bReadRetries = (globalThis.__a2bReadRetries ?? 0) + 1
       return read()
     }).then(response => {
-      if (page === 'ranking' && response.ok) {
+      if ((page === 'ranking' || primary) && response.ok) {
         const body = response.json().then(data => ({ data }), error => ({ error }))
         globalThis.__a2bFirstJson = new WeakMap([[response, body]])
         return { response, body }
@@ -31,6 +31,19 @@
       return { response }
     }).catch(error => ({ error })).finally(() => clearTimeout(timer))
     pending.set(url, { result, controller, refresh })
+  }
+  // Only a primary read can drive the early cards. The page module consumes
+  // the same promise and wins any race with a changed filter or user action.
+  function primary(url, refresh = false) {
+    start(url, refresh, 20000, true)
+    globalThis.__a2bOnCards = async render => {
+      const first = pending.get(url)
+      if (!first) return
+      const { body } = await first.result
+      if (!body || !pending.has(url)) return
+      const { data } = await body
+      if (!globalThis.__a2bStarted && pending.has(url) && data?.ok) render(data)
+    }
   }
   globalThis.__a2bFirstRead = (url, refresh, signal) => {
     const request = pending.get(url)
@@ -65,13 +78,13 @@
     const url = '/api/v2/upstream-scheduling/snapshot?view=dashboard' + (scope ? '&scope=' + encodeURIComponent(scope) : '')
     start(url)
   } else if (page === 'quota-monitor') {
-    start('/api/upstreams/quota-summary')
+    primary('/api/upstreams/quota-summary')
     start('/api/upstreams/quota-monitor-usage?view=dashboard', false, 45000)
   } else if (page === 'oauth-cost') {
-    start('/api/oauth/runtime-summary?profile=codex')
+    primary('/api/oauth/runtime-summary?profile=codex')
     start('/api/operations/oauth-cost?profile=codex&page=1&archivedPage=1', false, 60000)
   } else if (page === 'upstreams') {
-    start('/api/upstreams/quota-summary')
+    primary('/api/upstreams/quota-summary')
     start('/api/upstreams/options')
     start('/api/upstreams?page=1')
   } else if (page === 'observability') {
@@ -89,9 +102,9 @@
     start('/api/bugteam/cost-monitor?hours=6')
     start('/api/bugteam/purchase/options')
   } else if (page === 'operations') {
-    start('/api/operations/ledger?page=1', true)
+    primary('/api/operations/ledger?page=1', true)
     start('/api/operations/audits?page=1', true)
   } else if (page === 'lottery') {
-    start('/api/lottery?view=summary', true)
+    primary('/api/lottery?view=summary', true)
   }
 })()
