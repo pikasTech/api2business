@@ -1,7 +1,7 @@
 import { observationErrorKind } from "./observation-write";
 import { DateTime } from "luxon";
 import { monitorEventLoopDelay } from "node:perf_hooks";
-import type { WebSample } from "./web-performance";
+import type { WebSample, WebSource } from "./web-performance";
 import type { AppConfig } from "./config";
 import type { OperationsStore } from "./operations-store";
 import type { Sub2ApiReadClient } from "./sub2api-read-executor";
@@ -281,11 +281,11 @@ export class OperationalObservability {
     await this.store.observeWeb(sample);
   }
 
-  async webPerformance(start?: string | null, end?: string | null) {
+  async webPerformance(start?: string | null, end?: string | null, source: WebSource | null = null) {
     const now = Date.now();
     const window = start || end ? observationWindow(start, end)
       : observationWindow(new Date(now - 86400000).toISOString(), new Date(now).toISOString(), now);
-    const rows = await this.store.webPerformance(window.start, window.end);
+    const rows = await this.store.webPerformance(window.start, window.end, source);
     return { ok: true, window, rows };
   }
 

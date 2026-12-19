@@ -25,6 +25,10 @@
   `web screenshot --profile web-performance --over-api <绝对 http(s) URL> --json`。
 - `observability web-performance --over-api <绝对 http(s) URL> --json` 返回最近 24 小时分组。
   可同时使用带时区的 `--start` 和 `--end` 比较同一时段。
+  按[首屏计时口径](../../../docs/specs/operational-observability.md#网页首屏性能)分来源核对。
+  面板来回切换时同一窗口每类最多读取一次，迟到响应不能替换当前选择。
+  有写入错误时同时检查 HTTP 状态、管理接口和网页样本。出现只读事务写入错误，
+  复测[经营库连接隔离](upstream-scheduling.md#经营库连接隔离)，验证写入条数与事务回滚后的实际记录。
 - `web screenshot --profile ranking --screen mobile --over-api <绝对 http(s) URL> --json`
   直接从手机宽度导航，换成 `desktop` 测桌面。省略 `--screen` 采集全套布局。
   使用 `--profile home` 检查根路径直达调度页。通过目录可从任一页面进入性能面板。

@@ -275,7 +275,7 @@ function perfDetails(row) {
   `
 }
 
-function renderPerformance() {
+function renderPerformance(showAll = false) {
   if (!perfData) return
   const screen = selectBox('perf-width').value
   const page = selectBox('perf-page').value
@@ -295,10 +295,17 @@ function renderPerformance() {
   if (rows.length && !revision && build && !rows.some(row => row.revision === build)) {
     $('perf-state').textContent += ' · 均为历史版本'
   }
+  if (!perfData.rows.length && perfSource === 'browser') {
+    $('perf-state').textContent = '近 24 小时暂无实际访问样本，可切换至验收探测。'
+  }
   const max = rows[0]?.timings[metric]?.p95 || 1
   const list = $('perf-rows')
   const active = new Set(Array.from(list.querySelectorAll('details[open]'), item => item.getAttribute('data-row')))
-  list.innerHTML = rows.map(row => {
+  const more = $('perf-more')
+  const visible = showAll === true ? rows : rows.slice(0,30)
+  more.hidden = visible.length === rows.length
+  if (!more.hidden) more.textContent = '显示其余 ' + (rows.length-visible.length) + ' 组 · 共 ' + rows.length + ' 组'
+  list.innerHTML = visible.map(row => {
     const view = row.timings[metric]
     const key = [row.page,row.source,row.revision,row.viewport].join('.')
     const value = view?.count === 1 ? '<span>本次 <b>'+metricValue(view.p50,metric)+'</b></span><span>单次样本</span>'
@@ -320,51 +327,100 @@ function renderPerformance() {
     if (panel.open) fill()
   })
 }
-async function loadPerformance() {
-  if (button('perf-reload').disabled) return
+// Pin both sources to the same server-selected window. The second read
+// is only made on demand. A late response never switches the active tab.
+function performanceReads() {
+  const reads = new Map()
+  let window
+  return source => {
+    if (reads.has(source)) return reads.get(source)
+    const previous = reads.values().next().value
+    const read = async () => {
+      if (!window && previous) await previous.catch(() => undefined)
+      const query = new URLSearchParams({ source })
+      if (window) {
+        query.set('start',window.start)
+        query.set('end',window.end)
+      }
+      const result = await requestJson('/api/observability/web-performance?' + query)
+      window = result.window
+      return result
+    }
+    const pending = read().catch(error => { reads.delete(source); throw error })
+    reads.set(source,pending)
+    return pending
+  }
+}
+let perfRead = performanceReads()
+let perfRequest = 0
+async function loadPerformance(fresh = false) {
+  const source = perfSource
+  const serial = ++perfRequest
+  const state = $('perf-state')
+  const reader = fresh ? performanceReads() : perfRead
   button('perf-reload').disabled = true
-  $('perf-state').textContent = '正在读取性能统计…'
+  state.setAttribute('aria-busy','true')
+  state.textContent = '正在读取' + (source === 'browser' ? '实际访问' : '验收探测') + '统计…'
   try {
-    const first = !perfData
-    perfData = await requestJson('/api/observability/web-performance')
-    if (first) selectBox('perf-page').replaceChildren(new Option('全部页面',''),
-      ...Object.entries(pageNames).map(([key,title])=>new Option(title,key)))
+    const data = await reader(source)
+    if (serial !== perfRequest) return
+    perfRead = reader
+    perfData = data
     const select = selectBox('perf-revision')
     const previous = select.value
     // Keep the open build selectable even before its first sample arrives.
     const build = document.body.dataset.build
-    const revisions = [...new Set([build, ...perfData.rows.map(row => row.revision)].filter(Boolean))]
+    const revisions = [...new Set([build, ...data.rows.map(row => row.revision)].filter(Boolean))]
     select.replaceChildren(new Option('全部版本',''), ...revisions.map(value =>
-      new Option(value === document.body.dataset.build ? '当前 · ' + value : value,value)))
+      new Option(value === build ? '当前 · ' + value : value,value)))
     if (revisions.includes(previous)) select.value = previous
     const guide = perfPanel.querySelector('.perf-guide summary')
     if (guide && build) guide.textContent = '本页版本 ' + build + ' · 统计口径'
-    if (first && !perfData.rows.some(row => row.source === 'browser') && perfData.rows.some(row => row.source === 'probe')) {
-      selectSource('probe')
-    } else renderPerformance()
-    $('perf-state').dataset.ready = 'true'
+    renderPerformance()
+    state.dataset.ready = 'true'
+    state.dataset.source = source
     if (performanceOnly) globalThis.__a2bView?.finish()
   } catch (error) {
+    if (serial !== perfRequest) return
     if (performanceOnly) globalThis.__a2bView?.finish('error')
-    $('perf-state').textContent = '性能统计未更新，' + error.message
-  } finally { button('perf-reload').disabled = false }
+    state.textContent = '性能统计未更新，' + error.message + (perfData ? ' · 保留截至 ' + time(perfData.window.end) + ' 的数据' : '')
+  } finally {
+    if (serial === perfRequest) {
+      state.removeAttribute('aria-busy')
+      button('perf-reload').disabled = false
+    }
+  }
 }
 function selectSource(source) {
+  if (source === perfSource && (perfData || button('perf-reload').disabled)) return
   perfSource = source
+  perfData = undefined
+  $('perf-rows').replaceChildren()
+  $('perf-more').hidden = true
+  delete $('perf-state').dataset.ready
+  delete $('perf-state').dataset.source
   for (const id of ['browser','probe']) {
     $('perf-' + id).setAttribute('aria-pressed', String(source === id))
     $('perf-' + id).classList.toggle('is-active', source === id)
   }
-  renderPerformance()
+  void loadPerformance()
 }
-perfPanel.addEventListener('toggle', () => { if (perfPanel.open && !perfData) void loadPerformance() })
+perfPanel.addEventListener('toggle', () => {
+  if (perfPanel.open && !perfData && !button('perf-reload').disabled) void loadPerformance()
+})
 $('perf-browser').onclick = () => selectSource('browser')
 $('perf-probe').onclick = () => selectSource('probe')
-selectBox('perf-width').onchange = renderPerformance
-selectBox('perf-page').onchange = renderPerformance
-selectBox('perf-metric').onchange = renderPerformance
-selectBox('perf-revision').onchange = renderPerformance
-button('perf-reload').onclick = loadPerformance
+selectBox('perf-page').replaceChildren(new Option('全部页面',''),
+  ...Object.entries(pageNames).map(([key,title])=>new Option(title,key)))
+for (const id of ['perf-width','perf-page','perf-metric','perf-revision']) {
+  selectBox(id).onchange = () => renderPerformance()
+}
+button('perf-more').onclick = () => {
+  const next = $('perf-rows').childElementCount
+  renderPerformance(true)
+  $('perf-rows').children[next]?.querySelector('summary')?.focus({preventScroll:true})
+}
+button('perf-reload').onclick = () => { void loadPerformance(true) }
 if (location.hash === '#web-performance') {
   if (perfPanel.open) void loadPerformance()
   else perfPanel.open = true

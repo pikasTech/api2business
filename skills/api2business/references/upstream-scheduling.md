@@ -659,10 +659,10 @@ bun skills/api2business/scripts/api2business-cli.ts accounts idle-probe review \
     - 部分失败的分项按原成功时间计算年龄，不能仅凭新的 `capturedAt` 解除告警。
     - 30 秒缓存 TTL 与 owning YAML 的告警时间阈值分别判定。
   - 经营数据库读取按 `sub2api.scoreDatabase.statementTimeoutMs` 取得有界预算。
-    - 原生 SQL 查询超时时调用 `cancel()`，回收失效主池并最多重试一次只读查询。
+    - 原生 SQL 查询超时时调用 `cancel()`，回收对应的读池并最多重试一次只读查询。
     - 第二次失败返回原错误并退役失败池，不留下无期限挂起查询。
     - 健康查询使用更短预算；主池恢复不重建持有优先级 advisory lock 的独立池。
-    - 主池空闲回收沿用读取预算，向上取整到秒。锁池不应用空闲回收。
+    - 除锁池外，空闲回收沿用读取预算，向上取整到秒。连接用途见[经营库连接隔离](#经营库连接隔离)。
       退役旧池必须向驱动传入正数关闭期限，外层等待超时只表示未确认关闭。
       复验时按 `api2business-operations-main` 与 `api2business-operations-priority`
       区分连接，确认旧进程号已从 `pg_stat_activity` 消失，锁连接未更换。
@@ -1323,3 +1323,15 @@ bun skills/api2business/scripts/api2business-cli.ts accounts idle-probe review \
 3. 核对作用域、采样时间及统计窗口。用生效前后等长窗口比较请求量、
    单位成本、失败率、首包延迟和质量分。
    滚动窗口仍含旧请求时注明重叠范围，待窗口移出旧样本再归因。
+
+## 经营库连接隔离
+
+- 经营库普通查询和单条写入使用 `api2business-operations-main`，上限 4 个连接。
+  费率只读事务使用 `-rates`，最多 2 个。批量写事务使用 `-mutations`，最多 1 个。
+  两类事务按需建池。独立的 `-priority` 连接只持有调度锁。每个实例合计最多 8 个常驻连接。
+- Bun 1.3.13 的[连接排队实现](https://github.com/oven-sh/bun/blob/bun-v1.3.13/src/js/internal/sql/postgres.ts#L850-L932)
+  在高并发下可能把普通语句分给正在执行事务的连接。显式调用 `reserve()` 也能复现。
+  费率读取超时只回收该池。看 `rateGeneration` 和主池 `generation` 分辨回收位置。
+- 升级驱动时，在隔离 PostgreSQL 并发执行费率读、失败的批量写和普通观测写入。
+  复查数据库实际留存行数、锁连接和旧进程号。测试见
+  [并发事务](../../../src/operations-pools.test.ts)和[连接恢复](../../../src/operations-store-recovery.test.ts)。
