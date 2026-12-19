@@ -99,6 +99,7 @@ interface Parsed {
   selection: string | null;
   profile: string | null;
   sessionTtlSeconds: number | null;
+  screen: string | null;
   burstCount: number | null;
   burstInterval: string | null;
   manifest: string | null;
@@ -288,7 +289,7 @@ export function parseArgs(args: string[]): Parsed {
   }
   const configPath = value(args, "--config");
   if (!configPath) throw new Error("--config is required; run from the Api2Business repository root (where config/api2business.yaml exists) or pass --config <owning-YAML>");
-  const optionNames = new Set(["--over-api", "--config", "--target", "--id", "--workflow-id", "--only", "--request-id", "--limit", "--top", "--draws", "--component", "--tail", "--calls", "--days", "--account", "--accounts", "--group", "--start", "--end", "--since", "--until", "--day", "--period", "--cost-cny", "--unit-cost-cny", "--amount-cny", "--direction", "--category", "--description", "--plan-type", "--scope", "--selection", "--profile", "--session-ttl-seconds", "--burst-count", "--burst-interval", "--manifest", "--click-selector", "--selector", "--model", "--file", "--output", "--priority", "--capacity", "--rate-multiplier", "--groups", "--proxy-id", "--external-costs-json", "--base-url", "--mode", "--account-id", "--stage", "--suffix", "--rate", "--recharge-cny", "--remaining-usd", "--rounds", "--window-minutes", "--page", "--search", "--product", "--quantity", "--format", "--hub-id", "--state", "--before-id", "--idempotency-key", "--platform", "--pool-mode", "--upstream-model"]);
+  const optionNames = new Set(["--screen", "--over-api", "--config", "--target", "--id", "--workflow-id", "--only", "--request-id", "--limit", "--top", "--draws", "--component", "--tail", "--calls", "--days", "--account", "--accounts", "--group", "--start", "--end", "--since", "--until", "--day", "--period", "--cost-cny", "--unit-cost-cny", "--amount-cny", "--direction", "--category", "--description", "--plan-type", "--scope", "--selection", "--profile", "--session-ttl-seconds", "--burst-count", "--burst-interval", "--manifest", "--click-selector", "--selector", "--model", "--file", "--output", "--priority", "--capacity", "--rate-multiplier", "--groups", "--proxy-id", "--external-costs-json", "--base-url", "--mode", "--account-id", "--stage", "--suffix", "--rate", "--recharge-cny", "--remaining-usd", "--rounds", "--window-minutes", "--page", "--search", "--product", "--quantity", "--format", "--hub-id", "--state", "--before-id", "--idempotency-key", "--platform", "--pool-mode", "--upstream-model"]);
   const flags = new Set(["--brief", "--resume", "--confirm", "--check", "--include-records", "--json", "--cache-only", "--refresh", "--summary", "--affected-only", "--api-key-stdin", "--template-only", "--ticket-stdin", "--code-stdin", "--card-code-stdin", "--full-page"]);
   const command: string[] = [];
   flags.add("--wait");
@@ -300,6 +301,8 @@ export function parseArgs(args: string[]): Parsed {
     if (item.startsWith("--")) throw new Error(`unknown option ${item}`);
     command.push(item);
   }
+  if (args.includes("--screen") && (command.join(" ") !== "web screenshot" || !["mobile", "desktop"].includes(value(args,"--screen") ?? "")))
+    throw new Error("--screen 仅用于 web screenshot，取值 mobile 或 desktop");
   if (args.includes("--wait") && (command.join(" ") !== "scores pool-quality-refresh" || !overApiUrl))
     throw new Error("--wait 仅用于 scores pool-quality-refresh --over-api <绝对 http(s) URL>");
   if (args.includes("--brief") && (!["observability patrol","observability followup"].includes(command.join(" ")) ||
@@ -376,6 +379,7 @@ export function parseArgs(args: string[]): Parsed {
     selection: value(args, "--selection"),
     profile: value(args, "--profile"),
     sessionTtlSeconds: integer("--session-ttl-seconds"),
+    screen: value(args, "--screen"),
     burstCount: integer("--burst-count"),
     burstInterval: value(args, "--burst-interval"),
     manifest: value(args, "--manifest"),
@@ -430,7 +434,7 @@ function help(): Record<string, unknown> {
       "upstream-scheduling-v2 model-sync plan|run|history [--scope <configured-scope>] [--accounts id,...] [--confirm] --over-api <absolute-http(s)-URL>",
       "reads status --over-api <absolute-http(s)-URL>",
       "reads runtime --group <positive-id> --platform openai|anthropic|grok|deepseek|opencode_go|command_code|gemini --over-api <absolute-http(s)-URL> (read-only live availability/concurrency/native version)",
-      "observability patrol|followup|report|costs|probe-costs|get|check|configure --help",
+      "observability patrol|followup|report|web-performance|costs|probe-costs|get|check|configure --help",
       "errors aggregate [--start ISO --end ISO] [--limit N] [--top N] [--account <id-or-name>] [--group <id-or-exact-name>] [--model <exact-id>]",
       "errors diagnose [--start ISO --end ISO] [--request-id <request-id>] [--model <exact-id>] [--limit N] [--top N] [--account <id-or-name>] [--group <id-or-exact-name>]",
       "errors cooldowns [--since <ISO>] [--until <ISO>] [--limit N] [--account <id-or-name>] [--model <exact-id>]",
@@ -448,7 +452,7 @@ function help(): Record<string, unknown> {
       "records list|delete",
       "credit test",
       "api smoke --over-api <absolute-http(s)-URL>",
-      "web screenshot [--profile <owning smoke profile>] [--days 7|30] [--scope <enabled scope>] [--selector <css>] [--click-selector <css>] [--full-page] [--session-ttl-seconds N] [--burst-count 1..30] [--burst-interval 200ms..10s] [--manifest <absolute path>] --over-api <absolute-http(s)-URL>",
+      "web screenshot [--profile <owning smoke profile>] [--screen mobile|desktop] [--days 7|30] [--scope <enabled scope>] [--selector <css>] [--click-selector <css>] [--full-page] [--session-ttl-seconds N] [--burst-count 1..30] [--burst-interval 200ms..10s] [--manifest <absolute path>] --over-api <absolute-http(s)-URL>",
       "workflow status --id <workflow-id> --over-api <absolute-http(s)-URL>",
       "priority history --over-api <absolute-http(s)-URL> [--scope <configured-scope>] [--account <positive-id>]",
       "accounts import --file <json|ndjson|zip> --unit-cost-cny <CNY> [--plan-type k12|plus|team|free] [--priority 1 --capacity 3 --rate-multiplier 1000 --groups 2,3 --proxy-id 0] [--confirm] --over-api <absolute-http(s)-URL>",
@@ -1083,9 +1087,10 @@ async function embedded(parsed: Parsed, config: ReturnType<typeof loadConfig>, t
 async function remote(parsed: Parsed, config: ReturnType<typeof loadConfig>, target: HttpCliTarget): Promise<unknown> {
   const client = new AdminHttpClient(config, target);
   if (parsed.command[0] === "observability") {
-    if (["report", "consumption-stalls", "costs"].includes(parsed.command[1] ?? "")) {
+    if (["report", "consumption-stalls", "costs", "web-performance"].includes(parsed.command[1] ?? "")) {
       assertObservabilityWindowPair(parsed.start, parsed.end);
     }
+    if (parsed.command[1] === "web-performance") return await client.webPerformance(parsed.start, parsed.end);
     if (parsed.command[1] === "verify") return await verifyObservationWindow(client, config);
     if (parsed.command[1] === "followup") {
       if (parsed.start || parsed.end) throw new Error("followup 仅使用 --id 的报告窗口");
@@ -1112,7 +1117,7 @@ async function remote(parsed: Parsed, config: ReturnType<typeof loadConfig>, tar
     }
     if (parsed.command[1] === "get" && parsed.id) return compactObservation(await client.observationGet(parsed.id),parsed.includeRecords);
     if (parsed.command[1] === "check") return await checkObservability(client,parsed.rounds ?? 3);
-    throw new Error("observability requires patrol, followup, report, consumption-stalls, costs, probe-costs, get --id, check, verify or configure --file");
+    throw new Error("observability requires patrol, followup, report, web-performance, consumption-stalls, costs, probe-costs, get --id, check, verify or configure --file");
   }
   const [group, action] = parsed.command;
   if (group === "web" && action === "screenshot") return await runWebScreenshot(parsed, config, target);

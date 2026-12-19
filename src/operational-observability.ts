@@ -1,3 +1,4 @@
+import type { WebSample } from "./web-performance";
 import type { AppConfig } from "./config";
 import type { OperationsStore } from "./operations-store";
 import type { Sub2ApiReadClient } from "./sub2api-read-executor";
@@ -224,6 +225,19 @@ export class OperationalObservability {
       .finally(() => this.pending.delete(write));
     this.pending.add(write);
   }
+  async observeWeb(sample: WebSample) {
+    if (!this.config.observability) throw new Error("observability unavailable");
+    await this.store.observeWeb(sample);
+  }
+
+  async webPerformance(start?: string | null, end?: string | null) {
+    const now = Date.now();
+    const window = start || end ? observationWindow(start, end)
+      : observationWindow(new Date(now - 86400000).toISOString(), new Date(now).toISOString(), now);
+    const rows = await this.store.webPerformance(window.start, window.end);
+    return { ok: true, window, rows };
+  }
+
   async close() { if (this.heartbeat) clearInterval(this.heartbeat); await Promise.all(this.pending); await this.touch(); }
   async get(id: string) {
     if (!/^[\da-f-]{36}$/u.test(id)) throw new Error("invalid report id");

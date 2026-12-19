@@ -22,12 +22,13 @@ export function webScreenshotHelp(): Record<string, unknown> {
     usage: "bun skills/api2business/scripts/api2business-cli.ts --config config/api2business.yaml --over-api <absolute-http(s)-URL> web screenshot [options]",
     options: {
       "--days": "ranking 专用，7 或 30。直达对应趋势，等待该窗口渲染并自动采集完整页面，按天数分开保留。",
+      "--screen": "mobile 或 desktop，在目标尺寸直接导航并测量首屏。省略时采集全部尺寸。",
       "--profile": "使用 YAML 配置的桌面、紧凑桌面与手机视口。省略时使用 defaultSmokeProfile",
       "--id": "巡检页读取冻结报告 ID；用于复验同一窗口",
       "--account": "巡检页筛选包含此账号的钱包",
       "--scope": "owning YAML 中已启用的作用域（含自定义 scope）",
       "--session-ttl-seconds": "独立验收会话的正整数期限，必须短于部署配置；省略时使用正式登录会话",
-      "--burst-count": "同页截图 1..30 帧；多帧使用 profile 的桌面视口",
+      "--burst-count": "同页截图 1..30 帧；多帧使用 --screen 指定尺寸，默认桌面",
       "--burst-interval": "帧间隔 200ms..10s；默认 1s",
       "--manifest": "完整原始事件的绝对文件路径；父目录不存在时自动创建",
       "--selector": "settle 之后按 CSS 裁切元素；折下表格用它取景，不判定业务通过",
@@ -52,7 +53,7 @@ export async function runWebScreenshot(
     burstInterval?: string | null; manifest?: string | null;
     clickSelector?: string | null;
     selector?: string | null;
-    fullPage?: boolean; days?: number | null;
+    fullPage?: boolean; days?: number | null; screen?: string | null;
   },
   config: ReturnType<typeof loadConfig>,
   target: HttpCliTarget,
@@ -96,6 +97,7 @@ export async function runWebScreenshot(
   }
   const viewportValue = `${Number(viewport.width)}x${Number(viewport.height)}`;
   const mobileViewportValue = `${Number(mobileViewport.width)}x${Number(mobileViewport.height)}`;
+  const initialViewport = parsed.screen === "mobile" ? mobileViewportValue : viewportValue;
   const viewports = viewportList(viewportValue, mobileViewportValue, profile.additionalViewports);
   const url = new URL(path, originBaseUrl);
   if (url.pathname === "/observability") {
@@ -145,8 +147,8 @@ export async function runWebScreenshot(
     "--url", url.toString(),
     "--provided-session-cookie-source", "env:API2BUSINESS_WEB_PROBE_SESSION_COOKIE",
     "--provided-session-cookie-name", config.webAuth.cookieName,
-    ...(burstCount > 1 ? ["--viewport", viewportValue, "--burst-count", String(burstCount), "--burst-interval", burstInterval]
-      : ["--viewports", viewports]),
+    ...(burstCount > 1 ? ["--viewport", initialViewport, "--burst-count", String(burstCount), "--burst-interval", burstInterval]
+      : parsed.screen ? ["--viewport", initialViewport] : ["--viewports", viewports]),
     ...(parsed.manifest ? ["--manifest", parsed.manifest] : []),
     ...webProbeElementArgs(parsed.clickSelector, parsed.selector),
     ...(parsed.fullPage || days !== null ? ["--full-page"] : []),
@@ -197,6 +199,7 @@ export async function runWebScreenshot(
     ok: projection.ok === true && retained.retainedScreenshots.length > 0,
     ...(retained.retainedScreenshots.length ? {} : {error:"WebProbe 未返回可保留的 PNG"}),
     days,
+    screen: parsed.screen ?? "all",
     action: "web-screenshot",
     profile: profileName,
     url: url.toString(),

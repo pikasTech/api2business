@@ -1,3 +1,6 @@
+import { webSample } from "./web-performance";
+import { FirstViewCache, isFirstViewKey, type ApiCacheRow } from "./first-view-cache";
+import { timed, withRequestTiming } from "./request-timing";
 import { observationWindow, type OperationalObservability } from "./operational-observability";
 import { resolve } from "node:path";
 import type { AppConfig } from "./config";
@@ -73,13 +76,6 @@ type ApiCacheRefreshResult =
   | { ok: true; cached: ApiCacheRow | null }
   | { ok: false; status: number; headers: Record<string, string>; body: string };
 
-type ApiCacheRow = {
-  status: unknown;
-  headers: unknown;
-  body: unknown;
-  cached_at: unknown;
-};
-
 export function apiCacheRefreshRequested(request: Request): boolean {
   return request.headers.get("x-api2business-refresh") === "1";
 }
@@ -115,20 +111,20 @@ export async function refreshThenReadApiCache(
   inflight: Map<string, Promise<ApiCacheRefreshResult>>,
   refresh: () => Promise<Response>,
   read: (cacheKey: string) => Promise<{ status: unknown; headers: unknown; body: unknown; cached_at: unknown } | null>,
-  write: (cacheKey: string, status: number, headers: Record<string, string>, body: string) => Promise<void>,
+  write: (cacheKey: string, status: number, headers: Record<string, string>, body: string) => Promise<ApiCacheRow | void>,
 ): Promise<Response> {
   let job = inflight.get(key);
   if (!job) {
     job = (async () => {
-      const response = await refresh();
+      const response = await timed("compute", refresh);
       const headers: Record<string, string> = {};
       response.headers.forEach((value, name) => {
         if (name !== "cache-control" && name !== "content-length") headers[name] = value;
       });
       const body = await response.text();
       if (!response.ok) return { ok: false as const, status: response.status, headers, body };
-      await write(key, response.status, headers, body);
-      return { ok: true as const, cached: await read(key) };
+      const committed = await timed("cache_write", () => write(key, response.status, headers, body));
+      return { ok: true as const, cached: committed ?? await read(key) };
     })();
     inflight.set(key, job);
     const cleanup = () => {
@@ -296,6 +292,7 @@ export function createHandler(
     const policy = url.pathname === "/api/ranking" ? JSON.stringify([config.ranking, config.lottery?.eligibility]) : "";
     return createHash("sha256").update(`${request.method} ${url.pathname}${url.search}${policy}`).digest("hex");
   };
+  const firstView = new FirstViewCache(key => operations.getApiCache(key));
   const cacheRefreshes = new Map<string, Promise<ApiCacheRefreshResult>>();
   const handle = async (request: Request) => {
     const url = new URL(request.url);
@@ -332,6 +329,7 @@ export function createHandler(
       if ((request.method === "GET" || request.method === "HEAD") && url.pathname === "/styles.css") return await staticFile("styles.css", "text/css; charset=utf-8");
       if ((request.method === "GET" || request.method === "HEAD") && url.pathname === "/observability.js") return await staticFile("observability.js", "text/javascript; charset=utf-8");
       if ((request.method === "GET" || request.method === "HEAD") && url.pathname === "/app.js") return await staticFile("app.js", "text/javascript; charset=utf-8");
+      if ((request.method === "GET" || request.method === "HEAD") && url.pathname === "/web-performance.js") return await staticFile("web-performance.js", "text/javascript; charset=utf-8");
       if ((request.method === "GET" || request.method === "HEAD") && url.pathname === "/format.js") return await staticFile("format.js", "text/javascript; charset=utf-8");
       if ((request.method === "GET" || request.method === "HEAD") && url.pathname === "/upstream-scheduling-v2.js") return await staticFile("upstream-scheduling-v2.js", "text/javascript; charset=utf-8");
       if ((request.method === "GET" || request.method === "HEAD") && url.pathname === "/ledger-pages.js") return await staticFile("ledger-pages.js", "text/javascript; charset=utf-8");
@@ -1010,7 +1008,7 @@ export function createHandler(
         }
         let history;
         if (request.headers.get("x-ranking-incremental") === "1") {
-          const previous = await operations.getApiCache(cacheKey(request));
+          const previous = await firstView.read(cacheKey(request), isFirstViewKey(url));
           if (previous) {
             const ranking = JSON.parse(String(previous.body)).ranking;
             if (ranking?.costError === null) history = ranking.trend;
@@ -1106,6 +1104,22 @@ export function createHandler(
         catch (error) {
           if (error instanceof Error && /invalid observation window|start and end must/u.test(error.message)) return json({ok:false,error:error.message},400);
           throw error;
+        }
+      }
+      if (url.pathname === "/api/observability/web-performance") {
+        if (!observability || !config.observability) return json({ok:false,error:"observability unavailable"},503);
+        if (request.method === "POST") {
+          const sample = webSample(await body(request));
+          if (!sample) return json({ok:false,error:"invalid web observation"},400);
+          await observability.observeWeb(sample);
+          return json({ok:true});
+        }
+        if (request.method === "GET") {
+          try { return json(await observability.webPerformance(url.searchParams.get("start"),url.searchParams.get("end"))); }
+          catch (error) {
+            if (error instanceof Error && /invalid observation window|start and end must/u.test(error.message)) return json({ok:false,error:error.message},400);
+            throw error;
+          }
         }
       }
       if (request.method === "GET" && url.pathname === "/api/observability/report") {
@@ -1421,16 +1435,22 @@ export function createHandler(
     const url = new URL(request.url);
     if (url.pathname === "/api/ranking" && !rankingQuery(url)) return await handle(request);
     const key = cacheKey(request);
+    const mirror = isFirstViewKey(url);
+    const read = (key: string) => firstView.read(key, mirror);
     try {
       if (!apiCacheRefreshRequested(request)) {
-        return await readApiCache(key, (cacheKey) => operations.getApiCache(cacheKey));
+        return await readApiCache(key, read);
       }
       return await refreshThenReadApiCache(
         key,
         cacheRefreshes,
         () => handle(request),
-        (cacheKey) => operations.getApiCache(cacheKey),
-        (cacheKey, status, headers, body) => operations.setApiCache(cacheKey, status, headers, body),
+        read,
+        async (cacheKey, status, headers, body) => {
+          const stored = await operations.setApiCache(cacheKey, status, headers, body);
+          if (mirror) firstView.committed(cacheKey, stored);
+          return stored;
+        },
       );
     } catch (error) {
       console.error(JSON.stringify({
@@ -1446,7 +1466,9 @@ export function createHandler(
   };
   return async (request) => {
     const started=performance.now();
-    const response=await cachedHandle(request);
+    const response = new URL(request.url).pathname.startsWith("/api/")
+      ? await withRequestTiming(() => cachedHandle(request), started)
+      : await cachedHandle(request);
     observability?.observe(request,response,performance.now()-started);
     return response;
   };

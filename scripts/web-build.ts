@@ -1,10 +1,12 @@
-import { readdirSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { build } from 'vite'
 
 // Every HTML page is a real entry. Strip old source-only revision suffixes so
 // imports from HTML and JS share one module identity and one set of listeners.
 const root = resolve('static')
+const firstRead = new Bun.Transpiler({ loader: 'js', target: 'browser', minifyWhitespace: true })
+  .transformSync(readFileSync(resolve(root, 'first-request.js'), 'utf8'))
 const entries = readdirSync(root).filter(name => name.endsWith('.html')).map(name => resolve(root, name))
 await build({
   configFile: false,
@@ -23,6 +25,17 @@ await build({
     transform(code, id) {
       if (!id.startsWith(root + '/') || !id.endsWith('.js')) return
       return code.replace(/(['"])(\.\/[\w-]+\.js)\?v=[^'"]+\1/gu, '$1$2$1')
+    },
+  }, {
+    name: 'first-screen-reads',
+    transformIndexHtml: {
+      order: 'post',
+      handler(html) {
+        const page = /<body[^>]* data-page="([a-z0-9-]+)"/u.exec(html)?.[1]
+        if (!page || page === 'login') return
+        // The character encoding declaration must remain in the first 1024 bytes.
+        return html.replace(/<meta charset=[^>]+>/iu, meta => meta + '<script data-page="' + page + '">' + firstRead + '</script>')
+      },
     },
   }, {
     name: 'preload-page-code',
