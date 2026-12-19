@@ -48,6 +48,7 @@
     </section>
     <section class="table-section" aria-label="活跃用户用量列表">
       <div class="table-toolbar ranking-toolbar">
+        <label class="filter-field ranking-search"><input type="search" id="ranking-search" placeholder="搜索用户邮箱或名称" aria-label="搜索用户邮箱或名称" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="320" aria-controls="ranking-body"></label>
         <p id="ranking-list-state" class="section-state">正在读取活跃用户</p>
         <div class="table-pagination" aria-label="用户列表分页">
           <button id="ranking-prev" class="query-command" type="button" disabled>上一页</button>
@@ -58,5 +59,11 @@
       <div class="table-wrap ranking-table-wrap"><table class="data-table ranking-table"><colgroup><col class="ranking-col-rank"><col class="ranking-col-user"><col class="ranking-col-cost"><col class="ranking-col-balance"><col class="ranking-col-money"><col class="ranking-col-money"><col class="ranking-col-money"><col class="ranking-col-money"><col class="ranking-col-recharge"><col class="ranking-col-requests"><col class="ranking-col-tokens"></colgroup><thead><tr><th>名次</th><th>用户邮箱</th><th class="usd-cell">扣费 USD</th><th class="usd-cell">剩余余额</th><th class="usd-cell">折算收入</th><th class="usd-cell">上游成本</th><th class="usd-cell">毛利</th><th class="usd-cell">毛利率</th><th class="usd-cell">今日充值</th><th class="usd-cell">请求</th><th class="usd-cell">Token</th></tr></thead><tbody id="ranking-body"><tr><td colspan="11" class="empty">正在读取用量...</td></tr></tbody></table></div>
     </section>
   </main>
+  <dialog id="ranking-detail" aria-labelledby="ranking-detail-user">
+    <header><span id="ranking-detail-meta"></span><button type="button" id="ranking-detail-close" class="query-command" autofocus>关闭</button></header>
+    <h2 id="ranking-detail-user"></h2>
+    <dl id="ranking-detail-values"></dl>
+    <p id="ranking-detail-note"></p>
+  </dialog>
 </body>
 </html>
