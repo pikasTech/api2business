@@ -17,6 +17,18 @@
   - 页面 URL 的 `report` 参数读取冻结报告，刷新按钮另建最近两小时报告。
 - 所有 Sub2API 数据均由单连接 broker 读取；不允许旁路 SQL。
 
+## 首屏测量
+
+- 先读[首屏计时口径](../../../docs/specs/operational-observability.md#网页首屏性能)。
+  进入 `/observability#web-performance`，切换实际访问与验收探测，展开页面行查看分段。
+- `observability web-performance --over-api <绝对 http(s) URL> --json` 返回最近 24 小时分组。
+  可同时使用带时区的 `--start` 和 `--end` 比较同一时段。
+- `web screenshot --profile ranking --screen mobile --over-api <绝对 http(s) URL> --json`
+  直接从手机宽度导航，换成 `desktop` 测桌面。省略 `--screen` 采集全套布局。
+  调整窗口后截取的手机画面只验证布局，首屏时间归属导航时的视口。
+- 核对浏览器标记与首屏真实数据。发现延迟先区分请求启动晚、后端排队、
+  响应下载或主线程绘制慢。对比前后固定页面、视口和缓存状态。
+
 ## 最短操作
 
 - [巡检执行与交付](../../../docs/specs/operational-observability.md#自动巡检执行与交付)

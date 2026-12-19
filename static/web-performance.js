@@ -1,0 +1,123 @@
+// RUM is best effort. Never include request URLs, response values, user names,
+// client error text or a persistent browser identifier in a report.
+const endpoint = '/api/observability/web-performance'
+
+export function watchFirstView(page) {
+  if (!page || typeof performance.mark !== 'function') return
+  const metrics = {}
+  const initialWidth = innerWidth
+  const viewport = initialWidth <= 600 ? 'mobile' : initialWidth <= 1120 ? 'compact' : 'desktop'
+  const source = navigator.webdriver ? 'probe' : 'browser'
+  const revision = /\/app-([\w-]+)\.js/u.exec(document.querySelector('[src*="/assets/app-"],[href*="/assets/app-"]')?.outerHTML ?? '')?.[1] ?? 'source'
+  const id = crypto.randomUUID()
+  const reads = new Map()
+  let outcome, framePending = false, firstSent = false, ended = false
+  let canReport = page !== 'login'
+  let hidden = document.visibilityState === 'hidden'
+  let cache = 'none'
+  let longTasks = 0
+  let observer
+  const warn = () => console.warn('未能采集网页性能数据')
+  const mark = name => performance.mark('a2b:' + name)
+  const safe = fn => (...args) => { try { fn(...args) } catch { warn() } }
+  mark('module')
+  metrics.moduleMs = performance.now()
+  if (globalThis.PerformanceObserver?.supportedEntryTypes?.includes('longtask')) {
+    observer = new PerformanceObserver(list => {
+      for (const entry of list.getEntries()) longTasks += Math.max(0, entry.duration - 50)
+    })
+    observer.observe({ type: 'longtask', buffered: true })
+  }
+  const metricsFor = (metric, key) => { metrics[key] = metric.value }
+  // The vital observers use buffered entries. Keep their code out of the
+  // critical bundle and register before the user backgrounds the document.
+  const collectVitals = () => import('web-vitals').then(({ onLCP, onCLS, onINP, onFCP }) => {
+    const changes = { reportAllChanges: true }
+    onFCP(m => metricsFor(m, 'fcpMs'))
+    onLCP(m => metricsFor(m, 'lcpMs'), changes)
+    onCLS(m => metricsFor(m, 'cls'), changes)
+    onINP(m => metricsFor(m, 'inpMs'), changes)
+  }).catch(warn)
+  if (document.readyState === 'complete') void collectVitals()
+  else addEventListener('load', collectVitals, { once: true })
+
+  function timings() {
+    const nav = performance.getEntriesByType('navigation')[0]
+    if (nav) {
+      metrics.documentMs = nav.responseEnd
+      if (nav.requestStart > 0) metrics.ttfbMs = nav.responseStart - nav.requestStart
+    }
+    const fcp = performance.getEntriesByName('first-contentful-paint')[0]
+    if (fcp) metrics.fcpMs = fcp.startTime
+    if (observer) { metrics.blockingMs = longTasks; observer.disconnect() }
+    const entries = performance.getEntriesByType('resource').filter(entry => reads.has(entry.name))
+    if (!entries.length) return
+    const last = entries.reduce((a, b) => a.responseEnd > b.responseEnd ? a : b)
+    metrics.apiStartMs = Math.min(...entries.map(entry => entry.startTime))
+    metrics.apiEndMs = last.responseEnd
+    metrics.apiMs = last.duration
+    metrics.transferBytes = entries.reduce((n, entry) => n + entry.transferSize, 0)
+    if (last.requestStart > 0 && last.responseStart >= last.requestStart) {
+      metrics.apiWaitMs = last.responseStart - last.requestStart
+      metrics.downloadMs = last.responseEnd - last.responseStart
+    }
+    const read = reads.get(last.name)
+    cache = read.cache
+    for (const [phase, key] of Object.entries({ app: 'serverMs', cache_read: 'cacheReadMs',
+      cache_write: 'cacheWriteMs', compute: 'computeMs', ops_max: 'operationsMaxMs',
+      broker_query_max: 'queryMaxMs', broker_queue_max: 'queueMaxMs' })) {
+      const match = read.timing.split(',').map(p => p.trim()).find(p => p.startsWith(phase + ';dur='))
+      if (match) metrics[key] = Number(match.split('=')[1])
+    }
+    if (metrics.firstViewMs != null) metrics.afterApiMs = Math.max(0, metrics.firstViewMs - last.responseEnd)
+  }
+
+  function publish(final) {
+    if (hidden || ended || !canReport || (!final && firstSent)) return
+    if (!outcome && !final) return
+    if (!firstSent) timings()
+    if (final) ended = true
+    firstSent = true
+    const payload = { id, page, viewport, source, revision, cache, final, outcome: outcome ?? 'left', metrics }
+    void fetch(endpoint, { method: 'POST', keepalive: true, cache: 'no-store', referrerPolicy: 'no-referrer',
+      headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) })
+      .then(response => { if (!response.ok && response.status !== 401) warn() }).catch(warn)
+  }
+  const finish = safe((status = 'ready') => {
+    if (framePending || outcome) return
+    framePending = true
+    metrics.domMs = performance.now()
+    mark(status === 'ready' ? 'data-dom' : 'error-dom')
+    // A paint opportunity between these callbacks avoids counting a DOM
+    // mutation while synchronous table construction is still blocking the frame.
+    requestAnimationFrame(() => requestAnimationFrame(safe(() => {
+      outcome = status
+      document.body.dataset.firstView = outcome
+      metrics[status === 'ready' ? 'firstViewMs' : 'errorMs'] = performance.now()
+      mark(status === 'ready' ? 'first-view' : 'first-error')
+      publish(false)
+    })))
+  })
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') queueMicrotask(safe(() => publish(true)))
+  })
+  addEventListener('pagehide', safe(() => publish(true)), { once: true })
+  addEventListener('error', () => { metrics.jsErrors = (metrics.jsErrors ?? 0) + 1 })
+  addEventListener('unhandledrejection', () => { metrics.jsErrors = (metrics.jsErrors ?? 0) + 1 })
+  return {
+    finish,
+    login: safe(() => { canReport = true; publish(true) }),
+    read: safe((url, response, data) => {
+      if (framePending || outcome) return
+      const href = new URL(url, location.href)
+      if (href.origin !== location.origin || !href.pathname.startsWith('/api/')) return
+      const hit = response.headers.get('x-api2business-cache')
+      const layer = response.headers.get('x-api2business-cache-layer')
+      const cache = hit === 'hit' ? layer || 'hit' : hit || data?.cache?.state || 'live'
+      reads.set(href.href, { cache, timing: response.headers.get('server-timing') ?? '' })
+      if (hit === 'miss') metrics.misses = (metrics.misses ?? 0) + 1
+    }),
+  }
+}
+try { globalThis.__a2bView = watchFirstView(document.body.dataset.page) }
+catch { console.warn('网页性能采集不可用') }

@@ -58,6 +58,7 @@ function render(data) {
   $('ob-details').textContent = ''
   renderDetails()
   $('observability-state').dataset.ready = 'true'
+  globalThis.__a2bView?.finish()
 }
 function renderDetails() {
   if (!report || !$('ob-details').closest('details').open || $('ob-details').textContent) return
@@ -91,6 +92,7 @@ async function load(fresh=false) {
       await read(fresh)
       target.dataset.ready = 'true'
     } catch (error) {
+      if (target === $('observability-state')) globalThis.__a2bView?.finish('error')
       target.textContent = '读取失败：' + error.message + (hasData ? ' · 保留原数据' : '')
     } finally { target.removeAttribute('aria-busy') }
   }
@@ -103,3 +105,75 @@ $('ob-filter').addEventListener('change',()=>{page=1;wallets()})
 $('ob-prev').addEventListener('click',()=>{page--;wallets()})
 $('ob-next').addEventListener('click',()=>{page++;wallets()})
 void load()
+
+
+// This panel is live and independent of the frozen business report.
+const perfPanel = $('web-performance')
+let perfData, perfSource = 'browser'
+const pageNames = {
+  'upstream-scheduling-v2': '上游调度 V2', 'quota-monitor': '额度监控', observability: '巡检与 SLO', ranking: '用户用量',
+  lottery: '额度抽奖', operations: '经营管理', 'oauth-cost': 'OAuth 实时成本', 'bugteam-cost': 'BugTeam 实时成本',
+  'account-import': '账号导入', upstreams: '上游管理', login: '登录',
+}
+const viewNames = { desktop: '桌面', compact: '窄窗口', mobile: '手机' }
+const perfFields = {
+  firstViewMs: '首屏数据', ttfbMs: '文档等待', fcpMs: '首次内容绘制', lcpMs: '最大内容绘制', inpMs: '交互延迟', cls: '布局偏移',
+  moduleMs: '脚本开始执行', apiStartMs: '开始读取数据', apiMs: '最后完成的请求', apiWaitMs: '请求等待', downloadMs: '响应下载',
+  serverMs: '服务端处理', cacheReadMs: '读缓存', cacheWriteMs: '写缓存', computeMs: '刷新计算',
+  operationsMaxMs: '经营库最长读取', queueMaxMs: '用量排队最长等待', queryMaxMs: '用量最长查询', afterApiMs: '接收后至可见',
+  blockingMs: '主线程阻塞', errorMs: '错误显示',
+}
+function renderPerformance() {
+  if (!perfData) return
+  const screen = $('perf-width').value
+  const rows = perfData.rows.filter(row => row.source === perfSource && (!screen || row.viewport === screen))
+    .sort((a,b) => (b.timings.firstViewMs?.p95 ?? 0) - (a.timings.firstViewMs?.p95 ?? 0))
+  const sum = key => rows.reduce((total,row) => total + row[key],0)
+  $('perf-state').textContent = rows.length
+    ? '截至 ' + time(perfData.window.end) + ' · ' + sum('visits') + ' 次访问 · 成功 ' + sum('ready') + ' · 失败 ' + sum('errors') + ' · 提前离开 ' + sum('abandoned') + ' · 按首屏 P95 降序'
+    : (perfSource === 'browser' ? '该尺寸暂无实际访问样本。验收探测单独统计。' : '该尺寸暂无验收样本。')
+  const max = rows[0]?.timings.firstViewMs?.p95 || 1
+  const ms = (value, key) => value == null ? '—' : key === 'cls' ? number(value,3)
+    : value < 1000 ? number(value, 0) + ' ms' : number(value/1000,2) + ' 秒'
+  $('perf-rows').innerHTML = rows.map(row => {
+    const view = row.timings.firstViewMs
+    const values = Object.entries(perfFields).filter(([key]) => row.timings[key]).map(([key,title]) => {
+      const field = row.timings[key]
+      return '<tr><th scope="row">' + title + '</th><td>' + field.count + '</td><td>' + ms(field.p50,key) + '</td><td>' + ms(field.p95,key) + '</td></tr>'
+    }).join('')
+    return `<details class="perf-row"><summary>
+      <span>${escape(pageNames[row.page] || row.page)} <small>${escape(viewNames[row.viewport])} · ${row.visits} 次</small></span>
+      <span class="perf-bar" aria-hidden="true"><i style="width:${100 * (view?.p95 || 0) / max}%"></i></span>
+      <span>P50 <b>${ms(view?.p50)}</b></span><span>P95 <b>${ms(view?.p95)}</b></span>
+    </summary>
+    <p class="section-state">版本 ${escape(row.revision)} · ${time(row.latest)} · 成功 ${row.ready} · 失败 ${row.errors} · 提前离开 ${row.abandoned} · 脚本错误 ${row.scriptErrors}</p>
+    <p class="section-state">内存命中 ${row.memory} · 持久缓存或快照命中 ${row.hits} · 缓存缺失 ${row.misses}</p>
+    <table><thead><tr><th>计时项</th><th>样本</th><th>P50</th><th>P95</th></tr></thead><tbody>${values}</tbody></table>
+    </details>`
+  }).join('')
+}
+async function loadPerformance() {
+  if ($('perf-reload').disabled) return
+  $('perf-reload').disabled = true
+  $('perf-state').textContent = '正在读取性能统计…'
+  try {
+    perfData = await requestJson('/api/observability/web-performance')
+    renderPerformance()
+  } catch (error) {
+    $('perf-state').textContent = '性能统计未更新，' + error.message
+  } finally { $('perf-reload').disabled = false }
+}
+function selectSource(source) {
+  perfSource = source
+  for (const id of ['browser','probe']) {
+    $('perf-' + id).setAttribute('aria-pressed', String(source === id))
+    $('perf-' + id).classList.toggle('is-active', source === id)
+  }
+  renderPerformance()
+}
+perfPanel.addEventListener('toggle', () => { if (perfPanel.open && !perfData) void loadPerformance() })
+$('perf-browser').onclick = () => selectSource('browser')
+$('perf-probe').onclick = () => selectSource('probe')
+$('perf-width').onchange = renderPerformance
+$('perf-reload').onclick = loadPerformance
+if (location.hash === '#web-performance') perfPanel.open = true

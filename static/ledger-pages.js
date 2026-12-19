@@ -334,8 +334,10 @@ async function loadOauthCost({ automatic = false, refresh = false, page = oauthP
     oauthArchivedPage = Number(data.archived?.pagination?.page ?? archivedPage)
     state.dataset.state = 'ready'
     delete document.body.dataset.oauthPending
+    globalThis.__a2bView?.finish()
   } catch (error) {
     if (request !== oauthRequest) return
+    globalThis.__a2bView?.finish('error')
     state.dataset.state = 'error'
     state.textContent = `核算失败：${error.message}，请刷新重试`
   } finally {
@@ -1007,7 +1009,9 @@ export async function upstreamsPage() {
       })
       $('#quota-monitor-state').textContent = `${summary.sampledAt ? time(summary.sampledAt) : '尚无采样'} · ${number(summary.knownWallets)} 个钱包余额已知${summary.warning ? ` · ${String(summary.warning).replaceAll('个 wallet ', '个钱包')}` : ''}`
       renderQuotaCharts(points)
+      globalThis.__a2bView?.finish()
     } catch (error) {
+      if (generation === summaryGeneration) globalThis.__a2bView?.finish('error')
       if (generation === summaryGeneration) $('#quota-monitor-state').textContent = `额度摘要读取失败：${error instanceof Error ? error.message : String(error)}`
     }
   }

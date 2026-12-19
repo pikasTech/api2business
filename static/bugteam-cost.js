@@ -255,8 +255,10 @@ async function load() {
     if (generation !== loadGeneration) return
     render(data)
     document.body.dataset.hours = String(selectedHours)
+    globalThis.__a2bView?.finish()
   } catch (error) {
     if (generation !== loadGeneration) return
+    globalThis.__a2bView?.finish('error')
     $('#bugteam-state').dataset.state = 'unavailable'
     $('#bugteam-state').textContent = '不可用'
     $('#bugteam-error').hidden = true

@@ -1,3 +1,4 @@
+import { recordPhase } from "./request-timing";
 import { SQL } from "bun";
 import {
   databaseErrorMessage,
@@ -234,7 +235,11 @@ export class SingleConnectionSub2ApiReadExecutor implements Sub2ApiReadClient {
       if (this.inFlight.get(input.key) === shared) this.inFlight.delete(input.key);
     }).catch(() => undefined);
     void this.drain();
-    return promise;
+    return promise.then(result => {
+      recordPhase("broker_queue_max", result.queueDurationMs);
+      recordPhase("broker_query_max", result.queryDurationMs);
+      return result;
+    });
   }
 
   status(): Sub2ApiReadStatus {

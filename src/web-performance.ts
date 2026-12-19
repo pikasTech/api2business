@@ -1,0 +1,67 @@
+// Every label comes from this finite vocabulary. Full URLs, inputs, client
+// exception strings and user/session identities do not belong in telemetry.
+const pages = ["upstream-scheduling-v2", "quota-monitor", "observability", "ranking", "lottery",
+  "operations", "oauth-cost", "bugteam-cost", "account-import", "upstreams", "login"];
+const metrics = ["moduleMs", "documentMs", "ttfbMs", "fcpMs", "lcpMs", "cls", "inpMs", "blockingMs",
+  "apiStartMs", "apiEndMs", "apiMs", "apiWaitMs", "downloadMs", "transferBytes", "serverMs",
+  "cacheReadMs", "cacheWriteMs", "computeMs", "operationsMaxMs", "queryMaxMs", "queueMaxMs",
+  "domMs", "firstViewMs", "afterApiMs", "errorMs", "jsErrors", "misses"];
+const oneOf = (value: unknown, allowed: string[]): value is string =>
+  typeof value === "string" && allowed.includes(value);
+
+export function webSample(input: Record<string, unknown>) {
+  const { id, page, viewport, source, revision, outcome, final } = input;
+  if (typeof id !== "string" || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/iu.test(id)
+    || !oneOf(page, pages) || !oneOf(viewport, ["desktop","compact","mobile"])
+    || !oneOf(source, ["browser","probe"]) || !oneOf(outcome, ["ready","error","left"])
+    || typeof final !== "boolean" || typeof revision !== "string" || !/^(?:source|[\w-]{8})$/u.test(revision)
+    || !input.metrics || typeof input.metrics !== "object" || Array.isArray(input.metrics)) return null;
+  const cache = oneOf(input.cache, ["none","memory","persistent","joined","miss","hit","refreshed","stale","live"])
+    ? input.cache : "none";
+  const values: Record<string,number> = {};
+  for (const key of metrics) {
+    const value = (input.metrics as Record<string,unknown>)[key];
+    if (typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 1e9) {
+      values[key] = Math.round(value * 1000) / 1000;
+    }
+  }
+  if (outcome === "ready" && values.firstViewMs == null) return null;
+  if (outcome !== "ready") delete values.firstViewMs;
+  return { id, page, viewport, source, revision, outcome, final, cache, metrics: values };
+}
+export type WebSample = NonNullable<ReturnType<typeof webSample>>;
+
+// Percentiles are computed per page, build, viewport and source. A visit with
+// no interaction contributes no INP value. Failed or abandoned visits stay
+// in the counts, never as zero-duration successes.
+export const webPerformanceSql = `
+WITH views AS MATERIALIZED (
+  SELECT received_at, page, viewport, source, revision, outcome, cache, metrics
+  FROM api2business_web_observations
+  WHERE received_at >= $1::timestamptz AND received_at < $2::timestamptz
+), counted AS (
+  SELECT page, viewport, source, revision, COUNT(*)::int AS visits,
+    COUNT(*) FILTER (WHERE outcome='ready')::int AS ready,
+    COUNT(*) FILTER (WHERE outcome='error')::int AS errors,
+    COUNT(*) FILTER (WHERE outcome='left')::int AS abandoned,
+    COUNT(*) FILTER (WHERE cache='memory')::int AS memory,
+    COUNT(*) FILTER (WHERE cache IN ('hit','persistent','joined'))::int AS hits,
+    COUNT(*) FILTER (WHERE metrics ? 'misses')::int AS misses,
+    COUNT(*) FILTER (WHERE metrics ? 'jsErrors')::int AS "scriptErrors",
+    MAX(received_at) AS latest
+  FROM views GROUP BY page, viewport, source, revision
+), samples AS (
+  SELECT page, viewport, source, revision, x.key, COUNT(*)::int AS n,
+    percentile_cont(0.5) WITHIN GROUP (ORDER BY x.value::double precision) AS p50,
+    percentile_cont(0.95) WITHIN GROUP (ORDER BY x.value::double precision) AS p95
+  FROM views CROSS JOIN LATERAL jsonb_each_text(metrics) AS x
+  WHERE outcome='ready' OR x.key='errorMs'
+  GROUP BY page, viewport, source, revision, x.key
+), measures AS (
+  SELECT page, viewport, source, revision,
+    jsonb_object_agg(key, jsonb_build_object('count',n, 'p50',round(p50::numeric,3), 'p95',round(p95::numeric,3))) AS timings
+  FROM samples GROUP BY page, viewport, source, revision
+)
+SELECT counted.*, COALESCE(measures.timings, '{}'::jsonb) AS timings
+FROM counted LEFT JOIN measures USING (page,viewport,source,revision)
+ORDER BY latest DESC, page, viewport, source, revision`;

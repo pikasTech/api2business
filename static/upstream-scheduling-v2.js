@@ -475,8 +475,10 @@ async function loadScope(forceRefresh = false, initialRead = null) {
     if (requestId !== state.scopeRequestId || state.activeScope !== scope) return
     renderSnapshot(data)
     delete document.body.dataset.scopePending
+    globalThis.__a2bView?.finish(data.data?.status === 'ready' ? 'ready' : 'error')
   } catch (error) {
     if (requestId !== state.scopeRequestId || state.activeScope !== scope) return
+    globalThis.__a2bView?.finish('error')
     const message = error instanceof Error ? error.message : String(error)
     $('#v2-data-state').textContent = forceRefresh ? '刷新失败' : '读取失败'
     $('#v2-data-state').dataset.state = 'unavailable'
@@ -541,6 +543,7 @@ async function loadScopes() {
     updateScopeDeepLink(state.activeScope)
     return loadScope(false, (requested || data.defaultScope) === state.activeScope ? initialRead : null)
   } catch (error) {
+    globalThis.__a2bView?.finish('error')
     $('#v2-data-state').textContent = '读取失败'
     $('#v2-data-state').dataset.state = 'unavailable'
     $('#v2-scope-switch').textContent = '无法加载平台，请刷新重试'

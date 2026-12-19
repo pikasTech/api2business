@@ -720,8 +720,8 @@ export class OperationsService {
     return await this.store.getApiCache(key);
   }
 
-  async setApiCache(key: string, status: number, headers: Record<string, string>, body: string): Promise<void> {
-    await this.store.setApiCache(key, status, headers, body);
+  async setApiCache(key: string, status: number, headers: Record<string, string>, body: string) {
+    return await this.store.setApiCache(key, status, headers, body);
   }
 
   async getReadModelSnapshot(key: string) {

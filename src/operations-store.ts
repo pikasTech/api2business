@@ -1,3 +1,5 @@
+import { webPerformanceSql, type WebSample } from "./web-performance";
+import { recordPhase } from "./request-timing";
 import { SQL } from "bun";
 import { isRecoverableDatabaseConnectionError } from "./database-connection";
 import { usageBalanceSourceAt } from "./upstream-wallet";
@@ -72,6 +74,12 @@ export class OperationsStore {
         ON api2business_http_observations(completed_at);
       CREATE INDEX IF NOT EXISTS api2business_http_observations_path_time
         ON api2business_http_observations(path, completed_at);
+      CREATE TABLE IF NOT EXISTS api2business_web_observations (
+        sample_id uuid PRIMARY KEY, received_at timestamptz NOT NULL DEFAULT now(),
+        page text NOT NULL, viewport text NOT NULL, source text NOT NULL, revision text NOT NULL,
+        outcome text NOT NULL, cache text NOT NULL, final boolean NOT NULL, metrics jsonb NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS api2business_web_observations_time ON api2business_web_observations(received_at);
       CREATE TABLE IF NOT EXISTS api2business_observer_instances (
         instance_id text PRIMARY KEY, started_at timestamptz NOT NULL,
         last_seen_at timestamptz NOT NULL, failed_writes integer NOT NULL DEFAULT 0
@@ -445,13 +453,16 @@ export class OperationsStore {
   }
 
   async setApiCache(key: string, status: number, headers: Record<string, string>, body: string) {
-    await this.withConnectionRecovery(async () => {
-      await this.sql`
+    return await this.withConnectionRecovery(async () => {
+      const [row] = await this.sql`
         INSERT INTO api2business_api_cache (cache_key, status, headers, body, cached_at)
-        VALUES (${key}, ${status}, ${headers}::jsonb, ${body}, now())
+        VALUES (${key}, ${status}, ${JSON.stringify(headers)}::text::jsonb, ${body}, now())
         ON CONFLICT (cache_key) DO UPDATE SET
           status=EXCLUDED.status, headers=EXCLUDED.headers, body=EXCLUDED.body, cached_at=now()
+        RETURNING status, headers, body, cached_at
       `;
+      if (!row) throw new Error("缓存写入未返回已保存的快照");
+      return row;
     });
   }
 
@@ -487,7 +498,7 @@ export class OperationsStore {
           caller, durationMs: Math.round(performance.now() - startedAt),
           errorType: error instanceof Error ? error.name : "unknown", valuesPrinted: false }));
         throw error;
-      }
+      } finally { recordPhase("ops_max", performance.now() - startedAt); }
     }, timeoutMs < this.readTimeoutMs);
   }
 
@@ -593,11 +604,31 @@ export class OperationsStore {
       VALUES (${completedAt},${instanceId},${path},${status},${durationMs})`);
   }
 
+  async observeWeb(sample: WebSample) {
+    // At most one visit per document. A pagehide delivery may arrive first.
+    await this.persistQuery(() => this.sql`
+      INSERT INTO api2business_web_observations AS previous
+        (sample_id,page,viewport,source,revision,outcome,cache,final,metrics)
+      VALUES (${sample.id}::uuid,${sample.page},${sample.viewport},${sample.source},${sample.revision},
+        ${sample.outcome},${sample.cache},${sample.final},${JSON.stringify(sample.metrics)}::text::jsonb)
+      ON CONFLICT(sample_id) DO UPDATE SET metrics=previous.metrics || EXCLUDED.metrics, final=true
+      WHERE NOT previous.final AND EXCLUDED.final
+        AND previous.page=EXCLUDED.page AND previous.source=EXCLUDED.source
+        AND previous.revision=EXCLUDED.revision AND previous.viewport=EXCLUDED.viewport
+        AND previous.outcome=EXCLUDED.outcome`);
+  }
+
+  async webPerformance(start: string, end: string) {
+    return Array.from(await this.readQuery(() => this.sql.unsafe(webPerformanceSql, [start,end])));
+  }
+
   async observeInstance(instanceId: string, startedAt: string, failedWrites: number, retentionDays: number, failedWriteTimes: string[] | null = null) {
     await this.persistQuery(() => this.sql`INSERT INTO api2business_observer_instances (instance_id,started_at,last_seen_at,failed_writes,failed_write_times)
       VALUES (${instanceId},${startedAt},now(),${failedWrites},${failedWriteTimes===null?null:JSON.stringify(failedWriteTimes)}::jsonb) ON CONFLICT (instance_id)
       DO UPDATE SET last_seen_at=now(),failed_writes=EXCLUDED.failed_writes,failed_write_times=EXCLUDED.failed_write_times`);
-    await this.persistQuery(() => this.sql`DELETE FROM api2business_http_observations WHERE completed_at < now()-${retentionDays}*interval '1 day'`);
+    await this.persistQuery(() => this.sql`WITH retired AS (
+      DELETE FROM api2business_web_observations WHERE received_at < now()-${retentionDays}*interval '1 day'
+    ) DELETE FROM api2business_http_observations WHERE completed_at < now()-${retentionDays}*interval '1 day'`);
   }
 
   async observedCostRates(start: string, end: string) {

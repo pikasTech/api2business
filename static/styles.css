@@ -1488,3 +1488,31 @@ body[data-page=observability] .slo-detail pre { max-height: 55vh; overflow: auto
   .bugteam-cost-metrics > div:last-child { grid-column: 1 / -1; }
   .bugteam-cost-head #bugteam-sample-state { overflow-wrap: anywhere; }
 }
+
+/* Web performance stays collapsed until requested, separate from the frozen report. */
+.view-perf { border: 1px solid var(--line); margin-block: 18px; border-radius: 9px; background: var(--surface); }
+.view-perf > summary { cursor: pointer; font-weight: 650; padding: 16px 20px; }
+.view-perf small { font-size: 13px; font-weight: 400; color: var(--muted); margin-left: 6px; }
+.view-perf[open] { padding-bottom: 12px; }
+.view-perf .perf-controls { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; padding: 6px 20px; }
+.view-perf :is(.section-state,.slo-note) { margin: 10px 20px; line-height: 1.65; }
+.perf-row { border-top: 1px solid var(--line); }
+.perf-row > summary { display: grid; grid-template-columns: 12px minmax(240px, 1fr) minmax(60px,1fr) 132px 132px; align-items: center; gap: 12px; padding: 14px 20px; cursor: pointer; font-size: 14px; }
+.perf-row > summary::before { content: '›'; color: var(--signal); }
+.perf-row[open] > summary::before { transform: rotate(90deg); }
+.perf-row > summary:hover, .perf-row[open] > summary { background: var(--ink); }
+.perf-row b { color: var(--signal); font-variant-numeric: tabular-nums; }
+.perf-bar, .perf-bar i { display: block; height: 6px; background: var(--line); border-radius: 6px; }
+.perf-bar i { background: var(--signal); }
+.perf-row table { width: calc(100% - 40px); margin: 12px 20px; font-size: 13px; font-variant-numeric: tabular-nums; border-collapse: collapse; }
+.perf-row :is(td,th) { padding: 6px 4px; text-align: right; border-top: 1px solid var(--line); }
+.perf-row th:first-child { text-align: left; }
+@media (max-width: 760px) {
+  .view-perf > summary, .view-perf .perf-controls, .perf-row > summary { padding-inline: 12px; }
+  .perf-row > summary { grid-template-columns: 10px 1fr 1fr; gap: 8px; }
+  .perf-row > summary > span:first-child { grid-column: 2 / -1; }
+  .perf-bar { display: none; }
+  .perf-row > summary > span:nth-child(3) { grid-column: 2; }
+  .view-perf :is(.section-state,.slo-note) { margin-inline: 12px; }
+  .perf-row table { width: calc(100% - 16px); margin-inline: 8px; font-size: 12px; }
+}

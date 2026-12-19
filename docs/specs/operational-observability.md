@@ -88,6 +88,29 @@
   - 采集失败按原发生时间限定在同一半开窗口，实例累计数量另行保留。
   - 旧实例没有失败时间时保留 `unlocatedFailedWrites`，不得猜测历史窗口完整。
 
+## 网页首屏性能
+
+- `/observability#web-performance` 展示最近 24 小时浏览器样本。
+  独立于冻结报告，按页面、构建版本、初始视口、实际访问或自动探测分别统计。
+  命令和取证方法见[首屏测量](../../skills/api2business/references/observability.md#首屏测量)。
+- 以顶层文档导航为起点。脚本启动、主要数据写入和下一次绘制机会各有独立标记。
+  `a2b:first-view` 在数据写入后经历两次动画帧回调触发，近似主要内容可见的上界。
+  用量页要求汇总、毛利、曲线和列表已填入，巡检页以主报告卡片为准，
+  经营页以收支记录为准。登录页以可操作表单为准，成功登录后才上报。
+- 接口失败、提前离开单列，后台加载不计入前台耗时。
+  P50、P95 按实际收到的每项有效值分别汇总。无交互或浏览器不支持时对应项留空。
+  FCP、LCP、CLS 和 INP 采用 [web-vitals](https://github.com/GoogleChrome/web-vitals) 的浏览器定义。
+- 按 [Resource Timing](https://www.w3.org/TR/resource-timing/) 拆分文档、请求等待和下载。
+  首屏请求以最早启动和最后完成为边界，服务端耗时取最后完成请求的
+  [Server-Timing](https://www.w3.org/TR/server-timing/)。
+  `app` 是处理时长，`compute`、`cache_read`、`cache_write` 分别标记刷新和缓存读写。
+  `ops_max`、`broker_queue_max`、`broker_query_max` 取请求内同类最大值，阶段可能重叠。
+  只读镜像限于同一原生 API 已确认持久化的固定查询键，刷新以数据库返回的最新行为准。
+- 遥测只接收固定维度和数值。每个文档一次性随机编号合并首屏与结束样本。
+  不保存输入、邮箱、凭据、响应正文、完整网址或浏览器长期标识。
+  复用 `observability.retentionDays` 的保留期限，单独存储，观测请求不计入业务接口 SLO。
+  浏览器拦截、未登录、脚本启动前离开或网络失败均可能缺样，分析时报告实际样本数。
+
 ## 自动运维的模型范围
 
 - Sub2API / Api2Business 自动运维任务的总评分与优化目标排除 Luna。

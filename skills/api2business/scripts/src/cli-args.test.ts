@@ -567,3 +567,11 @@ test("upstream write and status help keep full operation contracts", () => {
   expect(String(modelsSync?.verification)).toContain("不生成 workflow");
   expect(modelsSync).toEqual(upstreamWriteHelp("models sync"));
 });
+
+test("measure first navigation directly at the selected owning viewport", () => {
+  const cmd = ["--config","config/api2business.yaml","web","screenshot","--over-api","https://api2business.example"];
+  expect(parseArgs([...cmd,"--screen","mobile"]).screen).toBe("mobile");
+  expect(parseArgs([...cmd,"--screen","desktop"]).screen).toBe("desktop");
+  expect(parseArgs(cmd).screen).toBeNull();
+  expect(() => parseArgs([...cmd,"--screen","invalid"])).toThrow("--screen");
+});

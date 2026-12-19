@@ -1,3 +1,4 @@
+import './web-performance.js'
 import { decimal, time, escapeHtml, coveragePercent } from './format.js'
 import { quotaAccountAvailable, quotaAvailabilityTotals } from './quota-availability.js?v=signed-balance-v1'
 import { balanceNumber } from './balance-format.js?v=signed-balance-v1'
@@ -43,7 +44,9 @@ export async function requestJson(url, options = {}, timeoutMs = 20000) {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeoutMs)
   try {
-    const response = await fetch(url, {
+    const early = (fetchOptions.method ?? 'GET') === 'GET' && !fetchOptions.headers
+      ? globalThis.__a2bFirstRead?.(url, refresh, controller.signal) : null
+    const response = await (early ?? fetch(url, {
       ...fetchOptions,
       signal: controller.signal,
       headers: {
@@ -51,7 +54,7 @@ export async function requestJson(url, options = {}, timeoutMs = 20000) {
         ...(refresh ? { 'x-api2business-refresh': '1' } : {}),
         ...(fetchOptions.headers ?? {}),
       },
-    })
+    }))
     if (response.status === 401 && page !== 'login' && redirectOnUnauthorized) {
       location.assign('/login')
       throw new Error('登录状态已失效')
@@ -62,6 +65,7 @@ export async function requestJson(url, options = {}, timeoutMs = 20000) {
       if (controller.signal.aborted) throw error
       throw new Error(`HTTP ${response.status}，响应不是有效 JSON`, { cause: error })
     }
+    if ((fetchOptions.method ?? 'GET') === 'GET') globalThis.__a2bView?.read(url, response, data)
     if (!refresh && (fetchOptions.method ?? 'GET') === 'GET' && response.headers.get('x-api2business-cache') === 'miss'
         && !url.startsWith('/api/ranking') && response.ok && data?.ok === false) {
       return requestJson(url, { ...options, refresh: true }, timeoutMs)
@@ -235,7 +239,8 @@ async function loginPage() {
         method: 'POST',
         body: JSON.stringify({ username: $('#username').value, password: $('#password').value }),
       })
-      location.assign('/')
+      globalThis.__a2bView?.login()
+      location.assign('/upstream-scheduling-v2')
     } catch (cause) {
       error.textContent = cause instanceof Error ? cause.message : String(cause)
     } finally {
@@ -594,9 +599,11 @@ async function loadRanking(automatic = false, refresh = false, resetPage = false
     if (!data.ranking.costError) rankingWindows.set(url, data)
     if (resetPage) rankingPageNumber = 1
     renderRanking(data)
+    globalThis.__a2bView?.finish()
   }
   catch (error) {
     if (generation !== rankingRequest) return
+    globalThis.__a2bView?.finish('error')
     $('#ranking-state').textContent = '刷新失败：' + error.message
     throw error
   }
@@ -609,6 +616,7 @@ async function loadRanking(automatic = false, refresh = false, resetPage = false
 async function rankingPage() {
   const days = new URLSearchParams(location.search).get('days')
   if (days !== null && !['7', '30'].includes(days)) {
+    globalThis.__a2bView?.finish('error')
     $('#ranking-state').textContent = '趋势天数仅支持 7 或 30，请选择有效范围'
   }
   syncRankingFilters()
@@ -819,8 +827,9 @@ async function quotaMonitorPage() {
       const state = $('#quota-monitor-state')
       state.textContent = quotaReadAt ? '正在刷新额度，保留上次数据…' : '正在读取额度…'
       state.dataset.state = 'loading'
-      try { await readQuotaMonitor() }
+      try { await readQuotaMonitor(); globalThis.__a2bView?.finish() }
       catch (error) {
+        globalThis.__a2bView?.finish('error')
         state.dataset.state = 'error'
         state.textContent = `${quotaReadAt ? '保留上次数据 · ' : ''}读取失败：${error.message}，可点击刷新重试`
         if (!quotaReadAt) $('#quota-group-cards').textContent = '额度数据暂不可用'
@@ -931,7 +940,9 @@ async function lotteryPage() {
     try {
       renderLottery(await requestJson('/api/lottery', { refresh: true }))
       $('#lottery-mode').dataset.ready = 'true'
+      globalThis.__a2bView?.finish()
     } catch (error) {
+      globalThis.__a2bView?.finish('error')
       $('#lottery-mode').textContent = '待刷新'
       $('#lottery-mode').dataset.ready = 'false'
       $('#draw-status').textContent = `${result}状态读取失败：${error.message}，请刷新记录`
@@ -1032,8 +1043,10 @@ async function readOperationPage(kind, page) {
     if (cash) { cashPage = data.pagination?.page ?? page; renderCash(data) }
     else { auditPage = data.pagination?.page ?? page; renderAudits(data) }
     label.dataset.ready = 'true'
+    if (cash) globalThis.__a2bView?.finish()
     return data
   } catch (error) {
+    if (cash && generation === operationReads[kind]) globalThis.__a2bView?.finish('error')
     if (generation !== operationReads[kind]) return
     label.dataset.ready = 'false'
     label.textContent = `${cash ? '收支' : '操作记录'}读取失败：${error.message}`
@@ -1309,7 +1322,11 @@ async function boot() {
   }
 }
 
-boot().then(() => { document.body.dataset.boot = 'ready' }).catch((error) => {
+boot().then(() => {
+  document.body.dataset.boot = 'ready'
+  if (page === 'account-import' || page === 'login') globalThis.__a2bView?.finish()
+}).catch((error) => {
+  globalThis.__a2bView?.finish('error')
   document.body.dataset.boot = 'failed'
   const target = $('.workspace') ?? $('main')
   if (target) target.insertAdjacentHTML('afterbegin', `<div class="fatal-state" role="alert">${escapeHtml(error instanceof Error ? error.message : String(error))} <a href="${escapeHtml(location.href)}">重新加载</a></div>`)
