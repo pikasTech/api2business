@@ -473,7 +473,9 @@ test('other dashboards report buffered real card paints, not placeholder text or
 
 test('late card estimates supplement the same visit only once without claiming actual Element Timing', async()=>{
   let painted=false
+  const timers:Function[]=[]
   const visit=journey('operations',true,{
+    setTimeout:(fn:Function)=>timers.push(fn),
     performance:{mark(){},now:()=>204,getEntriesByName:(name:string) => {
       if(name==='a2b:summary-dom')return [{startTime:90}]
       if(name==='a2b:summary-view' && painted)return [{startTime:216}]
@@ -486,8 +488,11 @@ test('late card estimates supplement the same visit only once without claiming a
   expect(visit.reports[0].metrics.summaryMs).toBeUndefined()
   painted=true
   visit.view.detail('cardEstimate')
-  visit.view.detail('cardEstimate')
   await Promise.resolve()
+  visit.view.detail('cardEstimate')
+  expect(visit.reports).toHaveLength(1)
+  expect(timers).toHaveLength(1)
+  timers.shift()!()
   expect(visit.reports).toHaveLength(2)
   expect(visit.reports[1]).toMatchObject({id:visit.reports[0].id,metrics:{summaryMs:216}})
   expect(visit.reports[1].metrics.summaryPaintMs).toBeUndefined()
@@ -525,8 +530,9 @@ test('endpoint details reuse the selected report and keep historical groups, cov
 test('layout attribution handles removed nodes and later significant shifts without sending DOM details',async()=>{
   const metrics: Record<string,number> = {}
   let supplements = 0
+  const timers:Function[]=[]
   const metricsFor = runInNewContext(rum.slice(rum.indexOf('function shiftRegion'),rum.indexOf('// The vital observers'))+'\nmetricsFor',
-    { metrics, firstSent:true, ended:false, queueMicrotask, safe:(fn:Function)=>fn, publish:()=>supplements++ })
+    { metrics, firstSent:true, ended:false, setTimeout:(fn:Function)=>timers.push(fn), safe:(fn:Function)=>fn, publish:()=>supplements++ })
   const movement = (startTime:number,value:number,key:string) => ({startTime,value,
     sources:[{node:null},{node:{}},{node:{parentElement:{textContent:'private',closest:(selector:string)=>selector.includes(key)}}}]})
   const minor = movement(125,0.008,'table')
@@ -541,7 +547,10 @@ test('layout attribution handles removed nodes and later significant shifts with
   metricsFor({value:0.212,entries:[movement(2000,0.212,'header')]},'cls')
   await Promise.resolve()
   expect(metrics).toEqual({shiftStartMs:125,shiftTable:1,cls:0.212,largeShiftMs:980,largeShiftValue:0.173,largeShiftCards:1})
-  expect(supplements).toBe(2)
+  expect(supplements).toBe(0)
+  expect(timers).toHaveLength(1)
+  timers.shift()!()
+  expect(supplements).toBe(1)
 })
 
 test('direct performance view opens before layout without touching the regular report or starting a second read',async()=>{
@@ -554,5 +563,28 @@ test('direct performance view opens before layout without touching the regular r
     runInNewContext(early,{document:doc,__a2bPerformanceOnly:direct})
     expect(panel.open).toBe(direct)
     expect(title.textContent).toBe(direct?'网页首屏性能':'巡检与 SLO')
+  }
+})
+
+test('an immediate report flushes late metrics and cancels the queued supplement, including on exit', () => {
+  for (const exit of [true,false]) {
+    const timers = new Map<number,Function>()
+    let ready=false
+    const {view,events,frames,reports}=journey('observability',true,{
+      setTimeout:(fn:Function)=>{ timers.set(42, fn); return 42 },
+      clearTimeout:(key:number)=>timers.delete(key),
+      performance:{mark(){},now:()=>351,getEntriesByName:(name:string)=>ready && name==='a2b:summary-view'?[{startTime:330}]:[],
+        getEntriesByType:()=>[]},
+    })
+    view.finish(); frames.shift()!(); frames.shift()!()
+    ready=true
+    view.detail('cardEstimate')
+    expect(timers.size).toBe(1)
+    if (exit) events.pagehide()
+    else view.detail('probeCosts')
+    expect(timers.size).toBe(0)
+    expect(reports).toHaveLength(2)
+    expect(reports[1]).toMatchObject({id:reports[0].id, final:exit, metrics:{summaryMs:330}})
+    if (!exit) expect(reports[1].metrics.probeCostsMs).toBe(351)
   }
 })

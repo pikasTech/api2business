@@ -64,14 +64,16 @@ export function watchFirstView(page) {
     }
     return 'shiftOther'
   }
-  let supplementQueued = false
+  // FCP, LCP and CLS often arrive in separate observer tasks just after
+  // first paint. Merge only late metrics. Immediate reports (including
+  // pagehide) already contain them and cancel the outstanding flush.
+  let supplementTimer
   function reportLateMetrics() {
-    if (!firstSent || ended || supplementQueued) return
-    supplementQueued = true
-    queueMicrotask(safe(() => {
-      supplementQueued = false
+    if (!firstSent || ended || supplementTimer != null) return
+    supplementTimer = setTimeout(safe(() => {
+      supplementTimer = undefined
       publish(false, true)
-    }))
+    }), 300)
   }
   const metricsFor = (metric, key) => {
     if (key === 'cls' && (metrics.shiftStartMs == null || (metric.value > 0.1 && metrics.largeShiftMs == null))) {
@@ -247,6 +249,10 @@ export function watchFirstView(page) {
   function publish(final, supplement = false) {
     if (hidden || ended || !canReport || (!final && firstSent && !supplement)) return
     if (!outcome && !final) return
+    if (supplementTimer != null) {
+      clearTimeout(supplementTimer)
+      supplementTimer = undefined
+    }
     if (!firstSent) timings()
     if (metrics.summaryMs == null) measureCards()
     if (elementObserver) {

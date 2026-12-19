@@ -1,3 +1,4 @@
+import { markSummary } from './display-values.js'
 import { validRanking, rankingToday } from './ranking-summary.js'
 import { coveragePercent, escapeHtml } from "./format.js";
 import { expect, test } from "bun:test";
@@ -12,7 +13,7 @@ async function renderer(page = 1) {
   };
   const urls: string[] = []
   const context: any = {
-    $: node, URL, URLSearchParams, coveragePercent,
+    $: node, URL, URLSearchParams, coveragePercent, markSummary,
     location: { search: `?page=${page}`, href: `https://api2business.test/ranking?page=${page}` },
     history: { replaceState: (_state:any, _title:string, url:URL) => { urls.push(url.href); context.location.href = url.href } },
     number: String, compact: String, usd: String, cny: String, time: String, escapeHtml,
