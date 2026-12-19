@@ -124,9 +124,9 @@ async function requestJson(path, options = {}) {
       globalThis.__a2bView?.read(path, response, seed.data)
       return seed.data
     }
-    const body = (await response.text()).trim()
-    let data = null
-    if (body) {
+    const body = (seed?.text ?? await response.text()).trim()
+    let data = seed?.data ?? null
+    if (!seed && body) {
       try { data = JSON.parse(body) } catch { /* 非 JSON 正文在下方作为有界诊断保留。 */ }
     }
     globalThis.__a2bView?.read(path, response, data)

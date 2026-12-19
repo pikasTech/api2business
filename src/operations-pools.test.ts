@@ -69,7 +69,8 @@ test.skipIf(!process.env.TEST_OPERATIONS_POOL)("monitoring continues while all b
   const held: Awaited<ReturnType<typeof main.reserve>>[] = [];
   try {
     await store.migrate();
-    for(let i=0;i<3;i++) held.push(await main.reserve());
+    for(let i=0;i<2;i++) held.push(await main.reserve());
+    held.push(await store["pools"].get("history").reserve());
     await store.observeInstance(instance,start,0,7,[]);
     const telemetry=store["pools"].get("observations");
     await store.observeHttp(start,instance,"/api/ranking",200,14);

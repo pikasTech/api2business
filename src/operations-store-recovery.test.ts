@@ -122,8 +122,8 @@ test("recycles Bun protocol read failures", () => {
 test("cancels a hung history read and recovers once without recycling the priority lock pool", async () => {
   let pools = 0;
   let cancellations = 0;
-  const store = new OperationsStore("postgres://fixture", (_url, max) => {
-    if (max === 1) return sqlClient(async () => []);
+  const store = new OperationsStore("postgres://fixture", (_url, _max, _prepare, role) => {
+    if (role !== "history") return sqlClient(async () => []);
     const generation = ++pools;
     const client = (() => generation === 1
       ? Object.assign(new Promise<unknown[]>(() => {}), { cancel: () => { cancellations += 1; } })
@@ -135,7 +135,7 @@ test("cancels a hung history read and recovers once without recycling the priori
     expect(await store.priorityHistory(10)).toEqual([{ id: "history" }]);
     expect(cancellations).toBe(1);
     expect(pools).toBe(2);
-    expect(store.connectionStatus()).toMatchObject({ readTimeouts: 1, connectionRecycles: 1 });
+    expect(store.connectionStatus()).toMatchObject({ readTimeouts: 1, connectionRecycles: 1, generation: 0, historyGeneration: 1 });
     await store.health();
   } finally { await store.close(); }
 });
@@ -370,11 +370,11 @@ test("观测与业务连接独立，所有池合计上限保持八个", async ()
     return sqlClient(async () => []);
   });
   try {
-    expect(capacity).toEqual({main: 3, priority: 1});
-    for (const role of ["observations", "rates", "mutations", "observations"] as const) {
+    expect(capacity).toEqual({main: 2, priority: 1});
+    for (const role of ["observations", "rates", "mutations", "observations", "history"] as const) {
       store["pools"].get(role);
     }
-    expect(capacity).toEqual({main: 3, priority: 1, observations: 1, rates: 2, mutations: 1});
+    expect(capacity).toEqual({main: 2, priority: 1, observations: 1, rates: 2, mutations: 1, history: 1});
     expect(Object.values(capacity).reduce((total, count) => total + count, 0)).toBe(8);
     expect(store.connectionStatus()).toMatchObject({observationGeneration: 0, connectionRecycles: 0});
   } finally { await store.close(); }

@@ -5,15 +5,36 @@
   const page = document.currentScript.dataset.page
   const query = new URLSearchParams(location.search)
   const pending = new Map()
-  function start(url, refresh = false, timeoutMs = 20000, primary = false) {
+  function start(url, refresh = false, timeoutMs = 20000) {
     const controller = new AbortController()
     const headers = { 'content-type': 'application/json' }
     if (refresh) headers['x-api2business-refresh'] = '1'
     const timer = setTimeout(() => controller.abort(), timeoutMs)
-    const read = () => fetch(url, { signal: controller.signal, headers, cache: 'no-store' })
+    const read = async () => {
+      const response = await fetch(url, { signal: controller.signal, headers, cache: 'no-store' })
+      // Report generation is not replayable. Its headers can start the independent cost read.
+      if (!response.ok || url === '/api/observability/report') return { response }
+      // A network switch after HTTP 200 rejects the body stream. Keep both
+      // stages under the same controller, deadline and single retry budget.
+      let body, text
+      try {
+        if (page === 'upstream-scheduling-v2') {
+          text = await response.text()
+          const data = JSON.parse(text)
+          body = data?.ok ? { data } : { data, text }
+        } else body = { data: await response.json() }
+      } catch (error) {
+        if (error?.name === 'TypeError') globalThis.__a2bBodyInterruptions = (globalThis.__a2bBodyInterruptions ?? 0) + 1
+        if (error?.name !== 'SyntaxError') throw error
+        // Preserve the existing per-page response diagnostics. Never retry malformed JSON.
+        body = { error, text }
+      }
+      globalThis.__a2bFirstJson ??= new WeakMap()
+      globalThis.__a2bFirstJson.set(response, body)
+      return { response, body }
+    }
     const result = read().catch(error => {
-      // A network switch rejects fetch before any HTTP response. One safe GET
-      // may recover within the initial deadline. Never retry writes or manual refreshes.
+      // Never retry writes or manual refreshes.
       // These initial GETs bypass the generic snapshot, even when the user
       // has not requested a refresh. Their grants are reconciled idempotently.
       const currentRead = url === '/api/lottery?view=summary' || url === '/api/operations/ledger?page=1'
@@ -22,20 +43,13 @@
           error?.name !== 'TypeError' || globalThis.navigator?.onLine === false) throw error
       globalThis.__a2bReadRetries = (globalThis.__a2bReadRetries ?? 0) + 1
       return read()
-    }).then(response => {
-      if ((page === 'ranking' || primary) && response.ok) {
-        const body = response.json().then(data => ({ data }), error => ({ error }))
-        globalThis.__a2bFirstJson = new WeakMap([[response, body]])
-        return { response, body }
-      }
-      return { response }
     }).catch(error => ({ error })).finally(() => clearTimeout(timer))
     pending.set(url, { result, controller, refresh })
   }
   // Only a primary read can drive the early cards. The page module consumes
   // the same promise and wins any race with a changed filter or user action.
   function primary(url, refresh = false, timeoutMs = 20000) {
-    start(url, refresh, timeoutMs, true)
+    start(url, refresh, timeoutMs)
     globalThis.__a2bOnCards = async render => {
       const first = pending.get(url)
       if (!first) return
@@ -49,7 +63,8 @@
     const request = pending.get(url)
     if (!request || refresh !== request.refresh) return
     pending.delete(url)
-    signal.addEventListener('abort', () => request.controller.abort(), { once: true })
+    if (signal.aborted) request.controller.abort()
+    else signal.addEventListener('abort', () => request.controller.abort(), { once: true })
     return request.result.then(({ response, error }) => {
       if (error) throw error
       return response

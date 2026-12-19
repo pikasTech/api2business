@@ -647,3 +647,99 @@ test('only the current visible scheduling selection records a switch', () => {
   expect(reports.at(-1).metrics.poolSwitchQueryMs).toBeUndefined()
   expect(JSON.stringify(reports)).not.toContain('information-not-reported')
 })
+
+test('initial parallel reads share the successful bodies after an interrupted HTTP 200 without repeating a completed GET', async () => {
+  for (const interrupted of [0,1]) {
+    const {context,calls,request}=start('login')
+    const decoded:string[]=[],signals:AbortSignal[]=[]
+    context.document.currentScript.dataset.page='quota-monitor'
+    context.fetch=async (url:string,options:any) => {
+      const current=calls.length
+      calls.push(url)
+      signals.push(options.signal)
+      return {ok:true,headers:new Headers(), json:async()=>{
+        decoded.push(url)
+        if (current===interrupted) throw new TypeError('network changed after headers')
+        return {ok:true,url}
+      }}
+    }
+    runInNewContext(warm,context)
+    const urls=calls.slice()
+    const rows=await Promise.all(urls.map(url=>request(url)))
+    expect(rows.map(row=>row.url)).toEqual(urls)
+    expect(calls).toEqual([...urls,urls[interrupted]])
+    expect(decoded).toEqual(calls)
+    expect(signals[2]).toBe(signals[interrupted])
+    expect(context.__a2bReadRetries).toBe(1)
+    expect(context.__a2bBodyInterruptions).toBe(1)
+  }
+})
+
+test('one shared retry allowance covers headers and body. Abort, malformed input, a generated report and manual writes stay single attempts',async()=>{
+  for (const mode of ['both','aborted','malformed','offline','report','unauthorized','post','refresh']) {
+    const {context,calls,request,redirects}=start('login')
+    const page=mode==='report'?'observability':'account-import'
+    context.page=page
+    context.document.currentScript.dataset.page=page
+    context.navigator={onLine:mode!=='offline'}
+    context.fetch=async (url:string,opt:any)=>{
+      calls.push({url,opt})
+      if(mode==='both'&&calls.length===1) throw new TypeError('header')
+      if(mode==='unauthorized'&&calls.length===2) return Response.json({ok:false},{status:401})
+      return {ok:true,status:200,headers:new Headers(),json:async()=>{
+        if(mode==='malformed') throw new SyntaxError('invalid JSON')
+        if(mode==='aborted') throw Object.assign(new Error('cancel'),{name:'AbortError'})
+        throw new TypeError('interrupted body')
+      }}
+    }
+    if(!['post','refresh'].includes(mode)) runInNewContext(warm,context)
+    const url=mode==='report'?'/api/observability/report':'/api/account-import/options'
+    const options=mode==='post'?{method:'POST'}:mode==='refresh'?{refresh:true}:{}
+    await expect(request(url,options)).rejects.toThrow()
+    expect(calls.length).toBe(['both','unauthorized'].includes(mode)?2:1)
+    expect(redirects.length).toBe(mode==='unauthorized'?1:0)
+    if (mode==='both') expect(context.__a2bBodyInterruptions).toBe(1)
+  }
+})
+
+test('an aborted early read can neither retry the interrupted body nor refresh the deadline',async()=>{
+  const {context,calls}=start('login')
+  context.document.currentScript.dataset.page='account-import'
+  const ctl=new AbortController()
+  context.fetch=async (url:string,opt:any)=>{
+    calls.push(url)
+    return {ok:true,status:200,json:async()=>{
+      ctl.abort()
+      expect(opt.signal.aborted).toBeTrue()
+      throw new TypeError('late network change')
+    }}
+  }
+  runInNewContext(warm,context)
+  await expect(context.__a2bFirstRead(calls[0],false,ctl.signal)).rejects.toThrow('late network change')
+  expect(calls).toHaveLength(1)
+})
+
+test('body interruption with successful headers is a network error, distinct from a malformed JSON response',()=>{
+  const {view,frames,reports}=journey('quota-monitor',true,{__a2bBodyInterruptions:2,__a2bReadRetries:1})
+  view.failure(new Response(),new TypeError('private body'))
+  view.failure(new Response(),new SyntaxError('private body'))
+  view.finish()
+  frames.shift()!();frames.shift()!()
+  expect(reports[0].metrics).toMatchObject({networkErrors:1,responseErrors:1,bodyInterruptions:2,readRetries:1})
+  expect(JSON.stringify(reports)).not.toContain('private')
+})
+
+test('the first module boundary splits long tasks by blocked time, including buffered records and spanning tasks',()=>{
+  class Observer {
+    static supportedEntryTypes = ['longtask']
+    constructor(readonly cb:Function){}
+    observe(){this.cb({getEntries:()=>[{startTime:30,duration:80},{startTime:130,duration:100}]})}
+    disconnect(){}
+    takeRecords(){return [{startTime:260,duration:65}]}
+  }
+  const {view,frames,reports}=journey('ranking',true,{PerformanceObserver:Observer})
+  view.finish()
+  frames.shift()!();frames.shift()!()
+  expect(reports[0].metrics).toMatchObject({moduleMs:204,beforeModuleBlockingMs:54,afterModuleBlockingMs:41,
+    blockingMs:95,longestTaskMs:100})
+})
