@@ -1,9 +1,10 @@
-import { observationSchema, persistSample } from "./observation-write";
+import { modelSyncRounds, readModelSyncPage } from "./model-sync-history";
+import { observationErrorKind, observationSchema, persistSample } from "./observation-write";
 import { readRateChanges, saveRateDays } from "./observed-rates";
 import { webPerformanceSql, type WebSample, type WebSource } from "./web-performance";
 import { recordPhase } from "./request-timing";
 import type { SQL } from "bun";
-import { OperationsPools, type OperationsSqlFactory, type ReadPool } from "./operations-pools";
+import { OperationsPools, type OperationsSqlFactory, type ReadPool, type RecoverablePool } from "./operations-pools";
 import { isRecoverableDatabaseConnectionError } from "./database-connection";
 import { usageBalanceSourceAt } from "./upstream-wallet";
 
@@ -465,6 +466,7 @@ export class OperationsStore {
       } catch (error) {
         const caller = atCall.stack?.split("\n")[2]?.trim() ?? "unknown";
         console.error(JSON.stringify({ ok: false, component: "operations-database-read",
+          observedAt: new Date().toISOString(), role, reason: observationErrorKind(error),
           caller, durationMs: Math.round(performance.now() - startedAt),
           errorType: error instanceof Error ? error.name : "unknown", valuesPrinted: false }));
         throw error;
@@ -476,20 +478,20 @@ export class OperationsStore {
     }, timeoutMs < this.readTimeoutMs, role);
   }
 
-  private async persistQuery<T>(query: () => PromiseLike<T> & { cancel?: () => void }): Promise<T> {
-    const generation = this.pools.generation.main;
+  private async persistQuery<T>(query: () => PromiseLike<T> & { cancel?: () => void }, role: "main" | "observations" = "main"): Promise<T> {
+    const generation = this.pools.generation[role];
     try {
-      return await this.readDeadline(query(), this.readTimeoutMs);
+      return await this.readDeadline(query(), this.readTimeoutMs, role);
     } catch (error) {
       if (isRecoverableDatabaseConnectionError(error) || (error instanceof Error && error.name === "operations_read_timeout")) {
-        await this.pools.recycle("main", generation, this.readTimeouts);
+        await this.pools.recycle(role, generation, this.readTimeouts);
       }
       // A lost write acknowledgement is not permission to replay a business mutation.
       throw error;
     }
   }
 
-  private async readDeadline<T>(query: PromiseLike<T> & { cancel?: () => void }, timeoutMs: number, role: ReadPool = "main"): Promise<T> {
+  private async readDeadline<T>(query: PromiseLike<T> & { cancel?: () => void }, timeoutMs: number, role: RecoverablePool = "main"): Promise<T> {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const businessRead = role === "main" && timeoutMs === this.readTimeoutMs;
     if (businessRead) this.activeOperations++;
@@ -538,16 +540,16 @@ export class OperationsStore {
 
   async observeHttp(completedAt: string, instanceId: string, path: string, status: number, durationMs: number) {
     const eventId = crypto.randomUUID();
-    await persistSample("http", () => this.persistQuery(() => this.sql`INSERT INTO api2business_http_observations
+    await persistSample("http", () => this.persistQuery(() => this.pools.get("observations")`INSERT INTO api2business_http_observations
       (event_id,completed_at,instance_id,path,status,duration_ms)
       VALUES (${eventId}::uuid,${completedAt},${instanceId},${path},${status},${durationMs})
-      ON CONFLICT(event_id) WHERE event_id IS NOT NULL DO NOTHING`));
+      ON CONFLICT(event_id) WHERE event_id IS NOT NULL DO NOTHING`, "observations"));
   }
 
   async observeWeb(sample: WebSample) {
     // A detail fills gaps. CLS is monotonic during this visit and can cross
     // the good threshold long after the first packet. A final beacon wins.
-    await persistSample("web", () => this.persistQuery(() => this.sql`
+    await persistSample("web", () => this.persistQuery(() => this.pools.get("observations")`
       INSERT INTO api2business_web_observations AS previous
         (sample_id,page,viewport,source,revision,outcome,cache,final,metrics)
       VALUES (${sample.id}::uuid,${sample.page},${sample.viewport},${sample.source},${sample.revision},
@@ -567,7 +569,7 @@ export class OperationsStore {
         AND previous.cache=EXCLUDED.cache
         AND previous.page=EXCLUDED.page AND previous.source=EXCLUDED.source
         AND previous.revision=EXCLUDED.revision AND previous.viewport=EXCLUDED.viewport
-        AND previous.outcome=EXCLUDED.outcome`));
+        AND previous.outcome=EXCLUDED.outcome`, "observations"));
   }
 
   async webPerformance(start: string, end: string, source: WebSource | null = null) {
@@ -575,12 +577,19 @@ export class OperationsStore {
   }
 
   async observeInstance(instanceId: string, startedAt: string, failedWrites: number, retentionDays: number, failedWriteTimes: string[] | null = null) {
-    await this.persistQuery(() => this.sql`INSERT INTO api2business_observer_instances (instance_id,started_at,last_seen_at,failed_writes,failed_write_times)
-      VALUES (${instanceId},${startedAt},now(),${failedWrites},${failedWriteTimes===null?null:JSON.stringify(failedWriteTimes)}::jsonb) ON CONFLICT (instance_id)
-      DO UPDATE SET last_seen_at=now(),failed_writes=EXCLUDED.failed_writes,failed_write_times=EXCLUDED.failed_write_times`);
-    await this.persistQuery(() => this.sql`WITH retired AS (
-      DELETE FROM api2business_web_observations WHERE received_at < now()-${retentionDays}*interval '1 day'
-    ) DELETE FROM api2business_http_observations WHERE completed_at < now()-${retentionDays}*interval '1 day'`);
+    const at = new Date().toISOString();
+    const times = failedWriteTimes === null ? null : JSON.stringify(failedWriteTimes);
+    await persistSample("heartbeat", () => this.persistQuery(() => this.pools.get("observations")`
+      WITH stale_web AS (
+        DELETE FROM api2business_web_observations WHERE received_at < ${at}::timestamptz-${retentionDays}*interval '1 day'
+      ), stale_http AS (
+        DELETE FROM api2business_http_observations WHERE completed_at < ${at}::timestamptz-${retentionDays}*interval '1 day'
+      )
+      INSERT INTO api2business_observer_instances AS prior (instance_id,started_at,last_seen_at,failed_writes,failed_write_times)
+      VALUES (${instanceId},${startedAt},${at},${failedWrites},${times}::text::jsonb) ON CONFLICT (instance_id)
+      DO UPDATE SET last_seen_at=EXCLUDED.last_seen_at,failed_writes=EXCLUDED.failed_writes,failed_write_times=EXCLUDED.failed_write_times
+      WHERE prior.last_seen_at<=EXCLUDED.last_seen_at AND prior.failed_writes<=EXCLUDED.failed_writes
+    `, "observations"));
   }
 
   async observedCostRates(start: string, end: string) {
@@ -1161,20 +1170,7 @@ export class OperationsStore {
   }
 
   async modelSyncHistoryPage(limit: number, offset: number, scope: string) {
-    return await this.readQuery(() => this.sql`
-      WITH page AS MATERIALIZED (
-        SELECT * FROM api2business_upstream_model_sync_rounds
-        WHERE scope=${scope}
-        ORDER BY started_at DESC, id DESC
-        LIMIT ${limit} OFFSET ${offset}
-      )
-      SELECT id, operation_id, scope, platform, trigger_type, started_at, completed_at, status,
-        batch_size, selected_count, attempted_count, succeeded_count, failed_count,
-        changed_account_count, changed_model_count, cursor_before, cursor_after,
-        duration_ms, error_summary,
-        (SELECT COUNT(*)::int FROM api2business_upstream_model_sync_rounds WHERE scope=${scope}) AS total_count
-      FROM page ORDER BY started_at DESC, id DESC
-    `);
+    return modelSyncRounds(await this.readQuery(() => readModelSyncPage(this.sql,limit,offset,scope)));
   }
 
   async latestModelSyncCursor(scope: string): Promise<number | null> {
@@ -1186,16 +1182,6 @@ export class OperationsStore {
       LIMIT 1
     `);
     return row?.cursor_after == null ? null : Number(row.cursor_after);
-  }
-
-  async modelSyncRoundAccounts(roundId: string) {
-    return await this.readQuery(() => this.sql`
-      SELECT account_id, account_name, status, model_count_before, model_count_after,
-        changed_model_count, error_summary, started_at, completed_at
-      FROM api2business_upstream_model_sync_accounts
-      WHERE round_id=${roundId}
-      ORDER BY id ASC
-    `);
   }
 
   async latestAutomaticIdleProbeRound(): Promise<{

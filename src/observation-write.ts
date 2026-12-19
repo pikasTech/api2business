@@ -33,9 +33,9 @@ export function observationErrorKind(error: unknown) {
   return error instanceof Error && error.name === "operations_read_timeout" ? "timeout" : "database";
 }
 
-// Only the two observation inserts have stable per-event IDs and conflict
-// handling. The store has already replaced the broken pool before retry.
-export async function persistSample(kind: "http" | "web", insert: () => Promise<unknown>) {
+// Observation IDs or the instance and heartbeat timestamp stay fixed.
+// The store has already replaced the broken pool before retry.
+export async function persistSample(kind: "http" | "web" | "heartbeat", insert: () => Promise<unknown>) {
   try {
     await insert();
   } catch (error) {

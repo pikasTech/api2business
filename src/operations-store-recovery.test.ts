@@ -309,8 +309,8 @@ for (const kind of ["http", "heartbeat", "retention"] as const) {
   test(`观测${kind}写入挂起有界失败，保留未确认写入且不重放`, async () => {
     let pools = 0;
     let writes = 0;
-    const store = new OperationsStore("postgres://fixture", (_url, max) => {
-      if (max === 1) return sqlClient(async () => []);
+    const store = new OperationsStore("postgres://fixture", (_url, _max, _prepare, role) => {
+      if (role !== "observations") return sqlClient(async () => []);
       const generation = ++pools;
       return sqlClient(async (sql) => {
         if (generation === 1 && ((kind === "http" && sql.includes("INSERT INTO api2business_http_observations")) || (kind === "heartbeat" && sql.includes("INSERT INTO api2business_observer_instances")) || (kind === "retention" && sql.includes("DELETE FROM api2business_http_observations")))) {
@@ -324,7 +324,7 @@ for (const kind of ["http", "heartbeat", "retention"] as const) {
       const operation = kind === "http" ? store.observeHttp("2026-10-16T10:44:00Z", "fixture", "/health", 200, 1) : store.observeInstance("fixture", "2026-10-16T10:44:00Z", 0, 7);
       await expect(operation).rejects.toMatchObject({ name: "operations_read_timeout" });
       expect(writes).toBe(1);
-      expect(store.connectionStatus()).toMatchObject({ readTimeouts: 1, connectionRecycles: 1 });
+      expect(store.connectionStatus()).toMatchObject({ generation: 0, observationGeneration: 1, readTimeouts: 1, connectionRecycles: 1 });
       await store.health();
     } finally { await store.close(); }
   });
@@ -360,5 +360,22 @@ test('Bun bind ConnectionClosed retries reads once, never a business write', asy
     expect(await store.getSnapshot('report')).toMatchObject({payload:{ok:true}});
     await expect(store.completeSnapshot('report','test',{},new Date().toISOString())).rejects.toThrow('ConnectionClosed');
     expect({reads,writes}).toEqual({reads:2,writes:1});
+  } finally { await store.close(); }
+});
+
+test("观测与业务连接独立，所有池合计上限保持八个", async () => {
+  const capacity: Record<string,number> = {};
+  const store = new OperationsStore("postgres://fixture", (_url, max, _prepare, role) => {
+    capacity[role] = (capacity[role] ?? 0) + max;
+    return sqlClient(async () => []);
+  });
+  try {
+    expect(capacity).toEqual({main: 3, priority: 1});
+    for (const role of ["observations", "rates", "mutations", "observations"] as const) {
+      store["pools"].get(role);
+    }
+    expect(capacity).toEqual({main: 3, priority: 1, observations: 1, rates: 2, mutations: 1});
+    expect(Object.values(capacity).reduce((total, count) => total + count, 0)).toBe(8);
+    expect(store.connectionStatus()).toMatchObject({observationGeneration: 0, connectionRecycles: 0});
   } finally { await store.close(); }
 });

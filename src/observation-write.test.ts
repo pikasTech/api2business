@@ -66,7 +66,7 @@ test.skipIf(!process.env.TEST_OPERATIONS_POOL)("PostgreSQL drops an observation 
     expect(old).toEqual({events:2,assigned:0});
   } finally { await legacy.close(); }
   for (const prepare of [false,true]) {
-    const attempts: Record<string,string[]> = {web: [], http: []};
+    const attempts: Record<string,string[]> = {web: [], http: [], heartbeat: []};
     const store = new OperationsStore(url, (uri,max) => {
       const conn = new SQL(uri,{max, prepare});
       // Let PostgreSQL commit the real statement, then simulate losing the
@@ -78,7 +78,9 @@ test.skipIf(!process.env.TEST_OPERATIONS_POOL)("PostgreSQL drops an observation 
         },
         async apply(target, _self, args) {
           const rows = await Reflect.apply(target, target, args);
-          const kind = /INSERT INTO api2business_(web|http)_observations/u.exec(args[0].join(""))?.[1];
+          const command = args[0].join("");
+          const kind = command.includes("INSERT INTO api2business_observer_instances") ? "heartbeat"
+            : /INSERT INTO api2business_(web|http)_observations/u.exec(command)?.[1];
           if (kind) {
             attempts[kind].push(args[1]);
             if (attempts[kind].length===1) throw Error("connection reset");
@@ -106,7 +108,16 @@ test.skipIf(!process.env.TEST_OPERATIONS_POOL)("PostgreSQL drops an observation 
       const [visit] = await store["sql"]`SELECT count(*)::int AS n, max((metrics->>'inpMs')::int) AS delay
             FROM api2business_web_observations WHERE sample_id=${event.id}::uuid AND final`;
       expect(visit).toEqual({n:1,delay:16});
-      expect(store.connectionStatus().connectionRecycles).toBe(2);
+      await store.observeInstance(instance,completedAt,1,7,[completedAt]);
+      expect(attempts.heartbeat).toHaveLength(2);
+      expect(attempts.heartbeat[0]).toBe(attempts.heartbeat[1]);
+      const beats = await store["sql"]`SELECT last_seen_at,failed_writes,failed_write_times
+          FROM api2business_observer_instances WHERE instance_id=${instance}`;
+      expect(beats).toHaveLength(1);
+      expect(new Date(beats[0].last_seen_at).toISOString()).toBe(attempts.heartbeat[0] as string);
+      expect(beats[0].failed_writes).toBe(1);
+      expect(beats[0].failed_write_times).toEqual([completedAt]);
+      expect(store.connectionStatus()).toMatchObject({connectionRecycles:3,generation:0,observationGeneration:3});
     } finally { await store.close(); }
   }
 }, 30000);

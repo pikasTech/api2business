@@ -515,7 +515,7 @@ export class OperationsService {
     if (!Number.isInteger(page) || page < 1) throw new Error("model sync history page must be positive");
     const rows = await this.store.modelSyncHistoryPage(pageSize, (page - 1) * pageSize, scopeName) as Array<Record<string, unknown>>;
     const total = Number(rows[0]?.total_count ?? 0);
-    const recordsOut = await Promise.all(rows.map(async (row) => ({
+    const recordsOut = rows.map((row) => ({
       roundId: row.id,
       operationId: row.operation_id,
       scope: row.scope,
@@ -533,8 +533,8 @@ export class OperationsService {
       changedModelCount: Number(row.changed_model_count),
       durationMs: row.duration_ms == null ? null : Number(row.duration_ms),
       errorSummary: row.error_summary,
-      accounts: await this.store.modelSyncRoundAccounts(String(row.id)),
-    })));
+      accounts: row.accounts,
+    }));
     const scheduling = this.config.operations.upstreamSchedulingV2;
     return {
       ok: true,

@@ -4,15 +4,18 @@ import { SQL } from "bun";
 // handed straight from a busy query to a waiting begin(). reserve() uses
 // the same queue. Never mix those two kinds of callers on one pool.
 // Keep rate-read retirement independent of mutations and advisory locks.
-const limits = {main: 4, rates: 2, mutations: 1, priority: 1} as const;
+// Keep the total at eight. A stalled dashboard read must not evict an
+// in-flight HTTP sample, browser beacon or monitor heartbeat.
+const limits = {main: 3, observations: 1, rates: 2, mutations: 1, priority: 1} as const;
 type Role = keyof typeof limits;
 export type ReadPool = "main" | "rates";
+export type RecoverablePool = ReadPool | "observations";
 export type OperationsSqlFactory = (url: string, max: number, prepare: boolean, role: Role) => SQL;
 
 export class OperationsPools {
   private readonly clients = new Map<Role, SQL>();
-  private readonly retiring = new Map<ReadPool, Promise<void>>();
-  readonly generation = {main: 0, rates: 0};
+  private readonly retiring = new Map<RecoverablePool, Promise<void>>();
+  readonly generation = {main: 0, rates: 0, observations: 0};
   private retirementFailures = 0;
   private closed = false;
 
@@ -40,11 +43,12 @@ export class OperationsPools {
 
   status() {
     return { generation: this.generation.main, rateGeneration: this.generation.rates,
-      connectionRecycles: this.generation.main + this.generation.rates,
+      observationGeneration: this.generation.observations,
+      connectionRecycles: this.generation.main + this.generation.rates + this.generation.observations,
       retirementFailures: this.retirementFailures, recovering: this.retiring.size > 0 };
   }
 
-  async recycle(role: ReadPool, observedGeneration: number, readTimeouts: number) {
+  async recycle(role: RecoverablePool, observedGeneration: number, readTimeouts: number) {
     while (this.retiring.has(role)) await this.retiring.get(role);
     if (this.closed || observedGeneration !== this.generation[role]) return;
     const expired = this.clients.get(role);
@@ -61,7 +65,7 @@ export class OperationsPools {
     }
   }
 
-  private async retire(role: ReadPool, expired: SQL, readTimeouts: number) {
+  private async retire(role: RecoverablePool, expired: SQL, readTimeouts: number) {
     // Bun 1.3.13 treats zero as an unbounded drain when work is pending.
     // The driver deadline closes sockets. The outer timer only bounds our wait.
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -78,7 +82,7 @@ export class OperationsPools {
     }
     if (retirement !== "closed") this.retirementFailures++;
     console.error(JSON.stringify({ok: retirement === "closed", component: "operations-database-recovery",
-      role, generation: this.generation[role], readTimeouts, retirement,
+      observedAt: new Date().toISOString(), role, generation: this.generation[role], readTimeouts, retirement,
       retirementFailures: this.retirementFailures, valuesPrinted: false}));
   }
 
