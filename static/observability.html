@@ -23,8 +23,13 @@ html[data-performance-only] #ob-refresh { width: 100%; } }
         <option value="lcpMs">最大内容绘制</option>
         <option value="inpMs">交互延迟</option>
         <option value="cls">布局偏移</option>
+        <option value="largeShiftValue">明显偏移分值</option>
+        <option value="styleReadyMs">完整样式可用</option>
         <option value="blockingMs">主线程阻塞</option>
         <option value="documentDownloadMs">文档下载</option>
+        <option value="scriptQueueMaxMs">脚本发出前等待</option>
+        <option value="scriptWaitMaxMs">脚本响应等待</option>
+        <option value="scriptDownloadMaxMs">脚本下载</option>
         <option value="moduleStartWaitMs">脚本收齐至执行</option>
         <option value="scriptTransferBytes">首批脚本传输量</option>
         <option value="apiMs">最后完成的请求</option>
@@ -45,8 +50,11 @@ html[data-performance-only] #ob-refresh { width: 100%; } }
     <button id="perf-reload" type="button" class="query-command">更新统计</button>
   </div>
   <p id="perf-state" class="section-state" role="status">展开后读取浏览器样本</p>
+  <details class="perf-guide">
+    <summary>本页版本与统计口径</summary>
+    <p class="slo-note">首屏按主要数据或登录表单呈现计时。关键数字绘制取浏览器的直接观测。P50 为中位数，P95 为第 95 百分位。单次样本只显示本次值，样本少时结果易波动。点击页面名称查看明细。</p>
+  </details>
   <div id="perf-rows"></div>
-  <p class="slo-note">首屏按主要数据或登录表单呈现计时。P50 为中位数，P95 为第 95 百分位。单次样本只显示本次值。样本少时结果易波动。展开查看明细。</p>
 </details>
 <section class="slo-grid" id="ob-cards" aria-label="系统 SLO 与成本覆盖">
 <article class="slo-card slo-pending" aria-hidden="true"><h2>Sub2API · 用户请求</h2></article>

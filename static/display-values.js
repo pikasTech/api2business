@@ -51,13 +51,14 @@ export function previewCards(render) {
 
 // A placeholder may already have painted. Chromium observes the first paint
 // of the text block, so insert a fresh block only when a real value arrives.
-export function cardNumber(node, raw, text) {
+export function cardNumber(node, raw, text, initialParallelRead = false) {
   const prior = node.firstElementChild
   if (prior?.getAttribute('elementtiming') === 'primary-total') {
     if (prior.textContent !== text) prior.textContent = text
     return
   }
-  if (raw != null && Number.isFinite(Number(raw)) && !globalThis.__a2bCard && globalThis.document?.body && !document.body.dataset.firstView) {
+  if (raw != null && Number.isFinite(Number(raw)) && !globalThis.__a2bCard && globalThis.document?.body &&
+      (!document.body.dataset.firstView || (initialParallelRead && document.body.dataset.firstView === 'ready'))) {
     globalThis.__a2bCard = true
     const value = document.createElement('span')
     value.style.cssText = 'display:block;font:inherit;color:inherit'

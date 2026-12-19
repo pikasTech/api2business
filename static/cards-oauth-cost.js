@@ -1,10 +1,10 @@
 import { time } from './format.js'
 import { cardNumber, previewCards, number, usdText } from './display-values.js'
 
-export function runtimeCards($, summary) {
+export function runtimeCards($, summary, initialParallelRead = false) {
   const apiKeyCount = $('#oauth-api-key-schedulable')
   if (apiKeyCount) {
-    cardNumber(apiKeyCount, summary.apiKeySchedulableCount, number(summary.apiKeySchedulableCount))
+    cardNumber(apiKeyCount, summary.apiKeySchedulableCount, number(summary.apiKeySchedulableCount), initialParallelRead)
     apiKeyCount.dataset.value = String(summary.apiKeySchedulableCount ?? 0)
   }
   $('#oauth-runtime-consumed').textContent = summary.consumedApiAmountUsd == null ? '暂不可计算' : usdText(summary.consumedApiAmountUsd, 3)
