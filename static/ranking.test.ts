@@ -1,3 +1,4 @@
+import { validRanking, rankingToday } from './ranking-summary.js'
 import { coveragePercent } from "./format.js";
 import { expect, test } from "bun:test";
 import { runInNewContext } from "node:vm";
@@ -17,9 +18,11 @@ async function renderer(page = 1) {
     historyChartMarkup: () => '<polyline />', bindHistoryChartTooltip: () => {},
     ResizeObserver: class { observe() {} },
   };
+  const summary = await Bun.file(new URL("./ranking-summary.js", import.meta.url)).text()
+  const helpers = summary.slice(summary.indexOf("export function marginMoney")).replaceAll("export ", "")
   const ranking = source.slice(source.indexOf("const rankingRefreshIntervals"), source.indexOf("let quotaMonitorRows"));
   const pager = source.slice(source.indexOf("export function renderPager"), source.indexOf("\nfunction signed"));
-  runInNewContext(`${ranking}\n${pager.replace('export function', 'function')}\nthis.view = { renderRanking, changeRankingPage, redraw: () => renderRankingTrend(rankingSnapshot) };`, context);
+  runInNewContext(`${helpers}\n${ranking}\n${pager.replace('export function', 'function')}\nthis.view = { renderRanking, changeRankingPage, redraw: () => renderRankingTrend(rankingSnapshot) };`, context);
   return { node, ...context.view };
 }
 
@@ -126,7 +129,7 @@ test("ranking refreshes an obsolete window once, accepts missing profit, and sur
   const fn = source.slice(source.indexOf("async function rankingResponse"), source.indexOf("async function refreshRankingPage"));
   const calls: boolean[] = [];
   const snapshot = (days:number) => ({ranking:{activeUsers:0,rows:[],trend:{days,points:Array.from({length:days},()=>({profitCny:null,selfCostCny:null}))}}});
-  const read = runInNewContext(fn + "\nrankingResponse", {rankingWindows: new Map(), requestJson: async (_:string, opts:{refresh:boolean}) => {
+  const read = runInNewContext(fn + "\nrankingResponse", {validRanking, rankingToday, rankingWindows: new Map(), requestJson: async (_:string, opts:{refresh:boolean}) => {
     calls.push(opts.refresh);
     return snapshot(opts.refresh ? 30 : 7);
   }});
@@ -195,7 +198,7 @@ test('a same-day month supplies the shorter window without mixing filters, chang
     trend:{timezone:'UTC', days:30, startDate:points[0].date, endDate, points}}}
   const cache = new Map<string,any>([[url.replace('days=7', 'days=30'), month]])
   const calls:string[] = []
-  const read = runInNewContext(fn+'\nrankingResponse', {rankingWindows:cache, requestJson:async (path:string, options:any)=>{
+  const read = runInNewContext(fn+'\nrankingResponse', {validRanking, rankingToday, rankingWindows:cache, requestJson:async (path:string, options:any)=>{
     calls.push(path+(options.refresh ? ':manual' : ':cache'))
     return {ranking:{...month.ranking, trend:{...month.ranking.trend, endDate, days:7, points:points.slice(-7)}}}
   }})

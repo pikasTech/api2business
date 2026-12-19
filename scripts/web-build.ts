@@ -1,12 +1,20 @@
-import { readFileSync, readdirSync } from 'node:fs'
+import { readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { build } from 'vite'
+import Beasties from 'beasties'
+import { navigation } from '../static/navigation.js'
 
 // Every HTML page is a real entry. Strip old source-only revision suffixes so
 // imports from HTML and JS share one module identity and one set of listeners.
 const root = resolve('static')
 const firstRead = new Bun.Transpiler({ loader: 'js', target: 'browser', minifyWhitespace: true })
   .transformSync(readFileSync(resolve(root, 'first-request.js'), 'utf8'))
+const summaryBuild = await Bun.build({
+  entrypoints: [resolve(root, 'early-ranking.js')],
+  target: 'browser', format: 'iife', minify: true,
+})
+if (!summaryBuild.success) throw new AggregateError(summaryBuild.logs, 'Failed to build early usage summary')
+const summary = await summaryBuild.outputs[0].text()
 const entries = readdirSync(root).filter(name => name.endsWith('.html')).map(name => resolve(root, name))
 await build({
   configFile: false,
@@ -33,8 +41,12 @@ await build({
       handler(html) {
         const page = /<body[^>]* data-page="([a-z0-9-]+)"/u.exec(html)?.[1]
         if (!page || page === 'login') return
-        // The character encoding declaration must remain in the first 1024 bytes.
-        return html.replace(/<meta charset=[^>]+>/iu, meta => meta + '<script data-page="' + page + '">' + firstRead + '</script>')
+        // Preserve the character set and the initial mobile viewport ahead of the first read.
+        const header = html.replace(/<meta name="viewport"[^>]+>/iu,
+          meta => meta + '<script data-page="' + page + '">' + firstRead + '</script>')
+          .replace('<div data-shell></div>', () => '<div data-shell>' + navigation(page) + '</div>')
+        if (page !== 'ranking') return header
+        return header.replace('<section class="ranking-trend"', tag => '<script>' + summary + '</script>' + tag)
       },
     },
   }, {
@@ -57,3 +69,19 @@ await build({
     emptyOutDir: true,
   },
 })
+
+// Extract only styles matching each page. Retain the immutable, full stylesheet
+// for dynamic components and later navigation, without blocking first paint.
+const dist = resolve(root, 'dist')
+const beasties = new Beasties({
+  path: dist, publicPath: '/', remote: false, fonts: false, preload: 'swap',
+  mergeStylesheets: false, reduceInlineStyles: false, pruneSource: false,
+  allowRules: [/\.usd-/, /\.profit-(?:positive|negative)/, /\.is-active/],
+  logLevel: 'warn',
+})
+for (const name of readdirSync(dist).filter(name => name !== 'index.html' && name.endsWith('.html'))) {
+  const file = resolve(dist, name)
+  const html = await beasties.process(readFileSync(file, 'utf8'))
+  if (!html.includes('<style') || !html.includes('rel="preload"')) throw new Error('Missing critical styles: ' + name)
+  writeFileSync(file, html)
+}

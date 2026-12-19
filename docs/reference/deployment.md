@@ -102,6 +102,8 @@ bun run deploy:verify -- --base-url https://<host> --snapshot-json <snapshot.jso
   - Web 镜像的 `web` 阶段使用 `scripts/web-build.ts` 编译所有 HTML 入口。
     L1 在原监听地址提供构建产物并代理 API，页面禁止缓存。
     只有构建生成的哈希资源允许浏览器私有缓存。
+    导航和关键样式随静态页面交付，完整样式异步加载。
+    数据读取和用量数字提前显示的验收口径见[网页首屏性能](../specs/operational-observability.md#网页首屏性能)。
   - 页面必须包含“探活缓存命中”摘要卡。沿 HTML 引用检查主脚本和调度模块，
     分别核对哈希路径、内容类型和缓存头，确保没有加载开发客户端。
   - 提供的 snapshot 必须是 `cache.state=hit|stale|refreshed`、`cache.complete=true`，并包含 `data.probeHistory.cacheSummary`。

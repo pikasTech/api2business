@@ -1,4 +1,4 @@
-import { defineConfig, type Plugin } from "vite";
+import { defineConfig, type Plugin, type ProxyOptions } from "vite";
 import { createHash } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -55,13 +55,31 @@ const pageRoutePlugin: Plugin = {
   },
 };
 
+// The interval starts before proxy dispatch and stops at upstream headers.
+// It contains application time. A wait before the API handler now stays visible.
+const proxyStart = new WeakMap<object, number>();
+const apiProxy: ProxyOptions = {
+  target: target.webApiBaseUrl, changeOrigin: true,
+  bypass(request) { proxyStart.set(request, performance.now()); },
+  configure(proxy) {
+    proxy.on("proxyRes", (response, request) => {
+      const start = proxyStart.get(request);
+      if (start === undefined) return;
+      proxyStart.delete(request);
+      const duration = (performance.now() - start).toFixed(1);
+      const existing = response.headers["server-timing"];
+      response.headers["server-timing"] = [existing, "proxy;dur=" + duration].filter(Boolean).join(", ");
+    });
+  },
+};
+
 const listener = {
   host: target.webListenHost,
   port: target.webListenPort,
   allowedHosts: target.webAllowedHosts,
   strictPort: true,
   proxy: {
-    "/api": { target: target.webApiBaseUrl, changeOrigin: true },
+    "/api": apiProxy,
     "/health": { target: target.webApiBaseUrl, changeOrigin: true },
   },
 };

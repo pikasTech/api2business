@@ -117,9 +117,10 @@ const pageNames = {
 }
 const viewNames = { desktop: '桌面', compact: '窄窗口', mobile: '手机' }
 const perfFields = {
-  firstViewMs: '首屏数据', ttfbMs: '文档等待', fcpMs: '首次内容绘制', lcpMs: '最大内容绘制', inpMs: '交互延迟', cls: '布局偏移',
+  summaryMs: '用量数字可见', firstViewMs: '首屏数据', ttfbMs: '文档等待', fcpMs: '首次内容绘制', lcpMs: '最大内容绘制', inpMs: '交互延迟', cls: '布局偏移',
   moduleMs: '脚本开始执行', apiStartMs: '开始读取数据', apiMs: '最后完成的请求', apiWaitMs: '请求等待', downloadMs: '响应下载',
-  serverMs: '服务端处理', cacheReadMs: '读缓存', cacheWriteMs: '写缓存', computeMs: '刷新计算',
+  apiDispatchMs: '浏览器发出前等待', apiEndMs: '接收完成', edgeWaitMs: '浏览器至代理往返（估算）',
+  proxyMs: '代理至应用往返', proxyWaitMs: '代理往返扣除应用处理', serverMs: '服务端处理', cacheReadMs: '读缓存', cacheWriteMs: '写缓存', computeMs: '刷新计算',
   operationsMaxMs: '经营库最长读取', queueMaxMs: '用量排队最长等待', queryMaxMs: '用量最长查询', afterApiMs: '接收后至可见',
   blockingMs: '主线程阻塞', errorMs: '错误显示',
 }
@@ -157,8 +158,11 @@ async function loadPerformance() {
   $('perf-reload').disabled = true
   $('perf-state').textContent = '正在读取性能统计…'
   try {
+    const first = !perfData
     perfData = await requestJson('/api/observability/web-performance')
-    renderPerformance()
+    if (first && !perfData.rows.some(row => row.source === 'browser') && perfData.rows.some(row => row.source === 'probe')) {
+      selectSource('probe')
+    } else renderPerformance()
   } catch (error) {
     $('perf-state').textContent = '性能统计未更新，' + error.message
   } finally { $('perf-reload').disabled = false }

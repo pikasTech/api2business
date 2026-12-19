@@ -24,6 +24,7 @@
   "devDependencies": {
     "@types/bun": "^1.2.21",
     "@types/luxon": "^3.7.1",
+    "beasties": "^0.5.7",
     "typescript": "^5.9.2",
     "vite": "8.1.7",
     "web-vitals": "5"

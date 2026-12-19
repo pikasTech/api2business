@@ -3,6 +3,7 @@
 const pages = ["upstream-scheduling-v2", "quota-monitor", "observability", "ranking", "lottery",
   "operations", "oauth-cost", "bugteam-cost", "account-import", "upstreams", "login"];
 const metrics = ["moduleMs", "documentMs", "ttfbMs", "fcpMs", "lcpMs", "cls", "inpMs", "blockingMs",
+  "apiDispatchMs", "summaryMs", "proxyMs", "proxyWaitMs", "edgeWaitMs",
   "apiStartMs", "apiEndMs", "apiMs", "apiWaitMs", "downloadMs", "transferBytes", "serverMs",
   "cacheReadMs", "cacheWriteMs", "computeMs", "operationsMaxMs", "queryMaxMs", "queueMaxMs",
   "domMs", "firstViewMs", "afterApiMs", "errorMs", "jsErrors", "misses"];

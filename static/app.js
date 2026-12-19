@@ -1,5 +1,7 @@
 import './web-performance.js'
-import { decimal, time, escapeHtml, coveragePercent } from './format.js'
+import { navigation } from './navigation.js'
+import { decimal, time, escapeHtml } from './format.js'
+import { number, usd, cny, compact, marginMoney, marginPercent, profitTone, renderRankingSummary, rankingToday, validRanking } from './ranking-summary.js'
 import { quotaAccountAvailable, quotaAvailabilityTotals } from './quota-availability.js?v=signed-balance-v1'
 import { balanceNumber } from './balance-format.js?v=signed-balance-v1'
 import { renderHistoryChart, finiteChartValue, historyChartMarkup } from './history-chart.js?v=signed-balance-v1'
@@ -9,29 +11,9 @@ import { bindTableSortHeaders, sortTableRows, updateTableSortHeaders } from './t
 const page = document.body.dataset.page
 export const $ = (selector) => document.querySelector(selector)
 
-export { time, escapeHtml }
+export { time, escapeHtml, number, usd, cny, compact }
 
-export function number(value, digits = 0) {
-  if (value === null || value === undefined || Number.isNaN(Number(value))) return '—'
-  return decimal(digits).format(Number(value))
-}
 export function duration(value) { return Number.isFinite(Number(value)) ? `${number(Number(value) / 1000, 1)}s` : '—' }
-
-export function usd(value, digits = 3) {
-  const numeric = Number(value)
-  if (value === null || value === undefined || !Number.isFinite(numeric)) return '<span class="usd-value is-empty">—</span>'
-  const formatted = decimal(digits).format(numeric)
-  const [whole, fraction = ''] = formatted.split('.')
-  const point = '.'
-  const label = '$' + formatted
-  return `<span class="usd-value" aria-label="${escapeHtml(label)}"><span class="usd-symbol" aria-hidden="true">$</span><span class="usd-whole" aria-hidden="true">${escapeHtml(whole)}</span><span class="usd-point" aria-hidden="true">${escapeHtml(point)}</span><span class="usd-fraction" aria-hidden="true">${escapeHtml(fraction)}</span></span>`
-}
-
-const compactFormat = new Intl.NumberFormat('zh-CN', { notation: 'compact', maximumFractionDigits: 2 })
-export function compact(value) {
-  if (value === null || value === undefined) return '—'
-  return compactFormat.format(Number(value))
-}
 
 export function percent(value) {
   return value === null || value === undefined ? '—' : `${number(Number(value) * 100, 1)}%`
@@ -60,7 +42,7 @@ export async function requestJson(url, options = {}, timeoutMs = 20000) {
       throw new Error('登录状态已失效')
     }
     let data
-    try { data = await response.json() }
+    try { data = await (globalThis.__a2bFirstJson?.get(response) ?? response.json()) }
     catch (error) {
       if (controller.signal.aborted) throw error
       throw new Error(`HTTP ${response.status}，响应不是有效 JSON`, { cause: error })
@@ -83,37 +65,8 @@ export async function requestJson(url, options = {}, timeoutMs = 20000) {
 async function shell() {
   const mount = $('[data-shell]')
   if (!mount) return
-  const links = [
-    ['upstream-scheduling-v2', '/upstream-scheduling-v2', '上游调度 V2'],
-    ['quota-monitor', '/quota-monitor', '额度监控'],
-    ['observability', '/observability', '巡检与 SLO'],
-    ['ranking', '/ranking', '用户用量'],
-    ['lottery', '/lottery', '额度抽奖'],
-    ['operations', '/operations', '经营管理'],
-    ['oauth-cost', '/oauth-cost', 'OAuth 实时成本'],
-    ['bugteam-cost', '/bugteam-cost', 'BugTeam 实时成本'],
-    ['account-import', '/account-import', '账号导入'],
-    ['upstreams', '/upstreams', '上游管理'],
-  ]
-  const navLinks = entries => entries.map(([id, href, label]) =>
-    `<a href="${href}"${page === id ? ' aria-current="page"' : ''}>${label}</a>`).join('')
-  mount.innerHTML = `<header class="topbar">
-    <a class="brand" href="/" aria-label="Api2Business 首页"><span class="brand-mark" aria-hidden="true"></span><b>Api2Business</b></a>
-    <nav class="primary-nav" aria-label="主导航">${navLinks(links)}</nav>
-    <div class="topbar-actions">
-      <button id="open-pages" type="button" aria-haspopup="dialog" aria-controls="page-directory" aria-keyshortcuts="Control+k Meta+k" title="全部页面与本页目录 (Ctrl/⌘ K)">
-        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true"><rect x="1" y="1" width="5" height="5" rx="1"/><rect x="10" y="1" width="5" height="5" rx="1"/><rect x="1" y="10" width="5" height="5" rx="1"/><rect x="10" y="10" width="5" height="5" rx="1"/></svg>目录<kbd aria-hidden="true">${/Mac|iPhone|iPad/.test(navigator.platform) ? '⌘ K' : 'Ctrl K'}</kbd>
-      </button>
-      <button id="logout" class="text-command" type="button">退出</button>
-    </div>
-  </header>
-  <dialog id="page-directory" aria-labelledby="directory-title">
-    <header><h2 id="directory-title">全部页面</h2><form method="dialog"><button class="text-command" aria-label="关闭目录">关闭</button></form></header>
-    <input id="directory-search" type="search" autocomplete="off" placeholder="查找页面或本页内容" aria-label="查找页面或本页内容">
-    <nav aria-label="全部页面">${navLinks(links)}</nav>
-    <p id="directory-empty" hidden role="status">未找到匹配项，请换个关键词</p>
-    <section hidden><h3>本页直达</h3><nav aria-label="本页直达"></nav></section>
-  </dialog>`
+  if (!mount.firstElementChild) mount.innerHTML = navigation(page)
+  if (/Mac|iPhone|iPad/.test(navigator.platform)) $('#open-pages kbd').textContent = '⌘ K'
   const directory = $('#page-directory')
   const sections = directory.querySelector('section')
   const top = document.createElement('button')
@@ -311,10 +264,6 @@ let rankingTrendDays = new URLSearchParams(location.search).get('days') === '30'
 let rankingExcludeInternal = new URLSearchParams(location.search).get('excludeInternal') !== 'false'
 let rankingPageNumber = Math.max(1, Math.trunc(Number(new URLSearchParams(location.search).get('page')) || 1))
 
-function marginMoney(value) { return Number.isFinite(value) ? cny(value) : '—' }
-function marginPercent(value) { return Number.isFinite(value) ? number(value * 100, 1) + '%' : '—' }
-function profitTone(value) { return value < 0 ? 'profit-negative' : value > 0 ? 'profit-positive' : '' }
-
 function marginCells(e) {
   const source = e?.pooledRecords ? '整体估算' : '估算'
   const gap = e?.missingRecords ? `<br><small class="margin-gap">缺 ${number(e.missingRecords)} 笔 · ${e.costCny == null ? '无法估算' : source}</small>` : ''
@@ -323,20 +272,6 @@ function marginCells(e) {
     <td class="ranking-number">${marginMoney(e?.costCny)}${gap}</td>
     <td class="ranking-number ${tone}">${marginMoney(e?.profitCny)}</td>
     <td class="ranking-number ${tone}">${marginPercent(e?.margin)}</td>`
-}
-
-function renderMargin(e, error) {
-  const coverage = e?.records ? (e.records - e.missingRecords) / e.records : 1
-  $('#profit-title').textContent = coverage < 0.99 ? '用量毛利 · 成本覆盖不足 99%' : '用量毛利'
-  $('#profit-revenue').textContent = marginMoney(e?.revenueCny)
-  $('#profit-cost').textContent = marginMoney(e?.costCny)
-  $('#profit-value').textContent = marginMoney(e?.profitCny)
-  $('#profit-rate').textContent = marginPercent(e?.margin)
-  for (const id of ['#profit-value', '#profit-rate']) $(id).setAttribute('class', profitTone(e?.profitCny))
-  $('#profit-coverage').textContent = e ? `成本已匹配 ${number(e.records - e.missingRecords)} / ${number(e.records)} 笔 · ${e.records ? coveragePercent(coverage * 100, e.missingRecords) : '暂无用量'}` : '等待成本数据'
-  const note = [error, e?.balanceUnitCny ? `按每 1 美元扣费余额折合 ¥${e.balanceUnitCny} 计算，未扣支付手续费和运维费用。` : '折算价不可用。']
-  if (e?.missingRecords) note.unshift(`缺少 ${number(e.missingRecords)} 笔成本，${e.costCny == null ? '无法估算。' : '已按扣费比例估算并计入毛利。'}`)
-  $('#profit-note').textContent = note.filter(Boolean).join(' ')
 }
 
 function renderRankingRows() {
@@ -368,15 +303,7 @@ function renderRanking(data) {
   const ranking = data.ranking
   if (rankingSnapshot && (rankingSnapshot.startDate !== ranking.startDate || rankingSnapshot.endDate !== ranking.endDate)) rankingPageNumber = 1
   rankingSnapshot = ranking
-  renderMargin(ranking.economics, ranking.costError)
-  $('#ranking-range').textContent = ranking.startDate === ranking.endDate ? ranking.startDate : `${ranking.startDate} 至 ${ranking.endDate}`
-  $('#ranking-active-users').textContent = number(ranking.activeUsers)
-  $('#ranking-cost').innerHTML = usd(ranking.totals.actualCost)
-  $('#ranking-balance').innerHTML = usd(ranking.totals.balanceUsd)
-  $('#ranking-recharge').textContent = cny(ranking.totals.rechargeCny)
-  $('#ranking-requests').textContent = compact(ranking.totals.requests)
-  $('#ranking-tokens').textContent = compact(ranking.totals.tokens)
-  $('#ranking-state').textContent = `${ranking.queryCompletedAt ? `更新 ${time(ranking.queryCompletedAt)}` : '已更新'} · DB 查询 ${number(ranking.databaseQueries ?? 0)} 次`
+  renderRankingSummary($, ranking)
   if (ranking.trend) renderRankingTrend(ranking)
   renderRankingRows()
   if (ranking.trend) $('#ranking-trend-chart').setAttribute('data-days', String(ranking.trend.days))
@@ -533,11 +460,7 @@ function scheduleRankingRefresh(checkAge = false) {
 }
 
 async function rankingResponse(url, days, refresh, automatic) {
-  const today = trend => new Intl.DateTimeFormat('sv-SE', { timeZone: trend.timezone }).format(new Date())
-  const valid = (value, count = days) => typeof value?.ranking?.activeUsers === 'number'
-    && Array.isArray(value.ranking.rows) && Array.isArray(value.ranking.trend?.points)
-    && value.ranking.trend.days === count && value.ranking.trend.points.length === count
-    && value.ranking.trend.points.every(point => point?.profitCny !== undefined && point.selfCostCny !== undefined)
+  const valid = (value, count = days) => validRanking(value, count)
   if (!refresh) {
     try {
       const prior = rankingWindows.get(url)
@@ -547,14 +470,14 @@ async function rankingResponse(url, days, refresh, automatic) {
         if (valid(month, 30) && !month.ranking.costError
             && (!valid(prior) || Date.parse(month.ranking.queryCompletedAt) > Date.parse(prior.ranking.queryCompletedAt))) {
           const { trend } = month.ranking
-          if (trend.endDate === today(trend)) {
+          if (trend.endDate === rankingToday(trend)) {
             const points = trend.points.slice(-days)
             return { ...month, ranking: { ...month.ranking, trend: { ...trend, days, startDate: points[0].date, points } } }
           }
         }
       }
       const cached = prior ?? await requestJson(url, { refresh: false }, 60000)
-      if (valid(cached) && cached.ranking.trend.endDate === today(cached.ranking.trend)) return cached
+      if (valid(cached) && cached.ranking.trend.endDate === rankingToday(cached.ranking.trend)) return cached
     } catch (error) {
       if (!(error instanceof Error) || error.message !== '缓存尚未刷新') throw error
     }
@@ -576,7 +499,7 @@ async function loadRanking(automatic = false, refresh = false, resetPage = false
   rankingLoading = true
   const button = $('#ranking-refresh')
   button.disabled = true; button.classList.add('is-loading'); button.setAttribute('aria-busy', 'true')
-  $('#ranking-state').textContent = automatic ? '自动刷新中，正在排队读取…' : refresh ? '正在刷新用户用量…' : '正在读取用户用量缓存…'
+  if (generation !== 1 || !globalThis.__a2bSummaryPending) $('#ranking-state').textContent = automatic ? '自动刷新中，正在排队读取…' : refresh ? '正在刷新用户用量…' : '正在读取用户用量缓存…'
   try {
     const url = `/api/ranking?days=${rankingTrendDays}&excludeInternal=${rankingExcludeInternal}`
     const key = url + (refresh ? automatic ? ':auto' : ':manual' : ':cached')
@@ -966,10 +889,6 @@ async function lotteryPage() {
   })
   $('#winner-close').addEventListener('click', () => $('#winner-dialog').close())
   await update()
-}
-
-export function cny(value) {
-  return `¥${balanceNumber(value, 2)}`
 }
 
 export function operatingDay() {
