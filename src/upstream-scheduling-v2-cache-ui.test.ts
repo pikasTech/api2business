@@ -5,9 +5,10 @@ const read = (path: string) => Bun.file(new URL(path, import.meta.url)).text();
 
 describe("upstream scheduling v2 probe cache UI", () => {
   test("separates automatic and manual probe cache summaries", async () => {
-    const [html, script] = await Promise.all([
+    const [html, script, summary] = await Promise.all([
       read("../static/upstream-scheduling-v2.html"),
       read("../static/upstream-scheduling-v2.js"),
+      read("../static/scheduling-summary.js"),
     ]);
 
     expect(html).toContain('id="v2-probe-cache-title"');
@@ -16,8 +17,8 @@ describe("upstream scheduling v2 probe cache UI", () => {
     expect(html).toContain('id="v2-probe-auto-denom"');
     expect(html).toContain('id="v2-probe-manual-denom"');
     expect(script).toContain("renderProbeCacheSummary(history.cacheSummary");
-    expect(script).toContain("已知 ${number(known)} 条 · 分母 ${number(known)}");
-    expect(script).toContain("'本页无探活请求'");
+    expect(summary).toContain("已知 ${number(known)} 条 · 分母 ${number(known)}");
+    expect(summary).toContain("'本页无探活请求'");
     expect(script).toContain("'无请求'");
   });
 

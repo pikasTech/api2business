@@ -5,7 +5,7 @@ const pages = ["upstream-scheduling-v2", "quota-monitor", "observability", "rank
 const metrics = ["moduleMs", "documentMs", "ttfbMs", "fcpMs", "lcpMs", "cls", "inpMs", "blockingMs",
   "htmlReadMs", "htmlRenderMs", "htmlTimeoutMs", "htmlSkipMs", "htmlErrorMs", "inDocument", "afterDocumentMs",
   "probeCostsMs", "probeErrorMs", "summaryDomMs", "readRetries", "proxySendMs", "toHandlerMs", "loopMaxMs", "returnWaitMs",
-  "summaryPaintMs", "readTimeouts", "httpErrors", "networkErrors", "responseErrors",
+  "elementSupported", "summaryPaintMs", "readTimeouts", "httpErrors", "networkErrors", "responseErrors",
   "apiDispatchMs", "summaryMs", "proxyMs", "proxyWaitMs", "edgeWaitMs",
   "apiStartMs", "apiEndMs", "apiMs", "apiWaitMs", "downloadMs", "transferBytes", "serverMs",
   "cacheReadMs", "cacheWriteMs", "computeMs", "operationsMaxMs", "queryMaxMs", "queueMaxMs",

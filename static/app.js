@@ -635,29 +635,16 @@ function upstreamWalletMarkup(row) {
     : `<strong>${label}</strong>`
 }
 
-function quotaRangeCutoff(range, now = Date.now()) {
-  if (range === '1h') return now - 3_600_000
-  if (range === 'today') {
-    const beijing = new Date(now + 8 * 3_600_000)
-    return Date.UTC(beijing.getUTCFullYear(), beijing.getUTCMonth(), beijing.getUTCDate()) - 8 * 3_600_000
-  }
-  return now - 24 * 3_600_000
-}
-
 function quotaRangeLabel(range) {
   return range === '1h' ? '最近 1 小时' : range === 'today' ? '今天（北京时间）' : '最近 24 小时'
 }
 
 function refreshQuotaConsumption() {
-  const cutoff = quotaRangeCutoff(quotaMonitorRange)
-  const now = Date.now()
   for (const row of quotaMonitorRows) {
     row.ultraRequests = 0
     row.consumed24h = 0
     row.consumption = { 'codex-mix': 0, 'no-degrade': 0, ultrafast: 0, claude: 0, 'claude-kiro': 0, grok: 0 }
-    for (const point of row.usagePoints ?? []) {
-      const sampledAt = Date.parse(point.sampledAt)
-      if (!Number.isFinite(sampledAt) || sampledAt < cutoff || sampledAt > now) continue
+    for (const point of row.usageByRange[quotaMonitorRange]) {
       const amountCny = Number(point.apiAmountUsd) * (row.walletRate ?? 1)
       if (!Number.isFinite(amountCny)) continue
       row.consumed24h += amountCny
@@ -705,8 +692,11 @@ function renderQuotaMonitor() {
 
 async function readQuotaUsage() {
   // The unfiltered view returns a compact directory and all groups in one snapshot.
-  const data = await requestJson('/api/upstreams/quota-monitor-usage', {}, 45000)
-  if (!Array.isArray(data.accounts) || !Array.isArray(data.rows)) throw new Error('额度数据不完整，请刷新后重试')
+  const data = await requestJson('/api/upstreams/quota-monitor-usage?view=dashboard', {}, 45000)
+  if (!Number.isFinite(data.asOf) || !Array.isArray(data.accounts) || !Array.isArray(data.rows)
+    || !data.rows.every(row => ['24h','today','1h'].every(key => Array.isArray(row.usageByRange?.[key])))) {
+    throw new Error('额度数据不完整，请刷新后重试')
+  }
   return data
 }
 
@@ -807,7 +797,7 @@ async function quotaMonitorPage() {
 }
 
 async function readQuotaMonitor() {
-  const [{ accounts, rows }, summary] = await Promise.all([
+  const [{ accounts, rows, asOf }, summary] = await Promise.all([
     readQuotaUsage(),
     requestJson('/api/upstreams/quota-summary', { redirectOnUnauthorized: true }),
   ])
@@ -820,23 +810,17 @@ async function readQuotaMonitor() {
     const usd = Number(row.remainingUsd), cny = Number(row.remainingCny)
     return [String(row.wallet), Number.isFinite(usd) && usd !== 0 && Number.isFinite(cny) && cny / usd > 0 ? cny / usd : upstreamWalletCnyRate(row.wallet)]
   }))
-  const usageById = new Map()
   renderQuotaGroupHistory(summary.groupHistory)
-  for (const item of rows) {
-    const id = Number(item.accountId); const current = usageById.get(id) ?? []
-    current.push(item); usageById.set(id, current)
-  }
   const stateById = new Map(rows.map((row) => [Number(row.accountId), row]))
   const wallets = new Map()
   for (const account of accounts) {
     const wallet = quotaWallet(account.walletKey ?? account.baseUrl)
     if (!wallet) continue
     if (quotaMonitorExcludedWallets.has(wallet)) continue
-    const current = wallets.get(wallet) ?? { wallet, accounts: [], usagePoints: [] }
+    const current = wallets.get(wallet) ?? { wallet, accounts: [], usageByRange: { '1h':[], '24h':[], today:[] } }
     current.accounts.push(account)
-    for (const usage of usageById.get(Number(account.id)) ?? []) {
-      for (const point of usage.usageBuckets ?? []) current.usagePoints.push(point)
-    }
+    const usage = stateById.get(Number(account.id))?.usageByRange
+    if (usage) for (const range of ['1h','24h','today']) current.usageByRange[range].push(...usage[range])
     wallets.set(wallet, current)
   }
   quotaMonitorRows = [...wallets.values()].map((walletRow, index) => {
@@ -857,9 +841,9 @@ async function readQuotaMonitor() {
       const count = counts.get(key)
       return [key, !count || remaining === null ? 0 : remaining * count.available / count.total]
     }))
-    return { accountId: Number(representative.id) || index + 1, name: walletRow.wallet, wallet: walletRow.wallet, walletRate: walletRateByWallet.get(walletRow.wallet) ?? 1, usagePoints: walletRow.usagePoints, accountCount: walletRow.accounts.length, platform: representative.platform ?? '—', groups: [...new Set(walletRow.accounts.flatMap((account) => quotaGroupNames(account)))], group, availableRemainingByGroup, remaining, consumed24h: 0, consumption: { 'codex-mix': 0, 'no-degrade': 0, ultrafast: 0, claude: 0, 'claude-kiro': 0, grok: 0 } }
+    return { accountId: Number(representative.id) || index + 1, name: walletRow.wallet, wallet: walletRow.wallet, walletRate: walletRateByWallet.get(walletRow.wallet) ?? 1, usageByRange: walletRow.usageByRange, accountCount: walletRow.accounts.length, platform: representative.platform ?? '—', groups: [...new Set(walletRow.accounts.flatMap((account) => quotaGroupNames(account)))], group, availableRemainingByGroup, remaining, consumed24h: 0, consumption: { 'codex-mix': 0, 'no-degrade': 0, ultrafast: 0, claude: 0, 'claude-kiro': 0, grok: 0 } }
   })
-  quotaReadAt = new Date()
+  quotaReadAt = new Date(asOf)
   $('#quota-monitor-state').dataset.state = 'ready'
   refreshQuotaConsumption()
   renderQuotaCards()

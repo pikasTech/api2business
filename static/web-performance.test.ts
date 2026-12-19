@@ -41,13 +41,13 @@ test('the first ranking response is consumed once and manual actions never take 
 
 test('all ten data screens use only their actual first GETs with matching refresh policy and no duplicate fetch',async()=>{
   const expected: Record<string, string[]> = {
-    'upstream-scheduling-v2':['/api/v2/upstream-scheduling/scopes','/api/v2/upstream-scheduling/snapshot?scope=grok'],
+    'upstream-scheduling-v2':['/api/v2/upstream-scheduling/snapshot?view=dashboard&scope=grok'],
     'oauth-cost':['/api/oauth/runtime-summary?profile=codex','/api/operations/oauth-cost?profile=codex&page=1&archivedPage=1'],
     'bugteam-cost':['/api/bugteam/cost-monitor?hours=6','/api/bugteam/purchase/options'],
     upstreams:['/api/upstreams/quota-summary','/api/upstreams/options','/api/upstreams?page=1'],
     'account-import':['/api/account-import/options'],
     operations:['/api/operations/ledger?page=1','/api/operations/audits?page=1'],
-    'quota-monitor':['/api/upstreams/quota-summary','/api/upstreams/quota-monitor-usage'],
+    'quota-monitor':['/api/upstreams/quota-summary','/api/upstreams/quota-monitor-usage?view=dashboard'],
     observability:['/api/observability/reports/test'], ranking:['/api/ranking?days=7&excludeInternal=true'], lottery:['/api/lottery?view=summary'],
   }
   for(const [page,urls] of Object.entries(expected)){
@@ -127,9 +127,9 @@ test('the separate scheduling reader claims the initial response and reports its
   for(const url of urls) await read(url)
   expect(calls.map(r=>r.url)).toEqual(urls)
   expect(seen).toEqual(urls)
-  await read(urls[1],{refresh:true})
-  expect(calls).toHaveLength(3)
-  expect(calls[2].refresh).toBeTrue()
+  await read(urls[0],{refresh:true})
+  expect(calls).toHaveLength(2)
+  expect(calls[1].refresh).toBeTrue()
 })
 
 test('inlined ranking and regular rendering share one JSON body, including a handoff while parsing',async()=>{
@@ -228,7 +228,7 @@ test('actual Element Timing is distinct from the estimated summary, ignores othe
     disconnect() {}
     takeRecords() { return [{identifier:'other', renderTime:4}, {identifier:'usage-total',renderTime:66}, {identifier:'usage-total',renderTime:90}] }
   }
-  const {view,frames,reports}=journey('ranking',true,{__a2bFilled:true, PerformanceObserver:Observer})
+  const {view,frames,reports}=journey('ranking',true,{__a2bFilled:true, __a2bElementObserver:new Observer()})
   view.failure(null, new TypeError('secret'))
   view.failure(null, new Error('secret'), true)
   view.failure(new Response('secret',{status:502}), new Error('secret'))

@@ -43,7 +43,7 @@ test("summary is scoped to an authorized session and an exact, current cache hit
   expect(a?.html).toContain('data-filled="1"');
   expect(a?.html).not.toContain("sid=valid");
   expect(a?.html).not.toContain(injection);
-  const seed = a?.html?.match(/id="ranking-initial">([^<]+)<\/script>/u)?.[1];
+  const seed = a?.html?.match(/id="page-initial">([^<]+)<\/script>/u)?.[1];
   expect(seed).toBeDefined();
   expect(JSON.parse(seed!)).toMatchObject({layer:"memory",payload:{ranking:{rows:[{displayName:injection}]}}});
   expect((await html(query,"sid=expired"))?.html).toBeUndefined();

@@ -1,3 +1,4 @@
+import { scopeLabel } from './scheduling-summary.js';
 import { decimal, fullTime } from "./format.js";
 import { expect, test } from "bun:test";
 import { runInNewContext } from "node:vm";
@@ -29,7 +30,7 @@ async function renderer() {
     return nodes.get(selector)!;
   };
   const context: any = {
-    decimal, fullTime,
+    decimal, fullTime, scopeLabel,
     document: { querySelector: node }, balanceNumber, buildSupplierQualityAssets,
     historyChartMarkup, sampleTimeDisplay, sortTableRows,
     renderDonut: () => {}, renderHistoryChart: (svg: any, points: any[], options: any) => { svg.innerHTML = historyChartMarkup(points, options) }, updateTableSortHeaders: () => {},
