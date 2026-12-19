@@ -238,11 +238,11 @@ test('slow probe-cost data is sent separately on the same visit, never replacing
 })
 
 test('late element timestamps supplement once and initial script sizes count distinct files without URLs',()=>{
-  const entry = {name:'https://test.demo/assets/ranking-abc.js', transferSize:1100,decodedBodySize:3100,responseEnd:181}
+  const entry = {name:'https://test.demo/assets/ranking-abc.js', transferSize:1100,decodedBodySize:3100,startTime:12,requestStart:47,responseStart:137,responseEnd:181}
   const when=journey('ranking',true,{
     __a2bElementObserver: {disconnect(){}, takeRecords(){return []}},
     performance:{mark(){},now:()=>204,getEntriesByName:()=>[],getEntriesByType:(key:string)=>key==='navigation'?
-      [{responseEnd:110,transferSize:4100,decodedBodySize:9300}]:[entry,entry,
+      [{responseEnd:110,transferSize:4100,decodedBodySize:9300}]:[entry,entry,{...entry,startTime:120,requestStart:122,responseStart:126,responseEnd:140},
       {...entry,name:'https://separate.demo/assets/not-this.js'},
       {...entry,name:'https://test.demo/assets/late.js',responseEnd:280},
       {...entry,name:'https://test.demo/assets/cached.js',transferSize:0,responseEnd:195}]},
@@ -250,7 +250,8 @@ test('late element timestamps supplement once and initial script sizes count dis
   when.view.finish()
   when.frames.shift()!(); when.frames.shift()!()
   expect(when.reports[0].metrics).toMatchObject({documentTransferBytes:4100,documentDecodedBytes:9300,scriptTransferBytes:1100,
-    scriptDecodedBytes:6200,scriptCount:2,lastScriptEndMs:195,moduleStartWaitMs:9})
+    scriptDecodedBytes:6200,scriptCount:2,lastScriptEndMs:195,moduleStartWaitMs:9,
+    firstScriptStartMs:12,scriptQueueMaxMs:35,scriptWaitMaxMs:90,scriptDownloadMaxMs:44,scriptDuplicateTransfers:1})
   expect(JSON.stringify(when.reports[0])).not.toContain('ranking-abc')
   when.context.__a2bElementPaint=86
   when.view.detail('cardPaint')
@@ -475,4 +476,30 @@ test('late card estimates supplement the same visit only once without claiming a
   visit.view.detail('cardEstimate')
   await Promise.resolve()
   expect(visit.reports).toHaveLength(2)
+})
+
+test('endpoint details reuse the selected report and keep historical groups, coverage gaps and omitted errors clear',async()=>{
+  const text = await Bun.file(new URL('observability.js',import.meta.url)).text()
+  const render = text.slice(text.indexOf('function httpEvidence('),text.indexOf("$('ob-http').addEventListener"))
+  const escape = text.slice(text.indexOf('const escape ='),text.indexOf('const number ='))
+  const rows = {dataset:{} as Record<string,string>,innerHTML:''}
+  let open = false
+  const report = {api2business: {
+    coverage:{windowSeconds:7200,coveredSeconds:7165.03,failedWrites:0,unlocatedFailedWrites:2},
+    failed:3, httpFailures:[{completed_at:'now',path:'/api/operations/:operation',status:500,duration_ms:50}],
+    pathBreakdown:[{path:'/api/operations/ledger',requests:2,failed:1,latency_p50_ms:120,latency_p95_ms:235,latency_max_ms:250},
+      {path:'<img src=x>',requests:1,failed:0}],
+  }}
+  const app:any = {$:(id:string)=>id==='ob-http'?{hasAttribute:()=>open}:rows,report,
+    number:(v:number,n:number)=>v==null?'未知':Number(v.toFixed(n)).toString(), time:String}
+  runInNewContext(escape + render + 'renderHttpEvidence()',app)
+  expect(rows.innerHTML).toBe('')
+  open = true
+  app.renderHttpEvidence()
+  expect(rows.dataset.ready).toBe('true')
+  for (const s of ['34.97 秒','2 次未确定时间','2 条 5xx 未列出','HTTP 500','/api/operations/:operation',
+    '/api/operations/ledger','P95 235 ms','最大 250 ms','&lt;img','P95 未知']) expect(rows.innerHTML).toContain(s)
+  expect(rows.innerHTML).not.toContain('<img')
+  expect(app.httpEvidence({})).toContain('没有分接口耗时数据')
+  expect(app.httpEvidence({})).toContain('观测缺口 未知')
 })

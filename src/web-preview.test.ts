@@ -86,7 +86,7 @@ test('resolved preview keeps page cache policy separate from hash assets and API
     expect(filled.headers.get('vary')).toBe('Cookie, Accept-Encoding')
     expect(filled.headers.get('content-encoding')).toBe('br')
     expect(filled.headers.get('server-timing')).toContain('html_render')
-    expect(filled.headers.get('link')).toBe('</assets/app-hash.js>; rel=modulepreload; crossorigin')
+    expect(filled.headers.get('link')).toBe('</assets/app-hash.js>; rel=preload; as=script; crossorigin; fetchpriority=high')
     expect(guest.headers.get('link')).toEqual(filled.headers.get('link'))
     expect(filled.headers.get('x-accel-buffering')).toBe('no')
     expect(filled.body).not.toContain('coldOnly()')

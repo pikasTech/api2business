@@ -120,15 +120,27 @@ export function watchFirstView(page) {
     // page. Deduplicate links also consumed by module imports and exclude
     // the deferred metrics library. Never serialize resource names.
     const scripts = new Map()
+    let duplicateTransfers = 0
     for (const entry of performance.getEntriesByType('resource')) {
       if (!(entry.responseEnd > 0) || entry.responseEnd > metrics.moduleMs) continue
       const url = new URL(entry.name, location.href)
       if (url.origin !== location.origin || !/^\/assets\/[\w-]+\.js$/u.test(url.pathname)) continue
-      if (!scripts.has(url.pathname)) scripts.set(url.pathname, entry)
+      const prior = scripts.get(url.pathname)
+      if (!prior || (!prior.transferSize && entry.transferSize)) scripts.set(url.pathname, entry)
+      if (prior?.transferSize > 0 && entry.transferSize > 0 && prior !== entry) duplicateTransfers++
     }
     if (scripts.size) {
       const assets = [...scripts.values()]
       metrics.scriptCount = scripts.size
+      metrics.scriptDuplicateTransfers = duplicateTransfers
+      const fetches = assets.filter(item => item.transferSize > 0 && item.requestStart > 0 &&
+        item.requestStart >= item.startTime && item.responseStart >= item.requestStart && item.responseEnd >= item.responseStart)
+      if (fetches.length) {
+        metrics.firstScriptStartMs = Math.min(...fetches.map(item => item.startTime))
+        metrics.scriptQueueMaxMs = Math.max(...fetches.map(item => item.requestStart - item.startTime))
+        metrics.scriptWaitMaxMs = Math.max(...fetches.map(item => item.responseStart - item.requestStart))
+        metrics.scriptDownloadMaxMs = Math.max(...fetches.map(item => item.responseEnd - item.responseStart))
+      }
       metrics.scriptTransferBytes = assets.reduce((n, item) => n + item.transferSize, 0)
       metrics.scriptDecodedBytes = assets.reduce((n, item) => n + item.decodedBodySize, 0)
       metrics.lastScriptEndMs = Math.max(...assets.map(item => item.responseEnd))

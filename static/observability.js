@@ -53,10 +53,50 @@ function renderProbe(data) {
     + probeDistribution('按账号分组', distribution.byGroup) + probeDistribution('按平台', distribution.byPlatform)
     + probeDistribution('按模型', distribution.byModel) + probeDistribution('按上游', distribution.byUpstream)
 }
+// The frozen report already carries the aggregate and the bounded failure
+// samples. Opening these details must never issue a live request.
+function httpEvidence(api) {
+  const ms = value => value == null ? '未知' : number(value, 1) + ' ms'
+  const routes = api.pathBreakdown ?? []
+  const errors = api.httpFailures ?? []
+  const missing = api.httpFailureSummary?.omitted ?? Math.max(0, (api.failed ?? 0) - errors.length)
+  const lost = api.coverage
+  const gap = lost?.coveredSeconds != null && lost.windowSeconds != null
+    ? Math.max(0, lost.windowSeconds - lost.coveredSeconds) : null
+  const info = '本窗口观测缺口 ' + (gap == null ? '未知' : number(gap, 2) + ' 秒')
+    + ' · 观测写入失败 ' + number(lost?.failedWrites, 0) + ' 次'
+    + (lost?.unlocatedFailedWrites ? ' · 另有 ' + number(lost.unlocatedFailedWrites, 0) + ' 次未确定时间' : '')
+  const reminder = missing ? '<p class="slo-warn">另有 ' + number(missing, 0) + ' 条 5xx 未列出</p>' : ''
+  const failureRows = errors.map(row =>
+    '<li><b class="slo-warn">HTTP ' + number(row.status, 0) + '</b><code>' + escape(row.path) +
+    '</code><span>' + escape(time(row.completed_at)) + ' · ' + ms(row.duration_ms) + '</span></li>').join('')
+  const failureList = failureRows ? '<h3>5xx 记录 · 北京时间</h3><ul>' + failureRows + '</ul>' : ''
+  const rows = routes.map(row =>
+    '<li><code>' + escape(row.path) + '</code><span>' + number(row.requests, 0) + ' 次请求' +
+    (row.failed ? ' · <b class="slo-warn">' + number(row.failed, 0) + ' 次 5xx</b>' : '') + '</span>' +
+    '<span>P50 ' + ms(row.latency_p50_ms) + '</span><b>P95 ' + ms(row.latency_p95_ms) + '</b>' +
+    '<span>最大 ' + ms(row.latency_max_ms) + '</span></li>').join('')
+  return '<p>' + info + '</p>' + failureList + reminder + (rows
+    ? '<h3>各接口耗时 · 按 P95 从高到低</h3><ul class="http-paths">' + rows +
+      '</ul><p>仅统计服务端处理时间。含 :operation 的条目合并了多项操作。</p>'
+    : '<p>这份报告没有分接口耗时数据。</p>')
+}
+function renderHttpEvidence() {
+  const rows = $('ob-http-rows')
+  if (!report || !$('ob-http').hasAttribute('open') || rows.dataset.ready === 'true') return
+  rows.innerHTML = httpEvidence(report.api2business)
+  rows.dataset.ready = 'true'
+}
+$('ob-http').addEventListener('toggle', renderHttpEvidence)
 function render(data) {
   report=data
   const s=data.sub2api,a=data.api2business,c=data.cost,b=data.broker
   $('ob-report-id').textContent=data.id
+  $('ob-http-count').textContent = '· ' + number(a.requests, 0) + ' 次请求 · ' + number(a.failed, 0) + ' 次 5xx'
+  $('ob-http-count').classList.toggle('slo-warn', a.failed > 0)
+  $('ob-http-rows').replaceChildren()
+  delete $('ob-http-rows').dataset.ready
+  renderHttpEvidence()
   $('observability-state').textContent=`${time(data.window.start)} — ${time(data.window.end)}（北京时间）`
   const percent = value => value == null ? '未知' : number(value) + '%'
   const card = (title, value, meta, lines, note) =>
@@ -169,6 +209,9 @@ const perfFields = {
   htmlSkipMs: '未命中当日摘要', htmlTimeoutMs: '摘要等候超时', htmlErrorMs: '摘要生成失败',
   documentTransferBytes: '文档传输量', documentDecodedBytes: '文档解压后大小', scriptCount: '主模块启动前脚本数',
   scriptTransferBytes: '首批脚本传输量', scriptDecodedBytes: '首批脚本解压后大小',
+  firstScriptStartMs: '首个网络脚本开始加载', scriptQueueMaxMs: '脚本发出前等待 · 最长',
+  scriptWaitMaxMs: '脚本等待首字节 · 最长', scriptDownloadMaxMs: '脚本接收 · 最长',
+  scriptDuplicateTransfers: '首批脚本重复传输次数',
   lastScriptEndMs: '首批脚本接收完成', moduleStartWaitMs: '脚本收齐至主模块执行',
   weekViewMs: '切到 7 天', monthViewMs: '切到 30 天', weekErrorMs: '切换 7 天报错', monthErrorMs: '切换 30 天报错',
   autoViewMs: '用量自动刷新', autoErrorMs: '用量自动刷新报错', autoServerMs: '自动刷新服务端处理',
@@ -186,7 +229,7 @@ const perfFields = {
   blockingMs: '主线程阻塞', errorMs: '错误显示', firstScriptErrorMs: '首次脚本错误', shiftStartMs: '首次布局偏移',
 }
 const metricValue = (value, key) => value == null ? '—' : key === 'cls' ? number(value,3)
-    : key === 'scriptCount' ? number(value, 1)
+    : (key === 'scriptCount' || key === 'scriptDuplicateTransfers') ? number(value, 1)
     : key?.endsWith('Bytes') ? number(value / 1024, 1) + ' KiB'
     : value < 1000 ? number(value, 0) + ' ms' : number(value/1000,2) + ' 秒'
 function timingTable(timings, heading) {

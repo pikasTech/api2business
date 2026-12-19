@@ -121,14 +121,15 @@ const builtPages: Plugin = {
       const tag = '"' + createHash("sha256").update(bytes).digest("hex").slice(0, 32) + '"';
       encoded.set(path, { bytes, type, tag });
     }
-    // Advertise the same modules as the document, before the browser
-    // receives or parses the inline critical styles and the JSON payload.
+    // Header preload can start when headers arrive. Match the anonymous CORS
+    // mode and script destination of the later ES module graph. Keep real
+    // modulepreload elements in the document so the browser also compiles it.
     const hints = new Map<string,string>();
     for (const page of pages) {
       const file = readFileSync(join(dist,page + ".html"),"utf8");
       const links = Array.from(file.matchAll(/<(?:script type="module"|link rel="modulepreload")[^>]*? (?:src|href)="(\/assets\/[\w-]+\.js)"/gu),
         match => match[1]!).filter(path => assets.has(path));
-      if (links.length) hints.set(page, Array.from(new Set(links), path => "<" + path + ">; rel=modulepreload; crossorigin").join(", "));
+      if (links.length) hints.set(page, Array.from(new Set(links), path => "<" + path + ">; rel=preload; as=script; crossorigin; fetchpriority=high").join(", "));
     }
     server.middlewares.use((request, response, next) => {
       const url = request.url ?? "/";

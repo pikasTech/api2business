@@ -81,7 +81,8 @@ async function asset(path, name) {
   return file;
 }
 const rescue = ranking.body.match(/data-rescue="(\/assets\/rescue-[a-f0-9]{16}\.js)"/u)?.[1];
-check("page-preloads", ranking.response.headers.get("link")?.includes('rel=modulepreload')
+check("page-preloads", ranking.response.headers.get("link")?.includes('rel=preload; as=script; crossorigin; fetchpriority=high')
+  && ranking.body.includes('rel="modulepreload" fetchpriority="high"')
   && !ranking.response.headers.get("link").includes("rescue-"), "首响应携带模块预加载提示，常规加载不请求恢复脚本");
 if (rescue) {
   const script = await asset(rescue, "rescue");
