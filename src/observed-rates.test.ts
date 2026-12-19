@@ -56,6 +56,18 @@ test.skipIf(!process.env.TEST_OPERATIONS_POOL)("closed rate days replace full sc
       await tx`INSERT INTO api2business_upstream_quota_samples VALUES
         ('2026-03-11T13:00:00Z','x',1,'[{"accountId":2,"costRateCnyPerApiUsd":0.9}]')`;
       expect(await load()).toContainEqual([2,0.9,1]);
+      // A falling account price and a falling wallet price arrive in
+      // separate samples. A blank sample must carry both through unchanged.
+      await tx.unsafe(`INSERT INTO api2business_upstream_quota_samples VALUES
+        ('2026-03-11T12:00:00Z','a',0,'[{"accountId":9}]'),
+        ('2026-03-11T12:00:01Z','a',3,'[{"accountId":9,"costRateCnyPerApiUsd":1.5}]'),
+        ('2026-03-11T12:00:02Z','a',0,'[{"accountId":9,"costRateCnyPerApiUsd":0.2}]'),
+        ('2026-03-11T12:00:03Z','a',1,'[{"accountId":9}]'),
+        ('2026-03-11T12:00:04Z','a',0,'[{"accountId":9}]'),
+        ('2026-03-11T12:00:05Z','a',0,'[{"accountId":9,"costRateCnyPerApiUsd":0.3}]')`);
+      for (let pass=0; pass<2; pass++) {
+        expect((await load()).filter(row=>row[0]===9)).toEqual([[9,1.5,3],[9,0.2,3],[9,0.2,1],[9,0.3,1]]);
+      }
       await tx.unsafe("ALTER TABLE api2business_upstream_usage_cache RENAME TO missing_cache");
       await expect(load()).rejects.toThrow("api2business_upstream_usage_cache");
       expect(await setting()).toBe("on");

@@ -34,13 +34,18 @@ export function readRateChanges(sql: SQL, start: string, end: string) {
     ), sources AS MATERIALIZED (
       -- Validate existing closed-day summaries against every price input.
       -- An added, corrected or deleted sample only invalidates its own day.
-      SELECT p.day_key,COUNT(*)::text || '/' ||
-        bit_xor(hash_record_extended(ROW(s.sampled_at,s.wallet_key,s.cny_per_usd,s.account_cost_inputs),0))::text AS stamp
-      FROM periods p JOIN api2business_upstream_quota_samples s
-        ON s.sampled_at>=p.from_at AND s.sampled_at<p.to_at
-      WHERE p.day_key IS NOT NULL GROUP BY p.day_key
+      SELECT p.day_key, v.stamp
+      FROM periods p CROSS JOIN LATERAL (
+        SELECT COUNT(*)::text || '/' ||
+          bit_xor(hash_record_extended(ROW(s.sampled_at,s.wallet_key,s.cny_per_usd,s.account_cost_inputs),0))::text AS stamp
+        FROM api2business_upstream_quota_samples s
+        WHERE s.sampled_at>=p.from_at AND s.sampled_at<p.to_at
+        HAVING COUNT(*)>0
+      ) v WHERE p.day_key IS NOT NULL
     ), reused AS MATERIALIZED (
-      SELECT d.day_key,c.payload->'events' AS events FROM sources d
+      -- The keys alone are sufficient for finding gaps. Carrying large
+      -- JSON event arrays through this join would spill them to disk.
+      SELECT d.day_key FROM sources d
       JOIN api2business_snapshots c ON c.snapshot_key=d.day_key AND c.schema_version='rate-day-v1'
       WHERE c.payload->>'stamp'=d.stamp AND jsonb_typeof(c.payload->'events')='array'
     ), gaps AS MATERIALIZED (
@@ -83,7 +88,8 @@ export function readRateChanges(sql: SQL, start: string, end: string) {
     ), compact AS MATERIALIZED (
       SELECT account_id,at,rate_cny,wallet_rate_cny FROM differences
       UNION ALL
-      SELECT x.* FROM reused r CROSS JOIN LATERAL jsonb_to_recordset(r.events)
+      SELECT x.* FROM reused r JOIN api2business_snapshots c ON c.snapshot_key=r.day_key
+      CROSS JOIN LATERAL jsonb_to_recordset(c.payload->'events')
         AS x(account_id bigint,at timestamptz,rate_cny double precision,wallet_rate_cny double precision)
     ), raw_accounts AS MATERIALIZED (
       SELECT DISTINCT account_id FROM compact
@@ -99,15 +105,18 @@ export function readRateChanges(sql: SQL, start: string, end: string) {
       ) w ON true
       LEFT JOIN raw_accounts r USING (account_id)
       WHERE r.account_id IS NULL
-    ), filled AS (
-      SELECT account_id,at,rate_cny,wallet_rate_cny,
-        COUNT(rate_cny) OVER w AS rate_group,COUNT(wallet_rate_cny) OVER w AS wallet_group
-      FROM candidates WINDOW w AS (PARTITION BY account_id ORDER BY at)
+    ), numbered AS (
+      -- A sample is already unique per account and instant. Number it once,
+      -- so that both last-positive values share the same ordered stream.
+      SELECT *, row_number() OVER (PARTITION BY account_id ORDER BY at) AS seq FROM candidates
     ), carried AS (
+      -- Arrays compare left to right. The sequence selects the latest
+      -- non-null observation even when the price fell. A preceding
+      -- series with no price stays null.
       SELECT account_id,at,
-        MAX(rate_cny) OVER (PARTITION BY account_id,rate_group) AS rate_cny,
-        MAX(wallet_rate_cny) OVER (PARTITION BY account_id,wallet_group) AS wallet_rate_cny
-      FROM filled
+        (MAX(ARRAY[seq::double precision,rate_cny]) FILTER(WHERE rate_cny IS NOT NULL) OVER w)[2] AS rate_cny,
+        (MAX(ARRAY[seq::double precision,wallet_rate_cny]) FILTER(WHERE wallet_rate_cny IS NOT NULL) OVER w)[2] AS wallet_rate_cny
+      FROM numbered WINDOW w AS (PARTITION BY account_id ORDER BY at ROWS UNBOUNDED PRECEDING)
     ), changes AS (
       SELECT *,LAG(rate_cny) OVER w AS previous_rate,LAG(wallet_rate_cny) OVER w AS previous_wallet_rate
       FROM carried WINDOW w AS (PARTITION BY account_id ORDER BY at)
