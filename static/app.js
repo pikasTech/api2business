@@ -41,7 +41,8 @@ export async function requestJson(url, options = {}, timeoutMs = 20000) {
       data = first ? first.data : await response.json()
     }
     catch (error) {
-      if (controller.signal.aborted) throw error
+      if (controller.signal.aborted || error?.name === 'AbortError') throw error
+      if (error?.name === 'TypeError') throw new TypeError('读取响应正文时连接中断', { cause: error })
       throw new Error(`HTTP ${response.status}，响应不是有效 JSON`, { cause: error })
     }
     if ((fetchOptions.method ?? 'GET') === 'GET') globalThis.__a2bView?.read(url, response, data)

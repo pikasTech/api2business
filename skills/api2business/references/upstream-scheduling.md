@@ -1326,7 +1326,11 @@ bun skills/api2business/scripts/api2business-cli.ts accounts idle-probe review \
 
 ## 经营库连接隔离
 
-- 经营库普通查询和业务单条写入使用 `api2business-operations-main`，最多 3 个连接。
+- 经营库普通查询和业务单条写入使用 `api2business-operations-main`，最多 2 个连接。
+  钱包历史与优先级历史共用独立的 `-history` 只读池，最多 1 个连接，
+  避免批量历史刷新占满收支、审计和健康检查所在的主池。
+  平台质量曲线只取各采样的时间、评分、失败率和首字延迟。
+  仅最新一点读取参与账号与全部统计。错误列表已有截止时间时跳过采样查询，否则只读最新时间。
   费率只读事务使用 `-rates`，最多 2 个。批量写事务使用 `-mutations`，最多 1 个。
   `-observations` 独占 1 个连接写[观测记录和心跳](../../../docs/specs/operational-observability.md)。
   以上事务和观测池按需建立。`-priority` 独占 1 个连接持有调度锁。每个实例合计最多 8 个常驻连接。
@@ -1335,8 +1339,11 @@ bun skills/api2business/scripts/api2business-cli.ts accounts idle-probe review \
   [历史分页测试](../../../src/model-sync-history.test.ts)。
 - Bun 1.3.13 的[连接排队实现](https://github.com/oven-sh/bun/blob/bun-v1.3.13/src/js/internal/sql/postgres.ts#L850-L932)
   在高并发下可能把普通语句分给正在执行事务的连接。显式调用 `reserve()` 也能复现。
-  超时或断连只回收受影响的池。用 `generation`、`rateGeneration`、`observationGeneration`
-  分别定位主池、费率池和观测写入池的回收。读取失败日志含时间、池、耗时、调用位置和错误类别。
+  超时或断连只回收受影响的池。用 `generation`、`historyGeneration`、`rateGeneration`、`observationGeneration`
+  分别定位主池、历史池、费率池和观测写入池的回收。读取失败日志含时间、池、耗时、调用位置和错误类别。
+  `reads status` 的 `operationsDatabase.reads` 按池展示受控查询的在途数、峰值、
+  结束数、失败数、最老在途时长和已结束最大耗时。耗时含驱动等候，每次重试单计。
+  计数从 API 启动时开始，不含业务写入。读取这些统计不会在数据库中新增查询。
 - 升级驱动时，在隔离 PostgreSQL 并发执行费率读、失败的批量写和普通观测写入。
   复查数据库实际留存行数、锁连接和旧进程号。测试见
   [并发事务](../../../src/operations-pools.test.ts)和[连接恢复](../../../src/operations-store-recovery.test.ts)。

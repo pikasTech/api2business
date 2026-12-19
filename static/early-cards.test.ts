@@ -80,8 +80,12 @@ test('rejected, superseded or unverified reads never paint dashboard cards',asyn
   for (const [status,ok,taken] of [[401,true,false],[200,false,false],[200,true,true]] as const) {
     const {context,finish,marks,nodes,reads}=visit('operations',{ok,summary:{incomeCny:65}},status)
     runInNewContext(script,context)
-    if(taken) await context.__a2bFirstRead(reads[0],true,new AbortController().signal)
+    const claimed = taken ? context.__a2bFirstRead(reads[0],true,new AbortController().signal) : undefined
+    // Taking ownership suppresses the preview while the body is in flight.
+    // The consumer receives the response only after its stream is complete.
+    expect(nodes.size).toBe(0)
     finish()
+    if (claimed) expect((await claimed).status).toBe(200)
     await Bun.sleep(0)
     expect(nodes.size).toBe(0)
     expect(marks).toEqual([])

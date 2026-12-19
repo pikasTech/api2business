@@ -14,6 +14,8 @@ test("RUM admits only known dimensions and numeric metrics, without URLs, arbitr
   const clean = webSample({...sample, url:"/secret", name:"private",
     metrics:{...sample.metrics, input:"secret", userId:1, inpMs:-1, cls:Infinity, lcpMs:"100", serverMs:NaN}});
   expect(clean).toEqual(sample);
+  const extended={...sample.metrics,beforeModuleBlockingMs:140,afterModuleBlockingMs:51,longestTaskMs:135,bodyInterruptions:1};
+  expect(webSample({...sample,metrics:{...extended,body:"not collected",taskName:"private"}})?.metrics).toEqual(extended);
   for (const changes of [{page:"/ranking?user=1"},{viewport:"640x480"},{source:"other"},{revision:"some@user"},
     {id:"test"},{metrics:{fcpMs:21}}, {outcome:"maybe"},{final:"true"}]) {
     expect(webSample({...sample,...changes})).toBeNull();

@@ -1016,10 +1016,8 @@ export class OperationsService {
     sampledAt?: string | null;
     priority?: "manual" | "automatic";
   }) {
-    const samples = await this.store.getPoolQualitySamples(8, input.platform) as Array<Record<string, unknown>>;
-    const latest = samples.at(-1);
-    const sampledAt = input.sampledAt
-      ?? (latest?.sampled_at ? new Date(String(latest.sampled_at)).toISOString() : new Date().toISOString());
+    const latest = input.sampledAt == null ? await this.store.latestPoolQualityAt(input.platform) : null;
+    const sampledAt = input.sampledAt ?? (latest ? new Date(String(latest)).toISOString() : new Date().toISOString());
     return await collectPoolQualityErrors(this.config, this.reads, {
       sampledAt,
       platform: input.platform,

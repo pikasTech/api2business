@@ -18,7 +18,7 @@ async function requestHarness(response: Response) {
   };
   runInNewContext(source.replace(/^import .*$/gm, "").replace("export async function", "async function")
     + "\nthis.requestJson = requestJson;", context);
-  return { requestJson: context.requestJson, redirects, timers, requests };
+  return { requestJson: context.requestJson, redirects, timers, requests, context };
 }
 
 test("V2 redirects expired sessions on initial, refresh and probe-history reads before parsing the body", async () => {
@@ -165,4 +165,28 @@ test("V2 defaults to 30 seconds and continues after a failed refresh", async () 
   scheduleAutoRefresh();
   expect(timers.size).toBe(0);
   expect(nodes.get("#v2-refresh-countdown").textContent).toBe("自动刷新已关闭");
+});
+
+test("V2 early body recovery preserves final JSON, bounded diagnostics and explicit denial without reading a consumed stream", async () => {
+  const script=await Bun.file(new URL("./first-request.js",import.meta.url)).text();
+  for (const final of ["ok","reject","html","auth"]) {
+    const {context,requestJson,redirects}=await requestHarness(new Response());
+    const path="/api/v2/upstream-scheduling/snapshot?view=dashboard&scope=grok";
+    let calls=0;
+    Object.assign(context,{URLSearchParams,document:{currentScript:{dataset:{page:"upstream-scheduling-v2"}}},
+      fetch:async (url:string)=>{
+        expect(url).toBe(path);
+        if (++calls===1) return {ok:true,text:async()=>{throw new TypeError("disconnected");}};
+        if (final==="auth") return new Response("denied",{status:401});
+        if (final==="html") return new Response("  invalid gateway page  ");
+        return Response.json(final==="ok"?{ok:true,scope:"grok"}:{ok:false,error:"group disabled"});
+      }});
+    context.location.search="?scope=grok";
+    runInNewContext(script,context);
+    if (final==="ok") expect(await requestJson(path)).toEqual({ok:true,scope:"grok"});
+    else await expect(requestJson(path)).rejects.toThrow(final==="auth"?"登录状态已失效":
+      final==="html"?"response is not JSON: invalid gateway page":"group disabled");
+    expect(redirects.length).toBe(final==="auth"?1:0);
+    expect(calls).toBe(2);
+  }
 });

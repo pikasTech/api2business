@@ -461,8 +461,12 @@ export class OperationsStore {
     const atCall = new Error();
     return await this.withConnectionRecovery(async () => {
       const startedAt = performance.now();
+      const finish = this.pools.reads[role].begin();
+      let ok = false;
       try {
-        return await this.readDeadline(query(), timeoutMs, role);
+        const result = await this.readDeadline(query(), timeoutMs, role);
+        ok = true;
+        return result;
       } catch (error) {
         const caller = atCall.stack?.split("\n")[2]?.trim() ?? "unknown";
         console.error(JSON.stringify({ ok: false, component: "operations-database-read",
@@ -471,6 +475,7 @@ export class OperationsStore {
           errorType: error instanceof Error ? error.name : "unknown", valuesPrinted: false }));
         throw error;
       } finally {
+        finish(ok);
         const elapsed = performance.now() - startedAt;
         recordPhase("ops_max", elapsed);
         if (role === "rates") recordPhase("rates_max", elapsed);
@@ -781,7 +786,7 @@ export class OperationsStore {
   }
 
   async getUpstreamQuotaSamples(hours: number) {
-    return await this.readQuery(() => this.sql`
+    return await this.readQuery(() => this.pools.get("history")`
       SELECT sampled_at, wallet_key, account_id, schedulable, status, provider,
         probe_ok, remaining_usd, cny_per_usd, remaining_cny, source_queried_at,
         api_amount_usd_total, wallet_api_amount_usd_total, account_cost_inputs
@@ -818,7 +823,7 @@ export class OperationsStore {
         ) recent
       ) selected_rounds USING (sampled_at)
       ORDER BY sampled_at, wallet_key
-    `);
+    `, this.readTimeoutMs, "history");
   }
 
   async getLatestSuccessfulUpstreamQuotaSamples() {
@@ -887,46 +892,37 @@ export class OperationsStore {
     `;
   }
 
-  async getPoolQualitySamples(hours: number, platform = "codex") {
-    return await this.readQuery(() => this.sql`
-      SELECT sampled_at, platform, raw_call_count, raw_success_requests, raw_failure_requests,
-        raw_failover_requests, raw_failover_recovered, raw_first_token_samples,
-        score, grade, observed_attempts, success_requests,
-        failure_requests, failure_rate, failover_requests, failover_recovered,
-        ttft_p95_ms, first_token_samples, error_attribution_total, error_attributed,
-        error_unattributed, effective_sample_weight, sample_weighting, participation
-      FROM api2business_pool_quality_samples
-      WHERE platform = ${platform}
-        AND (sampled_at >= now() - (${hours}::text || ' hours')::interval
-         OR sampled_at IN (
-           SELECT sampled_at FROM api2business_pool_quality_samples WHERE platform = ${platform}
-           ORDER BY sampled_at DESC LIMIT 13
-         ))
-      ORDER BY sampled_at
+  async latestPoolQualityAt(platform: string) {
+    // The error list needs just its upper time bound, not eight hours of
+    // weighted samples, participation or error-attribution data.
+    const [row] = await this.readQuery(() => this.sql`
+      SELECT sampled_at FROM api2business_pool_quality_samples
+      WHERE platform = ${platform} ORDER BY sampled_at DESC LIMIT 1
     `);
+    return row?.sampled_at ?? null;
   }
 
   async getPoolQualitySamplesByLimit(limit: number, platform = "codex") {
+    // History uses four columns. Fetch the full participants and diagnostics
+    // only for the latest point, from the same statement snapshot.
     return await this.readQuery(() => this.sql`
-      SELECT sampled_at, platform, raw_call_count, raw_success_requests, raw_failure_requests,
-        raw_failover_requests, raw_failover_recovered, raw_first_token_samples,
-        score, grade, observed_attempts, success_requests,
-        failure_requests, failure_rate, failover_requests, failover_recovered,
-        ttft_p95_ms, first_token_samples, error_attribution_total, error_attributed,
-        error_unattributed, effective_sample_weight, sample_weighting, participation
-      FROM (
-        SELECT sampled_at, platform, raw_call_count, raw_success_requests, raw_failure_requests,
-          raw_failover_requests, raw_failover_recovered, raw_first_token_samples,
-          score, grade, observed_attempts, success_requests,
-          failure_requests, failure_rate, failover_requests, failover_recovered,
-          ttft_p95_ms, first_token_samples, error_attribution_total, error_attributed,
-          error_unattributed, effective_sample_weight, sample_weighting, participation
+      WITH recent AS MATERIALIZED (
+        SELECT sampled_at, score, failure_rate, ttft_p95_ms
         FROM api2business_pool_quality_samples
         WHERE platform = ${platform}
-        ORDER BY sampled_at DESC
-        LIMIT ${limit}
-      ) recent
-      ORDER BY sampled_at
+        ORDER BY sampled_at DESC LIMIT ${limit}
+      ), latest AS (
+        SELECT * FROM api2business_pool_quality_samples
+        WHERE platform = ${platform} AND sampled_at = (SELECT MAX(sampled_at) FROM recent)
+      )
+      SELECT recent.sampled_at, recent.score, recent.failure_rate, recent.ttft_p95_ms,
+        platform, raw_call_count, raw_success_requests, raw_failure_requests,
+        raw_failover_requests, raw_failover_recovered, raw_first_token_samples,
+        grade, observed_attempts, success_requests, failure_requests, failover_requests,
+        failover_recovered, first_token_samples, error_attribution_total, error_attributed,
+        error_unattributed, effective_sample_weight, sample_weighting, participation
+      FROM recent LEFT JOIN latest USING (sampled_at)
+      ORDER BY recent.sampled_at
     `);
   }
 
@@ -1484,7 +1480,7 @@ export class OperationsStore {
   }
 
   async priorityHistory(limit: number) {
-    return await this.readQuery(() => this.sql`
+    return await this.readQuery(() => this.pools.get("history")`
       SELECT id, created_at, execution_started_at, completed_at, created_by,
         trigger_type, status, recent_call_limit, priorities, result, apply_result,
         CASE WHEN completed_at IS NULL THEN NULL
@@ -1494,7 +1490,7 @@ export class OperationsStore {
         END AS duration_ms
       FROM api2business_priority_plans
       ORDER BY created_at DESC LIMIT ${limit}
-    `);
+    `, this.readTimeoutMs, "history");
   }
 
   async audit(action: string, status: string, operator: string, input: unknown, result: unknown) {

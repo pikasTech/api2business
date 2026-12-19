@@ -6,16 +6,47 @@ import { SQL } from "bun";
 // Keep rate-read retirement independent of mutations and advisory locks.
 // Keep the total at eight. A stalled dashboard read must not evict an
 // in-flight HTTP sample, browser beacon or monitor heartbeat.
-const limits = {main: 3, observations: 1, rates: 2, mutations: 1, priority: 1} as const;
+// Do not queue cash, audits or health behind the two wide history scans
+// started in parallel by each scheduling refresh. Keep the aggregate cap.
+const limits = {main: 2, history: 1, observations: 1, rates: 2, mutations: 1, priority: 1} as const;
 type Role = keyof typeof limits;
-export type ReadPool = "main" | "rates";
+export type ReadPool = "main" | "rates" | "history";
 export type RecoverablePool = ReadPool | "observations";
 export type OperationsSqlFactory = (url: string, max: number, prepare: boolean, role: Role) => SQL;
 
+// Include driver queueing and execution in the same interval. Never record
+// a query, key or parameter. Snapshotting the counters requires no DB access.
+class ReadActivity {
+  private active = new Set<{start: number}>();
+  private peak = 0;
+  private finished = 0;
+  private failures = 0;
+  private maxMs = 0;
+
+  begin() {
+    const task = {start: performance.now()};
+    this.active.add(task);
+    this.peak = Math.max(this.peak, this.active.size);
+    return (ok: boolean) => {
+      this.active.delete(task);
+      this.finished++;
+      if (!ok) this.failures++;
+      this.maxMs = Math.max(this.maxMs, performance.now() - task.start);
+    };
+  }
+
+  status() {
+    const first = this.active.values().next().value;
+    return {active: this.active.size, peak: this.peak, finished: this.finished, failures: this.failures,
+      oldestMs: first ? Math.round(performance.now() - first.start) : 0, maxMs: Math.round(this.maxMs)};
+  }
+}
+
 export class OperationsPools {
   private readonly clients = new Map<Role, SQL>();
+  readonly reads = {main: new ReadActivity(), history: new ReadActivity(), rates: new ReadActivity()};
   private readonly retiring = new Map<RecoverablePool, Promise<void>>();
-  readonly generation = {main: 0, rates: 0, observations: 0};
+  readonly generation = {main: 0, rates: 0, observations: 0, history: 0};
   private retirementFailures = 0;
   private closed = false;
 
@@ -43,8 +74,9 @@ export class OperationsPools {
 
   status() {
     return { generation: this.generation.main, rateGeneration: this.generation.rates,
-      observationGeneration: this.generation.observations,
-      connectionRecycles: this.generation.main + this.generation.rates + this.generation.observations,
+      observationGeneration: this.generation.observations, historyGeneration: this.generation.history,
+      reads: {main: this.reads.main.status(), history: this.reads.history.status(), rates: this.reads.rates.status()},
+      connectionRecycles: Object.values(this.generation).reduce((sum, count) => sum + count, 0),
       retirementFailures: this.retirementFailures, recovering: this.retiring.size > 0 };
   }
 

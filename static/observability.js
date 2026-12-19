@@ -244,11 +244,13 @@ const perfFields = {
   proxySendMs: '代理至发出请求', toHandlerMs: '代理至应用开始处理', returnWaitMs: '处理后至代理收到响应头',
   loopMaxMs: '应用近期最大事件循环延迟', proxyMs: '代理至应用往返', proxyWaitMs: '代理往返扣除应用处理', serverMs: '服务端处理', cacheReadMs: '读缓存', cacheWriteMs: '写缓存', computeMs: '刷新计算',
   operationsMaxMs: '经营库最长读取', queueMaxMs: '用量排队最长等待', queryMaxMs: '用量最长查询', afterApiMs: '接收后至可见',
+  beforeModuleBlockingMs: '主模块启动前阻塞', afterModuleBlockingMs: '主模块启动至首屏阻塞',
+  longestTaskMs: '最长任务', bodyInterruptions: '读取正文中断次数',
   blockingMs: '主线程阻塞', errorMs: '错误显示', firstScriptErrorMs: '首次脚本错误', shiftStartMs: '首次布局偏移',
   styleReadyMs: '完整样式可用', largeShiftMs: 'CLS 首次超过 0.1 · 主要偏移时刻', largeShiftValue: '该次偏移分值',
 }
 const metricValue = (value, key) => value == null ? '—' : (key === 'cls' || key === 'largeShiftValue') ? number(value,3)
-    : (key === 'scriptCount' || key === 'scriptDuplicateTransfers') ? number(value, 1)
+    : (key === 'scriptCount' || key === 'scriptDuplicateTransfers' || key === 'bodyInterruptions') ? number(value, 1)
     : key?.endsWith('Bytes') ? number(value / 1024, 1) + ' KiB'
     : value < 1000 ? number(value, 0) + ' ms' : number(value/1000,2) + ' 秒'
 function timingTable(timings, heading) {

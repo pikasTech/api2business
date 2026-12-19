@@ -17,7 +17,7 @@ export function watchFirstView(page) {
   let canReport = page !== 'login'
   let hidden = document.visibilityState === 'hidden'
   let cache = 'none'
-  let longTasks = 0, sendNumber = 0
+  let beforeModule = 0, afterModule = 0, longestTask = 0, sendNumber = 0
   let observer, elementObserver
   const warn = () => console.warn('未能采集网页性能数据')
   const mark = name => performance.mark('a2b:' + name)
@@ -25,10 +25,19 @@ export function watchFirstView(page) {
   mark('module')
   metrics.moduleMs = performance.now()
   if (metrics.assetRetryMs != null) metrics.assetRecoveryMs = Math.max(0, metrics.moduleMs - metrics.assetRetryMs)
+  function tasks(entries) {
+    for (const entry of entries) {
+      // Only the part beyond the 50 ms allowance is blocking. Split a
+      // straddling task at module start rather than charging it twice.
+      const blocked = Math.max(0, entry.duration - 50)
+      const early = Math.min(blocked, Math.max(0, metrics.moduleMs - entry.startTime - 50))
+      beforeModule += early
+      afterModule += blocked - early
+      longestTask = Math.max(longestTask, entry.duration)
+    }
+  }
   if (globalThis.PerformanceObserver?.supportedEntryTypes?.includes('longtask')) {
-    observer = new PerformanceObserver(list => {
-      for (const entry of list.getEntries()) longTasks += Math.max(0, entry.duration - 50)
-    })
+    observer = new PerformanceObserver(list => tasks(list.getEntries()))
     observer.observe({ type: 'longtask', buffered: true })
   }
   const cardKey = page === 'ranking' ? 'usage-total' : page === 'upstream-scheduling-v2' ? 'quality-score' : 'primary-total'
@@ -160,12 +169,16 @@ export function watchFirstView(page) {
       metrics.lastScriptEndMs = Math.max(...assets.map(item => item.responseEnd))
       metrics.moduleStartWaitMs = metrics.moduleMs - metrics.lastScriptEndMs
     }
+    if (globalThis.__a2bBodyInterruptions) metrics.bodyInterruptions = globalThis.__a2bBodyInterruptions
     if (globalThis.__a2bReadRetries) metrics.readRetries = globalThis.__a2bReadRetries
     const fcp = performance.getEntriesByName('first-contentful-paint')[0]
     if (fcp) metrics.fcpMs = fcp.startTime
     if (observer) {
-      for (const entry of observer.takeRecords()) longTasks += Math.max(0, entry.duration - 50)
-      metrics.blockingMs = longTasks
+      tasks(observer.takeRecords())
+      metrics.blockingMs = beforeModule + afterModule
+      metrics.beforeModuleBlockingMs = beforeModule
+      metrics.afterModuleBlockingMs = afterModule
+      if (longestTask) metrics.longestTaskMs = longestTask
       observer.disconnect()
     }
     if (documentRead) {
@@ -362,7 +375,7 @@ export function watchFirstView(page) {
       // (possibly containing private data) remains local to the page.
       const key = aborted || error?.name === 'AbortError' || error?.name === 'TimeoutError' ? 'readTimeouts'
         : response && !response.ok ? 'httpErrors'
-          : !response && error?.name === 'TypeError' ? 'networkErrors' : 'responseErrors'
+          : error?.name === 'TypeError' ? 'networkErrors' : 'responseErrors'
       metrics[key] = (metrics[key] ?? 0) + 1
     }),
     read: safe((url, response, data) => {
