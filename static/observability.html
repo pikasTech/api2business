@@ -24,12 +24,15 @@ html[data-performance-only] #ob-refresh { width: 100%; } }
         <option value="inpMs">交互延迟</option>
         <option value="cls">布局偏移</option>
         <option value="blockingMs">主线程阻塞</option>
+        <option value="documentDownloadMs">文档下载</option>
+        <option value="moduleStartWaitMs">脚本收齐至执行</option>
         <option value="scriptTransferBytes">首批脚本传输量</option>
         <option value="apiMs">最后完成的请求</option>
         <option value="serverMs">服务端处理</option>
         <option value="probeCostsMs">探活成本就绪</option>
       </select>
     </label>
+    <label class="select-field"><span>页面</span><select id="perf-page"><option value="">全部页面</option></select></label>
     <label class="select-field">屏幕
       <select id="perf-width"><option value="">全部尺寸</option><option value="mobile">手机</option><option value="compact">窄窗口</option><option value="desktop">桌面</option></select>
     </label>

@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test'
 import { runInNewContext } from 'node:vm'
 const warm = await Bun.file(new URL('first-request.js',import.meta.url)).text()
+const handoff = await Bun.file(new URL('first-handoff.js',import.meta.url)).text()
 const rum = await Bun.file(new URL('web-performance.js',import.meta.url)).text()
 const app = await Bun.file(new URL('app.js',import.meta.url)).text()
 const fetchCode = app.slice(app.indexOf("export async function requestJson"),app.indexOf("async function shell")).replace("export ","")
@@ -182,7 +183,7 @@ test('server-filled usage hands one authenticated payload to the module and neve
   let removed = 0
   context.Response = Response
   context.document.getElementById = () => ({textContent:JSON.stringify({path:url, payload, layer:'memory',timing:'app;dur=1'}), remove:()=>removed++})
-  runInNewContext(warm,context)
+  runInNewContext(handoff,context)
   expect(calls).toHaveLength(0)
   expect(await request(url)).toEqual(payload)
   expect(removed).toBe(1)
@@ -337,4 +338,20 @@ test('performance list distinguishes single visits and renders only the requeste
   panels[0].toggle()
   expect(panels[0].content.match(/<table>/gu)).toHaveLength(1)
   expect(panels[0].content).toContain('8 KiB')
+})
+
+test('network recovery and older scores are visible once and separated from genuine failures',()=>{
+  const {view,frames,reports,events}=journey('upstream-scheduling-v2',true,{__a2bAssets:{assetRetryMs:100}})
+  view.detail('previousSnapshot')
+  view.finish()
+  frames.shift()!(); frames.shift()!()
+  expect(reports[0]).toMatchObject({outcome:'ready',metrics:{previousSnapshot:1,assetRetryMs:100,assetRecoveryMs:104,headerMs:43,documentDownloadMs:11}})
+  expect(reports[0].metrics.jsErrors).toBeUndefined()
+  events.pagehide()
+  expect(reports[1].id).toBe(reports[0].id)
+  const normal=journey('upstream-scheduling-v2')
+  normal.view.finish()
+  normal.view.detail('previousSnapshot')
+  normal.frames.shift()!(); normal.frames.shift()!()
+  expect(normal.reports[0].metrics.previousSnapshot).toBeUndefined()
 })

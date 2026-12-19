@@ -2,6 +2,7 @@ import './web-performance.js'
 import { navigation } from './navigation.js'
 import { escapeHtml } from './format.js'
 
+globalThis.__a2bStarted = true
 const page = document.body.dataset.page
 export const refreshIntervals = new Set([0, 30, 60, 120, 300])
 export const $ = (selector) => document.querySelector(selector)
@@ -59,9 +60,37 @@ export async function requestJson(url, options = {}, timeoutMs = 20000) {
   }
 }
 
+// Manual activation avoids fetching another platform on every arrow key.
+// Native button Enter/Space dispatches exactly the same click as a pointer.
+function moveTabFocus(event) {
+  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.isComposing) return
+  const tab = event.target.closest?.('[role="tab"]')
+  const list = tab?.closest('[role="tablist"]')
+  if (!list || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
+  const tabs = Array.from(list.querySelectorAll('[role="tab"]:not(:disabled):not([hidden]):not([aria-disabled="true"])'))
+  const index = tabs.indexOf(tab)
+  if (index === -1) return
+  event.preventDefault()
+  const next = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1
+    : (index + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length
+  const target = /** @type {HTMLElement} */ (tabs[next])
+  for (const item of tabs) item.setAttribute('tabindex', item === target ? '0' : '-1')
+  target.focus()
+}
+
 async function shell() {
   const mount = $('[data-shell]')
   if (!mount) return
+  document.addEventListener('keydown', moveTabFocus)
+  for (const list of document.querySelectorAll('[role="tablist"]')) {
+    list.addEventListener('focusout', event => {
+      const next = /** @type {FocusEvent} */ (event).relatedTarget
+      if (next instanceof Node && list.contains(next)) return
+      for (const tab of list.querySelectorAll('[role="tab"]')) {
+        tab.setAttribute('tabindex', tab.getAttribute('aria-selected') === 'true' ? '0' : '-1')
+      }
+    })
+  }
   if (!mount.firstElementChild) mount.innerHTML = navigation(page)
   if (/Mac|iPhone|iPad/.test(navigator.platform)) $('#open-pages kbd').textContent = '⌘ K'
   const directory = $('#page-directory')
@@ -180,6 +209,7 @@ export async function boot(initialize) {
     await shell()
     if (initialize) await initialize()
     document.body.dataset.boot = 'ready'
+    document.getElementById('form-loading')?.remove()
     if (page === 'account-import' || page === 'login') globalThis.__a2bView?.finish()
   } catch (error) {
     globalThis.__a2bView?.finish('error')

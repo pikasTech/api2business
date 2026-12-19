@@ -42,50 +42,6 @@
       return response
     })
   }
-  function fromDocument(url) {
-    if (document.currentScript.dataset.filled !== '1') return false
-    // The server already rendered the authenticated cards. Let the module reuse
-    // the same authenticated payload, without an extra browser round trip.
-    globalThis.__a2bFilled = true
-    if (globalThis.PerformanceObserver?.supportedEntryTypes?.includes('element')) {
-      // Install before the parser reaches the card, independent of the module.
-      // No DOM text or attributes are collected beyond the fixed metric key.
-      try {
-        const observer = new PerformanceObserver(list => {
-          const key = page === 'ranking' ? 'usage-total' : 'quality-score'
-          const entries = /** @type {Array<PerformanceEntry & {identifier:string,renderTime:number}>} */ (list.getEntries())
-          const entry = entries.find(e => e.identifier === key && e.renderTime > 0)
-          if (entry) {
-            globalThis.__a2bElementPaint = entry.renderTime
-            observer.disconnect()
-            globalThis.__a2bView?.detail?.('cardPaint')
-          }
-        })
-        observer.observe({type:'element', buffered:true})
-        globalThis.__a2bElementObserver = observer
-      } catch { console.warn('浏览器不支持卡片绘制时间采集') }
-    }
-    let available = true
-    globalThis.__a2bFirstRead = (path, refresh) => {
-      if (!available || path !== url || refresh) return
-      available = false
-      const node = document.getElementById('page-initial')
-      if (!node) return
-      try {
-        const seed = JSON.parse(node.textContent)
-        if (seed.path !== url || !seed.payload?.ok) return
-        const headers = { 'x-api2business-document': '1', 'server-timing': seed.timing }
-        if (page === 'ranking') headers['x-api2business-cache'] = 'hit'
-        if (seed.layer) headers['x-api2business-cache-layer'] = seed.layer
-        const response = new Response(null, {headers})
-        globalThis.__a2bFirstJson = new WeakMap([[response, Promise.resolve({ data: seed.payload })]])
-        return Promise.resolve(response)
-      } catch {
-        console.warn('无法接续首屏数据，将重新读取')
-      } finally { node.remove() }
-    }
-    return true
-  }
   if (page === 'ranking') {
     const days = query.get('days') ?? '7'
     if (days !== '7' && days !== '30') return
@@ -93,7 +49,6 @@
     if (filter !== 'true' && filter !== 'false') return
     const exclude = filter === 'true'
     const url = '/api/ranking?days=' + days + '&excludeInternal=' + exclude
-    if (fromDocument(url)) return
     start(url, false, 60000)
     // Called after the cards have been parsed. The main module takes ownership
     // when it consumes the GET. Even a slow JSON body is only decoded once.
@@ -108,7 +63,7 @@
   } else if (page === 'upstream-scheduling-v2') {
     const scope = query.get('scope')
     const url = '/api/v2/upstream-scheduling/snapshot?view=dashboard' + (scope ? '&scope=' + encodeURIComponent(scope) : '')
-    if (!fromDocument(url)) start(url)
+    start(url)
   } else if (page === 'quota-monitor') {
     start('/api/upstreams/quota-summary')
     start('/api/upstreams/quota-monitor-usage?view=dashboard', false, 45000)

@@ -1,4 +1,4 @@
-import { scopeLabel, scopeButtons, renderQualitySummary, renderProbeCacheSummary } from './scheduling-summary.js'
+import { scopeLabel, scopeButtons, snapshotDisplay, renderQualitySummary, renderProbeCacheSummary } from './scheduling-summary.js'
 import { decimal, fullTime } from './format.js'
 import { renderDonut, poolParticipationColors } from './score-visuals.js'
 import { buildSupplierQualityAssets } from './upstream-quality-assets.js'
@@ -145,8 +145,27 @@ async function requestJson(path, options = {}) {
 
 function renderScopeSwitch() {
   const target = $('#v2-scope-switch'); if (!target) return
-  target.innerHTML = scopeButtons(state.scopes, state.activeScope)
-  target.querySelectorAll('[data-v2-scope]').forEach((button) => button.addEventListener('click', () => { if (!button.disabled && button.dataset.v2Scope && button.dataset.v2Scope !== state.activeScope) { clearAutoRefresh(); state.activeScope = button.dataset.v2Scope; resetScopePaging(); updateScopeDeepLink(state.activeScope, 'push'); renderScopeSwitch(); void loadScope() } }))
+  let buttons = Array.from(target.querySelectorAll('[data-v2-scope]'))
+  if (!buttons.length || buttons.length !== state.scopes.length || buttons.some((button,i) =>
+    button.dataset.v2Scope !== state.scopes[i].name || button.disabled !== !state.scopes[i].enabled)) {
+    target.innerHTML = scopeButtons(state.scopes, state.activeScope)
+    buttons = Array.from(target.querySelectorAll('[data-v2-scope]'))
+  }
+  for (const button of buttons) {
+    const active = button.dataset.v2Scope === state.activeScope
+    button.classList.toggle('is-active', active)
+    button.tabIndex = active && !button.disabled ? 0 : -1
+    button.setAttribute('aria-selected', String(active))
+    button.onclick = () => {
+      if (button.disabled || !button.dataset.v2Scope || button.dataset.v2Scope === state.activeScope) return
+      clearAutoRefresh()
+      state.activeScope = button.dataset.v2Scope
+      resetScopePaging()
+      updateScopeDeepLink(state.activeScope, 'push')
+      renderScopeSwitch()
+      void loadScope()
+    }
+  }
 }
 
 function renderQuality(quality, scope) {
@@ -414,11 +433,13 @@ function renderSnapshot(data) {
   $('#v2-snapshot-time').textContent = time(data.data?.refreshedAt)
   const cachedAt = data.cache?.capturedAt
   $('#v2-snapshot-detail').textContent = cachedAt ? `北京时间 · 缓存生成于 ${time(cachedAt)}` : '北京时间'
-  $('#v2-data-state').textContent = data.data?.status === 'ready' ? '已就绪' : data.data?.status ?? '不可用'
-  $('#v2-data-state').dataset.state = data.data?.status === 'ready' ? 'ready' : 'unavailable'
-  const cacheState = String(data.cache?.state ?? 'refreshed')
-  const cacheLabel = cacheState === 'hit' ? '缓存有效' : cacheState === 'stale' ? '显示上次快照 · 等待更新' : '已刷新'
-  $('#v2-data-detail').textContent = `${number(state.accounts.length)} 个账号 · ${cacheLabel}`
+  const display = snapshotDisplay(data)
+  const badge = $('#v2-data-state')
+  badge.textContent = display.label
+  badge.dataset.scoreStatus = data.data?.status ?? 'unavailable'
+  badge.dataset.snapshot = display.previous ? 'previous' : 'current'
+  badge.dataset.state = display.usable ? 'ready' : 'unavailable'
+  $('#v2-data-detail').textContent = `${number(state.accounts.length)} 个账号 · ${display.detail}`
   $('#v2-account-state-detail').textContent = `${number(state.accounts.length)} 个账号 · 最近样本 ${number(data.data?.recentCallLimit)} · 额度缓存 ${number(quotaCoverage.cachedAccountCount)} / ${number(quotaCoverage.accountCount)} · 数值 ${number(quotaCoverage.numericAccountCount)} · 不限额 ${number(quotaCoverage.unlimitedAccountCount)} · 不可用 ${number(unavailableCount)} · 缺失 ${number(missingCount)}${quotaCoverage.cacheRowsComplete ? ' · 缓存覆盖完整' : ''}`
   if (data.scope === 'codex') $('#v2-account-state-detail').textContent += ' · 探活题统计最近 5 次自动糖果题的答错次数 / 总次数，异常单列。扣分按最近 5 次有效作答计算。优先级越小越靠前，按调度周期更新。'
   renderScopeFeatures(data.features, data.data?.automation)
@@ -431,6 +452,7 @@ function renderSnapshot(data) {
   else void loadProbeHistory(state.probePage)
   renderModelSync(data.data?.modelSyncHistory ?? {})
   performance.mark(`upstream-scheduling-v2:${data.scope}:rendered`)
+  return display
 }
 
 async function loadScope(forceRefresh = false, initialRead = null) {
@@ -458,9 +480,10 @@ async function loadScope(forceRefresh = false, initialRead = null) {
       : await requestJson(`/api/v2/upstream-scheduling/snapshot?view=dashboard&scope=${encodeURIComponent(scope)}`, { refresh: forceRefresh })
     if (requestId !== state.scopeRequestId || state.activeScope !== scope) return
     if (data.scope !== scope) throw new Error('返回平台与当前选择不一致，请刷新重试')
-    renderSnapshot(data)
+    const display = renderSnapshot(data)
     delete document.body.dataset.scopePending
-    globalThis.__a2bView?.finish(data.data?.status === 'ready' ? 'ready' : 'error')
+    if (display.previous) globalThis.__a2bView?.detail?.('previousSnapshot')
+    globalThis.__a2bView?.finish(display.usable ? 'ready' : 'error')
   } catch (error) {
     if (requestId !== state.scopeRequestId || state.activeScope !== scope) return
     globalThis.__a2bView?.finish('error')

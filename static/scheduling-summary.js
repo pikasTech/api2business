@@ -10,7 +10,24 @@ export function scopeLabel(scope) {
 }
 
 export function scopeButtons(scopes, activeScope) {
-  return scopes.length ? scopes.map((scope) => `<button class="profile-tab${scope.name === activeScope ? ' is-active' : ''}" type="button" role="tab" aria-selected="${scope.name === activeScope}" data-v2-scope="${escapeHtml(scope.name)}"${scope.enabled ? '' : ' disabled'}>${escapeHtml(scopeLabel(scope.name))}${scope.enabled ? '' : '（待启用）'}</button>`).join('') : '<span class="section-state">没有启用的作用域</span>'
+  return scopes.length ? scopes.map((scope) => `<button class="profile-tab${scope.name === activeScope ? ' is-active' : ''}" type="button" role="tab" aria-selected="${scope.name === activeScope}" tabindex="${scope.name === activeScope && scope.enabled ? 0 : -1}" data-v2-scope="${escapeHtml(scope.name)}"${scope.enabled ? '' : ' disabled'}>${escapeHtml(scopeLabel(scope.name))}${scope.enabled ? '' : '（待启用）'}</button>`).join('') : '<span class="section-state">没有启用的作用域</span>'
+}
+
+// A background score refresh can accompany a complete, older snapshot.
+// Never promote unavailable, incomplete or undated data to a usable result.
+export function snapshotDisplay({ data, cache }) {
+  const status = data?.status
+  const ready = status === 'ready'
+  const previous = (status === 'refreshing' || status === 'stale') && cache?.complete === true &&
+    Array.isArray(data?.accounts) && data.accounts.length > 0 &&
+    Boolean(data.refreshedAt && cache.capturedAt) && Number.isFinite(Date.parse(data.refreshedAt)) &&
+    Number.isFinite(Date.parse(cache.capturedAt)) && Number.isFinite(data.poolQuality?.score)
+  if (previous) return { usable: true, previous: true,
+    label: status === 'refreshing' ? '评分更新中' : '评分已过期', detail: '显示上次完整快照' }
+  if (!ready) return { usable: false, previous: false,
+    label: status === 'refreshing' ? '评分更新中' : '评分不可用', detail: '暂无可用的完整快照' }
+  if (cache?.state === 'stale') return { usable: true, previous: true, label: '快照待更新', detail: '显示上次快照 · 等待更新' }
+  return { usable: true, previous: false, label: '已就绪', detail: cache?.state === 'hit' ? '缓存有效' : '已刷新' }
 }
 
 export function renderQualitySummary($, quality, scope) {

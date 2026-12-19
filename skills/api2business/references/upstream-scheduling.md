@@ -612,6 +612,10 @@ bun skills/api2business/scripts/api2business-cli.ts accounts idle-probe review \
   - 作用域深链统一使用 `/upstream-scheduling-v2?scope=<scope-name>`；例如
     `?scope=codex`、`?scope=claude`、`?scope=grok`、`?scope=deepseek`。首次打开、切换、浏览器前进后退和
     刷新都以 URL 中的作用域为准，未知或已停用作用域回退到 owning YAML 的默认作用域。
+  - 作用域与 OAuth 号池可以用左右方向键、Home、End 移动焦点，Enter 或空格确认选择。
+    评分正在刷新或已过期时，只沿用有完整标记、有效时间、非空账号和有效综合分的上次快照。
+    标明上次时间、刷新中或过期，未拿到快照则提示不可用。
+    页面就绪只说明数据可查看。调度决策仍以服务端证据为准。
   - V2 页面只读快照默认每 30 秒自动刷新一次，间隔可在页面选择 30 秒、60 秒、2 分钟、
     5 分钟或关闭；选择保存在浏览器本地。自动刷新使用快照接口的显式 refresh 请求，
     只更新读模型缓存，不触发探活、优先级调整、模型同步或任何上游写入。刷新失败时保留

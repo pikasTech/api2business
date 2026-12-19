@@ -4,7 +4,7 @@ const endpoint = '/api/observability/web-performance'
 
 export function watchFirstView(page) {
   if (!page || typeof performance.mark !== 'function') return
-  const metrics = {}
+  const metrics = globalThis.__a2bAssets ?? {}
   const initialWidth = innerWidth
   const viewport = initialWidth <= 600 ? 'mobile' : initialWidth <= 1120 ? 'compact' : 'desktop'
   const source = navigator.webdriver ? 'probe' : 'browser'
@@ -23,6 +23,7 @@ export function watchFirstView(page) {
   const safe = fn => (...args) => { try { fn(...args) } catch { warn() } }
   mark('module')
   metrics.moduleMs = performance.now()
+  if (metrics.assetRetryMs != null) metrics.assetRecoveryMs = Math.max(0, metrics.moduleMs - metrics.assetRetryMs)
   if (globalThis.PerformanceObserver?.supportedEntryTypes?.includes('longtask')) {
     observer = new PerformanceObserver(list => {
       for (const entry of list.getEntries()) longTasks += Math.max(0, entry.duration - 50)
@@ -57,6 +58,10 @@ export function watchFirstView(page) {
         if (key) metrics[key] = duration
       }
       metrics.documentMs = nav.responseEnd
+      if (nav.responseStart > 0) {
+        metrics.headerMs = nav.responseStart
+        metrics.documentDownloadMs = Math.max(0, nav.responseEnd - nav.responseStart)
+      }
       metrics.documentTransferBytes = nav.transferSize
       metrics.documentDecodedBytes = nav.decodedBodySize
       if (nav.requestStart > 0) metrics.ttfbMs = nav.responseStart - nav.requestStart
@@ -81,7 +86,10 @@ export function watchFirstView(page) {
     }
     if (globalThis.__a2bReadRetries) metrics.readRetries = globalThis.__a2bReadRetries
     const cards = performance.getEntriesByName('a2b:summary-dom', 'mark')[0]
-    if (cards) metrics.summaryDomMs = cards.startTime
+    if (cards) {
+      metrics.summaryDomMs = cards.startTime
+      if (nav?.responseEnd > 0) metrics.cardsBeforeEndMs = Math.max(0, nav.responseEnd - cards.startTime)
+    }
     const summary = performance.getEntriesByName('a2b:summary-view', 'mark')[0]
     if (summary) metrics.summaryMs = summary.startTime
     const fcp = performance.getEntriesByName('first-contentful-paint')[0]
@@ -151,6 +159,7 @@ export function watchFirstView(page) {
       if (paint > 0) metrics.summaryPaintMs ??= paint
       if (final || paint > 0) elementObserver.disconnect()
     }
+    if (final && !outcome) metrics.leftMs = performance.now()
     if (final) ended = true
     firstSent = true
     const payload = { id, page, viewport, source, revision, cache, final, outcome: outcome ?? 'left', metrics }
@@ -183,6 +192,10 @@ export function watchFirstView(page) {
     finish,
     detail: safe((key, error = false) => {
       if (ended) return
+      if (page === 'upstream-scheduling-v2' && key === 'previousSnapshot') {
+        if (!framePending && !outcome) metrics.previousSnapshot = 1
+        return
+      }
       if (key === 'cardPaint') {
         if (elementObserver && firstSent && metrics.summaryPaintMs == null && globalThis.__a2bElementPaint > 0) publish(false, true)
         return

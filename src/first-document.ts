@@ -7,7 +7,8 @@ function handoff(page: string, name: string, seed: string) {
   // Never pass user data as a replacement string (it can contain $& or $').
   const marker = '<script data-page="' + name + '">';
   if (!page.includes(marker) || !page.includes("</body>")) throw new Error("Missing document handoff");
-  page = page.replace(marker, '<script data-page="' + name + '" data-filled="1">');
+  // Omit both the GET and the early formatter when the numbers are already in the HTML.
+  page = page.replace(/<script data-cold="1"[^>]*>[^]*?<\/script>/gu, "").replace(marker, '<script data-page="' + name + '" data-filled="1">');
   return page.replace("</body>", () => '<script type="application/json" id="page-initial">' +
     seed.replace(/</gu, "\\u003c").replace(/>/gu, "\\u003e").replace(/&/gu, "\\u0026") + '</script></body>');
 }

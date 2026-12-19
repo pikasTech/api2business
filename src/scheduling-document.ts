@@ -1,7 +1,7 @@
 import { fillDocument, type DocumentFetch, type DocumentRead } from "./first-document";
 import type { schedulingDashboard } from "./scheduling-dashboard";
 // @ts-expect-error The same untyped renderers populate the interactive dashboard.
-import { renderQualitySummary, renderProbeCacheSummary, scopeButtons } from "../static/scheduling-summary.js";
+import { renderQualitySummary, renderProbeCacheSummary, scopeButtons, snapshotDisplay } from "../static/scheduling-summary.js";
 // @ts-expect-error Shared browser and preview formatters.
 import { escapeHtml, fullTime } from "../static/format.js";
 
@@ -20,11 +20,11 @@ function render(template: string, value: Dashboard) {
   renderProbeCacheSummary(data.probeHistory.cacheSummary, field);
   field("#v2-snapshot-time").textContent = time(data.refreshedAt);
   field("#v2-snapshot-detail").textContent = "北京时间 · 缓存生成于 " + time(cache.capturedAt);
-  const state = cache.state === "hit" ? "缓存有效" : cache.state === "stale" ? "显示上次快照 · 等待更新" : "已刷新";
-  field("#v2-data-detail").textContent = data.accounts.length + " 个账号 · " + state;
+  const display = snapshotDisplay(value);
+  field("#v2-data-detail").textContent = data.accounts.length + " 个账号 · " + display.detail;
   const controlled = features.planWrite || features.priorityAutomation || features.upstreamWrite;
   field("#v2-write-state").textContent = controlled ? "写入受控" : "写入关闭";
-  field("#v2-data-state").textContent = "准备明细";
+  field("#v2-data-state").textContent = display.previous ? display.label : "准备明细";
   const html = template.replace(/<(strong|p|dd|small|h2|span) id="(v2-[a-z-]+)"([^>]*)>[^<]*<\/\1>/gu,
     (match, tag, id, attrs) => {
       const current = text.get(id);
@@ -44,7 +44,7 @@ export function schedulingDocument(template:string, base:string, cookieName:stri
     const scope = query.get("scope");
     const path = "/api/v2/upstream-scheduling/snapshot?view=dashboard" + (scope ? "&scope=" + encodeURIComponent(scope) : "");
     return fillDocument<Dashboard>("upstream-scheduling-v2",base,path,cookieName,cookies,get, payload => {
-      if (!payload?.ok || payload.data?.status !== "ready" || !payload.cache?.capturedAt
+      if (!payload?.ok || !snapshotDisplay(payload).usable || !payload.cache?.capturedAt
         || !payload.directory?.scopes?.some(item => item.enabled && item.name === payload.scope)
         || (scope || payload.directory.defaultScope) !== payload.scope) return null;
       return render(template,payload);

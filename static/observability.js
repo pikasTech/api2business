@@ -159,6 +159,8 @@ const pageNames = {
 }
 const viewNames = { desktop: '桌面', compact: '窄窗口', mobile: '手机' }
 const perfFields = {
+  headerMs: '导航至文档首字节', documentDownloadMs: '文档下载', documentMs: '文档接收完成',
+  cardsBeforeEndMs: '数字早于文档结束', leftMs: '离开时间', assetRetryMs: '入口加载失败', assetRecoveryMs: '备用脚本恢复耗时',
   htmlReadMs: '文档内读取数据', htmlRenderMs: '服务端生成摘要', afterDocumentMs: '文档接收后至可见',
   htmlSkipMs: '未命中当日摘要', htmlTimeoutMs: '摘要等候超时', htmlErrorMs: '摘要生成失败',
   documentTransferBytes: '文档传输量', documentDecodedBytes: '文档解压后大小', scriptCount: '主模块启动前脚本数',
@@ -179,25 +181,35 @@ const metricValue = (value, key) => value == null ? '—' : key === 'cls' ? numb
     : key === 'scriptCount' ? number(value, 1)
     : key?.endsWith('Bytes') ? number(value / 1024, 1) + ' KiB'
     : value < 1000 ? number(value, 0) + ' ms' : number(value/1000,2) + ' 秒'
-function perfDetails(row) {
-  const values = Object.entries(perfFields).filter(([key]) => row.timings[key]).map(([key,title]) => {
-    const field = row.timings[key]
+function timingTable(timings, heading) {
+  const values = Object.entries(perfFields).filter(([key]) => timings?.[key]).map(([key,title]) => {
+    const field = timings[key]
     return '<tr><th scope="row">' + title + '</th><td>' + field.count + '</td><td>' + metricValue(field.p50,key) + '</td><td>' + (field.count > 1 ? metricValue(field.p95,key) : '—') + '</td></tr>'
   }).join('')
+  if (!values) return ''
+  return `<table><caption>${heading}</caption><thead><tr><th>指标</th><th>样本</th><th>本次 / P50</th><th>P95</th></tr></thead><tbody>${values}</tbody></table>`
+}
+function perfDetails(row) {
+  const success = { ...row.timings }
+  delete success.errorMs
   return `
     <p class="section-state">版本 ${escape(row.revision)} · ${time(row.latest)} · 成功 ${row.ready} · 失败 ${row.errors} · 提前离开 ${row.abandoned} · 脚本错误 ${row.scriptErrors}</p>
     <p class="section-state">首屏读取异常访问数 · 网络 ${row.networkErrors ?? 0} · 超时 ${row.readTimeouts ?? 0} · HTTP ${row.httpErrors ?? 0} · 响应异常 ${row.responseErrors ?? 0}</p>
     <p class="section-state">随文档返回 ${row.prefilled ?? 0} · 内存命中 ${row.memory} · 持久缓存或快照命中 ${row.hits} · 缓存缺失 ${row.misses} · 网络重试 ${row.retried ?? 0} 次访问</p>
-    <table><thead><tr><th>指标</th><th>样本</th><th>本次 / P50</th><th>P95</th></tr></thead><tbody>${values}</tbody></table>
+    <p class="section-state">入口脚本重试 ${row.assetRetries ?? 0} · 成功恢复 ${row.assetsRecovered ?? 0} · 样式重试 ${row.styleRetries ?? 0} · 样式失败 ${row.styleErrors ?? 0}${row.page === 'upstream-scheduling-v2' ? ' · 沿用上次快照 ' + (row.previousSnapshots ?? 0) : ''}</p>
+    ${timingTable(success,'首屏成功')}
+    ${timingTable(row.failureTimings,'首屏失败')}
+    ${timingTable(row.exitTimings,'提前离开')}
   `
 }
 
 function renderPerformance() {
   if (!perfData) return
   const screen = selectBox('perf-width').value
+  const page = selectBox('perf-page').value
   const revision = selectBox('perf-revision').value
   const metric = selectBox('perf-metric').value
-  const rows = perfData.rows.filter(row => row.source === perfSource && (!screen || row.viewport === screen)
+  const rows = perfData.rows.filter(row => row.source === perfSource && (!screen || row.viewport === screen) && (!page || row.page === page)
     && (!revision || row.revision === revision) && (metric === 'firstViewMs' || row.timings[metric]))
     .sort((a,b) => (b.timings[metric]?.p95 ?? 0) - (a.timings[metric]?.p95 ?? 0))
   const sum = key => rows.reduce((total,row) => total + row[key],0)
@@ -239,10 +251,13 @@ async function loadPerformance() {
   try {
     const first = !perfData
     perfData = await requestJson('/api/observability/web-performance')
+    if (first) selectBox('perf-page').replaceChildren(new Option('全部页面',''),
+      ...Object.entries(pageNames).map(([key,title])=>new Option(title,key)))
     const select = selectBox('perf-revision')
     const previous = select.value
     const revisions = [...new Set(perfData.rows.slice().sort((a,b) => Date.parse(b.latest) - Date.parse(a.latest)).map(row => row.revision))]
-    select.replaceChildren(new Option('全部版本',''), ...revisions.map(value => new Option(value,value)))
+    select.replaceChildren(new Option('全部版本',''), ...revisions.map(value =>
+      new Option(value === document.body.dataset.build ? '当前 · ' + value : value,value)))
     if (revisions.includes(previous)) select.value = previous
     if (first && !perfData.rows.some(row => row.source === 'browser') && perfData.rows.some(row => row.source === 'probe')) {
       selectSource('probe')
@@ -266,6 +281,7 @@ perfPanel.addEventListener('toggle', () => { if (perfPanel.open && !perfData) vo
 $('perf-browser').onclick = () => selectSource('browser')
 $('perf-probe').onclick = () => selectSource('probe')
 selectBox('perf-width').onchange = renderPerformance
+selectBox('perf-page').onchange = renderPerformance
 selectBox('perf-metric').onchange = renderPerformance
 selectBox('perf-revision').onchange = renderPerformance
 button('perf-reload').onclick = loadPerformance
