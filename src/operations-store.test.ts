@@ -55,6 +55,8 @@ test("history pages limit rows before decoding evidence and retain independent t
   const store = new OperationsStore("postgres://unused", (() => sql) as never);
   await store.idleProbeHistoryPage(10, 20, "codex");
   await store.modelSyncHistoryPage(10, 20, "codex");
+  expect(calls).toHaveLength(2);
+  expect(calls[1]!.indexOf("LIMIT")).toBeLessThan(calls[1]!.indexOf("LEFT JOIN api2business_upstream_model_sync_accounts"));
   for (const query of calls) {
     expect(query).toContain("WITH page AS MATERIALIZED");
     expect(query.indexOf("LIMIT")).toBeLessThan(query.indexOf("AS total_count"));

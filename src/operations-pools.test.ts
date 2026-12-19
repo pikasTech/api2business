@@ -41,7 +41,8 @@ test.skipIf(!process.env.TEST_OPERATIONS_POOL)("rate reads, rolled back business
       }
       clients.add(store["pools"].get("rates"));
       clients.add(store["pools"].get("mutations"));
-      expect(clients.size).toBe(4);
+      clients.add(store["pools"].get("observations"));
+      expect(clients.size).toBe(5);
       const [amounts] = await main`SELECT
         (SELECT COUNT(*)::int FROM api2business_http_observations WHERE instance_id=${instance}) AS http,
         (SELECT COUNT(*)::int FROM api2business_web_observations WHERE revision=${revision}) AS web,
@@ -50,9 +51,40 @@ test.skipIf(!process.env.TEST_OPERATIONS_POOL)("rate reads, rolled back business
       expect(amounts).toEqual({http:120,web:120,business:0,readonly:"off"});
       const [roles] = await main`SELECT COUNT(DISTINCT application_name)::int AS active FROM pg_stat_activity
         WHERE datname=current_database() AND application_name IN
-        ('api2business-operations-main','api2business-operations-mutations','api2business-operations-rates')`;
-      expect(roles.active).toBe(3);
+        ('api2business-operations-main','api2business-operations-mutations','api2business-operations-rates',
+         'api2business-operations-observations')`;
+      expect(roles.active).toBe(4);
       expect(store.connectionStatus().connectionRecycles).toBe(0);
     } finally { await store.close(); }
   }
 }, 45000);
+
+test.skipIf(!process.env.TEST_OPERATIONS_POOL)("monitoring continues while all business connections are held and then replaced", async () => {
+  const url=process.env.API2BUSINESS_DATABASE_URL;
+  if (!url?.includes("@127.0.0.1:")) throw Error("use isolated PostgreSQL");
+  const store=new OperationsStore(url);
+  const instance=crypto.randomUUID();
+  const start=new Date().toISOString();
+  const main=store["sql"];
+  const held: Awaited<ReturnType<typeof main.reserve>>[] = [];
+  try {
+    await store.migrate();
+    for(let i=0;i<3;i++) held.push(await main.reserve());
+    await store.observeInstance(instance,start,0,7,[]);
+    const telemetry=store["pools"].get("observations");
+    await store.observeHttp(start,instance,"/api/ranking",200,14);
+    for(const connection of held.splice(0)) connection.release();
+    await store["pools"].recycle("main",0,1);
+    expect(store["sql"]).not.toBe(main);
+    expect(store["pools"].get("observations")).toBe(telemetry);
+    await store.observeInstance(instance,start,1,7,[start]);
+    const [row]=await store["sql"]`SELECT failed_writes,failed_write_times,
+       (SELECT count(*)::int FROM api2business_http_observations WHERE instance_id=${instance}) AS http
+       FROM api2business_observer_instances WHERE instance_id=${instance}`;
+    expect(row).toEqual({http:1,failed_writes:1,failed_write_times:[start]});
+    expect(store.connectionStatus()).toMatchObject({generation:1,observationGeneration:0,rateGeneration:0});
+  } finally {
+    for(const connection of held) connection.release();
+    await store.close();
+  }
+}, 30000);
