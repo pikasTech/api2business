@@ -192,3 +192,87 @@ test('first scheduling visit overlaps scope and snapshot without showing an unve
   expect(renders).toEqual(['codex'])
   expect(calls).toHaveLength(2)
 })
+
+async function editingView(amount: string) {
+  const env = harness()
+  const $ = env.$
+  const dialog = $('#upstream-edit-dialog')
+  dialog.open = true
+  dialog.close = () => { dialog.open = false }
+  $('#upstream-edit-rate').value = '0.1'
+  $('#upstream-edit-suffix').value = 'first'
+  $('#upstream-edit-recharge').value = amount
+  const source = await Bun.file(new URL('ledger-pages.js', import.meta.url)).text()
+  const jobs = source.slice(source.indexOf('  const jobView ='), source.indexOf('  await Promise.all([load(), initialSummary'))
+  const writes: any[] = []
+  let finish!: () => void
+  const patch = new Promise<void>(resolve => { finish = resolve })
+  const scope = {
+    ...env, editDialog: dialog, editView: {id: 11, rechargeKey:'first-payment'}, editing:new Set(),
+    resetJobLog:noop, appendJobLog:noop, jobStatusLogger:()=>noop,
+    load:noop, loadQuotaSummary:noop, upstreamOperationId:(key:string) => key,
+    requestJson:async (url:string, init:any) => {
+      writes.push({url, key:init.headers['Idempotency-Key'], payload:JSON.parse(init.body)})
+      return {workflowId:init.method}
+    },
+    waitUpstreamJob:async (workflow:string) => {
+      if (workflow === 'PATCH') await patch
+      return {account:{}, accounting:{amountCny:Number(amount)}}
+    },
+  }
+  runInNewContext(jobs, scope)
+  const submit = () => $('#upstream-edit-form').onsubmit({preventDefault:noop})
+  const pending = submit()
+  return { $, dialog, scope, submit, pending, finish, writes }
+}
+
+test('reusing the upstream dialog cannot redirect or resize a pending recharge or replace the new draft', async () => {
+  const { $, dialog, scope, submit, pending, finish, writes } = await editingView('50')
+  await submit()
+  expect(writes).toHaveLength(1)
+  scope.editView = {id:22, rechargeKey:'second-payment'}
+  $('#upstream-edit-recharge').value = '100'
+  $('#upstream-edit-state').textContent = '正在编辑账号 22'
+  finish()
+  await pending
+  expect(writes).toHaveLength(2)
+  expect(writes[1]).toEqual({url:'/api/upstreams/11/recharge',key:'first-payment',payload:{amountCny:50}})
+  expect(dialog.open).toBeTrue()
+  expect($('#upstream-edit-state').textContent).toBe('正在编辑账号 22')
+  expect($('#upstream-edit-recharge').value).toBe('100')
+  expect($('#upstream-job-feedback').textContent).toContain('#11')
+})
+
+test('an amount entered after the save stays in the dialog and does not trigger a new purchase', async () => {
+  const { $, dialog, pending, finish, writes } = await editingView('')
+  $('#upstream-edit-recharge').value = '150'
+  finish()
+  await pending
+  expect(writes).toHaveLength(1)
+  expect(dialog.open).toBeTrue()
+  expect($('#upstream-edit-recharge').value).toBe('150')
+  expect($('#upstream-edit-state').textContent).toContain('尚未提交')
+})
+
+test('new edits during creation stay visible alongside the completed job in the same dialog', async () => {
+  const env = harness()
+  const $ = env.$
+  const source = await Bun.file(new URL('ledger-pages.js', import.meta.url)).text()
+  const jobs = source.slice(source.indexOf('  const jobView ='), source.indexOf('  await Promise.all([load(), initialSummary'))
+  const state = {
+    ...env, createDialog:{open:true,close:()=>{throw new Error('draft closed')}}, createChanges:0, createOperationId:'first',
+    document:{querySelectorAll:()=>[{value:'2'}]}, jobStatusLogger:()=>noop, appendJobLog:noop, load:noop, loadQuotaSummary:noop,
+    requestJson:async()=>({workflowId:'created'}), waitUpstreamJob:async()=>({account:{id:47}}),
+  }
+  $('#upstream-create-recharge').value = ''
+  runInNewContext(jobs,state)
+  const pending = $('#upstream-create-form').onsubmit({preventDefault:noop})
+  state.createChanges++
+  $('#upstream-create-api-key').value = 'next-draft'
+  await pending
+  expect($('#upstream-create-state').textContent).toContain('#47')
+  expect($('#upstream-create-state').textContent).toContain('尚未提交')
+  expect($('#upstream-create-api-key').value).toBe('next-draft')
+  expect($('#upstream-create-submit').disabled).toBeFalse()
+  expect(state.createOperationId).toBeNull()
+})

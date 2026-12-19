@@ -907,7 +907,10 @@ export async function upstreamsPage() {
   let lastUpstreamData = null
   const upstreamUsageById = new Map()
   let createOperationId = null
-  let editRechargeOperationId = null
+  let editView = null
+  let createChanges = 0
+  const editing = new Set()
+  $('#upstream-create-form').addEventListener('input', () => { createChanges++ })
   let upstreamGroupOptions = []
   let quotaRefreshTimer = null
   let quotaRefreshCountdownTimer = null
@@ -971,9 +974,12 @@ export async function upstreamsPage() {
       valueFormatter: (value) => `¥${number(value, 4)}`, unit: '人民币 / API 美元', ariaLabel: '上游当前采样与一小时滚动实时成本',
     })
   }
+  let summaryGeneration = 0
   const loadQuotaSummary = async () => {
+    const generation = ++summaryGeneration
     try {
       const summary = await requestJson('/api/upstreams/quota-summary')
+      if (generation !== summaryGeneration) return
       const points = Array.isArray(summary.history) ? summary.history : []
       const total = Number(summary.totalRemainingCny), schedulable = Number(summary.schedulableRemainingCny)
       const known = summary.totalRemainingCny != null && Number.isFinite(total)
@@ -982,7 +988,7 @@ export async function upstreamsPage() {
       $('#quota-consumed').textContent = summary.consumedCny == null ? '暂不可计算' : cny(summary.consumedCny)
       $('#quota-output').textContent = summary.apiAmountUsd == null ? '暂不可计算' : usdText(summary.apiAmountUsd, 3)
       const rollingCost = finiteChartValue(summary.realtimeCostCnyPerApiUsd)
-      $('#quota-realtime-cost').textContent = rollingCost === null ? '暂不可计算' : `¥${number(rollingCost, 4)}/刀`
+      $('#quota-realtime-cost').textContent = rollingCost === null ? '暂不可计算' : `¥${number(rollingCost, 4)}/API 美元`
       const hours = summary.estimatedAvailableHours == null ? null : Number(summary.estimatedAvailableHours)
       $('#quota-estimated-hours').textContent = hours !== null && Number.isFinite(hours) ? (hours >= 24 ? `${number(hours / 24, 1)} 天` : `${number(hours, 1)} 小时`) : '暂不可估算'
       const latestPoint = points.at(-1) ?? {}
@@ -991,7 +997,7 @@ export async function upstreamsPage() {
       const sampleCost = finiteChartValue(summary.sampleRealtimeCostCnyPerApiUsd)
       $('#quota-sample-speed').textContent = sampleSpeed === null ? '暂不可计算' : usdText(sampleSpeed, 2)
       $('#quota-rolling-speed').textContent = rollingSpeed === null ? '暂不可计算' : usdText(rollingSpeed, 2)
-      $('#quota-sample-cost').textContent = sampleCost === null ? '暂不可计算' : `¥${number(sampleCost, 4)}/刀`
+      $('#quota-sample-cost').textContent = sampleCost === null ? '暂不可计算' : `¥${number(sampleCost, 4)}/API 美元`
       const walletDistribution = Array.isArray(summary.walletDistribution) ? summary.walletDistribution : []
       renderDonut({
         ring: $('#quota-ring'), detail: $('#quota-ring-detail'), items: walletDistribution,
@@ -999,9 +1005,11 @@ export async function upstreamsPage() {
         itemLabel: (item) => item.wallet,
         itemDetail: (item) => `${percent(item.ratio)} · ${cny(item.remainingCny)}${item.remainingUsd == null ? '' : ` · $${balanceNumber(item.remainingUsd, 2)}`}${item.schedulable ? '' : ' · 不可调度'}`,
       })
-      $('#quota-monitor-state').textContent = `${summary.sampledAt ? time(summary.sampledAt) : '尚无采样'} · ${number(summary.knownWallets)} 个已知 wallet${summary.warning ? ` · ${summary.warning}` : ''}`
+      $('#quota-monitor-state').textContent = `${summary.sampledAt ? time(summary.sampledAt) : '尚无采样'} · ${number(summary.knownWallets)} 个钱包余额已知${summary.warning ? ` · ${String(summary.warning).replaceAll('个 wallet ', '个钱包')}` : ''}`
       renderQuotaCharts(points)
-    } catch (error) { $('#quota-monitor-state').textContent = `额度摘要读取失败：${error instanceof Error ? error.message : String(error)}` }
+    } catch (error) {
+      if (generation === summaryGeneration) $('#quota-monitor-state').textContent = `额度摘要读取失败：${error instanceof Error ? error.message : String(error)}`
+    }
   }
   const queryUsage = async (accountIds, onStatus = () => {}) => {
     const submitted = await requestJson('/api/upstreams/usage', {
@@ -1030,19 +1038,22 @@ export async function upstreamsPage() {
     const labels = { running: 'worker 正在执行运行面操作', completed: '作业完成，正在校验终态', failed: '作业执行失败', cancelled: '作业已取消', terminated: '作业已终止', timed_out: '作业执行超时' }
     appendJobLog(scope, 'workflow', labels[state] ?? `状态更新：${state}`, state === 'completed' ? 'done' : state === 'running' ? 'running' : 'failed')
   }
-  const initialSummary = loadQuotaSummary()
-  try {
-    const options = await requestJson('/api/upstreams/options')
-    upstreamGroupOptions = Array.isArray(options.groups) ? options.groups : []
-    applyUpstreamValuationPolicy(options.valuation)
-    const defaults = options.defaults ?? {}
-    $('#upstream-create-priority').value = String(defaults.priority ?? 1)
-    $('#upstream-create-capacity').value = String(defaults.capacity ?? 16)
-    const defaultGroupIds = Array.isArray(defaults.groupIds) ? defaults.groupIds.map(Number) : [2, 3]
-    $('#upstream-create-groups').innerHTML = upstreamGroupOptions.map((group) => `<label><input type="checkbox" value="${escapeHtml(group.id)}" ${defaultGroupIds.includes(Number(group.id)) ? 'checked' : ''}/><span>${escapeHtml(group.name)} <b>#${escapeHtml(group.id)}</b></span></label>`).join('')
-  } catch (error) {
-    $('#upstream-create-groups').innerHTML = `<span class="upstream-group-loading">号池选项读取失败：${escapeHtml(error instanceof Error ? error.message : String(error))}</span>`
+  const loadOptions = async () => {
+    try {
+      const options = await requestJson('/api/upstreams/options')
+      upstreamGroupOptions = Array.isArray(options.groups) ? options.groups : []
+      applyUpstreamValuationPolicy(options.valuation)
+      const defaults = options.defaults ?? {}
+      $('#upstream-create-priority').value = String(defaults.priority ?? 1)
+      $('#upstream-create-capacity').value = String(defaults.capacity ?? 16)
+      const defaultGroupIds = Array.isArray(defaults.groupIds) ? defaults.groupIds.map(Number) : [2, 3]
+      $('#upstream-create-groups').innerHTML = upstreamGroupOptions.map((group) => `<label><input type="checkbox" value="${escapeHtml(group.id)}" ${defaultGroupIds.includes(Number(group.id)) ? 'checked' : ''}/><span>${escapeHtml(group.name)} <b>#${escapeHtml(group.id)}</b></span></label>`).join('')
+    } catch (error) {
+      $('#upstream-create-groups').innerHTML = `<span class="upstream-group-loading">号池选项读取失败：${escapeHtml(error instanceof Error ? error.message : String(error))}</span>`
+    }
   }
+  const initialSummary = loadQuotaSummary()
+  const initialOptions = loadOptions()
   const render = (data) => {
     const rows = Array.isArray(data.accounts) ? data.accounts : []
     lastUpstreamRows = rows
@@ -1084,7 +1095,9 @@ export async function upstreamsPage() {
     try {
       const query = new URLSearchParams({ page: String(upstreamPage) })
       if (upstreamSearch) query.set('search', upstreamSearch)
-      const data = await requestJson(`/api/upstreams?${query}`)
+      // Request the directory alongside the options. Apply the valuation policy
+      // before rendering any cached balance, even if the directory arrives first.
+      const [data] = await Promise.all([requestJson(`/api/upstreams?${query}`), initialOptions])
       if (generation !== listGeneration) return
       upstreamPage = Number(data.page ?? upstreamPage)
       render(data)
@@ -1112,7 +1125,8 @@ export async function upstreamsPage() {
   }
   const openEdit = (row) => {
     activeUpstream = row
-    editRechargeOperationId = upstreamOperationId(`upstream-recharge-${row.id}`)
+    editView = { id: Number(row.id), rechargeKey: upstreamOperationId(`upstream-recharge-${row.id}`) }
+    $('#upstream-edit-submit').disabled = editing.has(editView.id)
     $('#upstream-edit-id').textContent = `#${row.id}`
     $('#upstream-edit-summary').textContent = `${displayAccountName(row.name, row.baseUrl)} · ${row.status === 'active' && row.schedulable ? '当前可调度' : '当前不可调度'} · 已充值 ${cny(row.rechargeCny)}`
     $('#upstream-edit-base-url').textContent = row.baseUrl
@@ -1120,7 +1134,7 @@ export async function upstreamsPage() {
     $('#upstream-edit-suffix').value = row.suffix ?? ''
     $('#upstream-edit-rate').value = row.rateCnyPerApiUsd ?? ''
     $('#upstream-edit-recharge').value = ''
-    $('#upstream-edit-state').textContent = ''
+    $('#upstream-edit-state').textContent = editing.has(editView.id) ? '此账号正在保存，完成后请核对结果。' : ''
     $('#upstream-edit-state').removeAttribute('data-state')
     resetJobLog('edit')
     const usageResult = upstreamUsageById.get(Number(row.id))
@@ -1160,14 +1174,16 @@ export async function upstreamsPage() {
     if (!activeUpstream) return
     const button = $('#upstream-edit-usage')
     button.disabled = true
+    const requestedAccount = activeUpstream
     $('#upstream-edit-usage-result').innerHTML = '<p class="empty">正在查询…</p>'
     try {
-      const result = await queryUsage([Number(activeUpstream.id)])
+      const result = await queryUsage([Number(requestedAccount.id)])
       for (const item of result.results ?? []) upstreamUsageById.set(Number(item.accountId), item)
       if (lastUpstreamData) render(lastUpstreamData)
+      if (activeUpstream !== requestedAccount) return
       $('#upstream-edit-usage-result').innerHTML = result.results?.length ? upstreamUsageMarkup(result.results[0], activeUpstream.rateCnyPerApiUsd) : '<p class="empty">未找到可查询账号</p>'
     } catch (error) {
-      $('#upstream-edit-usage-result').innerHTML = `<p class="empty">${escapeHtml(error instanceof Error ? error.message : String(error))}</p>`
+      if (activeUpstream === requestedAccount) $('#upstream-edit-usage-result').innerHTML = `<p class="empty">${escapeHtml(error instanceof Error ? error.message : String(error))}</p>`
     } finally { button.disabled = false }
   })
   const quotaRefreshInterval = $('#upstream-quota-refresh-interval')
@@ -1209,11 +1225,14 @@ export async function upstreamsPage() {
     if (dataRow) openEdit(dataRow)
   })
   $('#upstream-body').addEventListener('keydown', (event) => {
+    if (event.target.closest('a')) return
     if (event.key !== 'Enter' && event.key !== ' ') return
     event.preventDefault()
     event.target.click()
   })
-  $('#upstream-create').addEventListener('click', () => {
+  $('#upstream-create').addEventListener('click', async () => {
+    await initialOptions
+    if (createDialog.open) return
     $('#upstream-create-state').textContent = '创建时将自动配置号池、直连（无账号级 Proxy）、切号模板，以及账号专属私有探活分组和 API Key。'
     $('#upstream-create-state').removeAttribute('data-state')
     createOperationId = upstreamOperationId('upstream-create')
@@ -1221,17 +1240,49 @@ export async function upstreamsPage() {
     createDialog.showModal()
   })
   createDialog.addEventListener('close', () => {
+    if (createDialog.open) return
     $('#upstream-create-api-key').value = ''
     createOperationId = null
   })
+  // The dialog may have been closed or reused before a workflow replies.
+  // Keep the result visible without overwriting the next account or draft.
+  const jobView = (scope, isCurrent) => {
+    const log = (stage, message, state) => {
+      if (isCurrent()) appendJobLog(scope, stage, message, state)
+    }
+    const progress = jobStatusLogger(scope)
+    let outcome = ''
+    return {
+      log,
+      get outcome() { return outcome },
+      accepted(workflowId) {
+        if (isCurrent()) $(`#upstream-${scope}-job`).textContent = `JOB ${workflowId}`
+        log('accepted', `已受理作业 ${workflowId}`)
+      },
+      report: status => { if (isCurrent()) progress(status) },
+      finish(message, failed = false) {
+        outcome = message
+        const node = isCurrent() ? $(`#upstream-${scope}-state`) : $('#upstream-job-feedback')
+        node.textContent = message
+        node.dataset.state = failed ? 'error' : 'success'
+        log(failed ? 'failed' : 'done', message, failed ? 'failed' : 'done')
+      },
+    }
+  }
   $('#upstream-create-form').addEventListener('submit', async (event) => {
     event.preventDefault()
     const button = $('#upstream-create-submit')
+    if (button.disabled) return
+    const operation = createOperationId ?? (createOperationId = upstreamOperationId('upstream-create'))
+    const revision = createChanges
+    const owned = () => createDialog.open && createOperationId === operation
+    const current = () => owned() && revision === createChanges
+    const view = jobView('create', owned)
     button.disabled = true
-    $('#upstream-create-state').textContent = '作业已提交，Temporal worker 正在创建并绑定分组，API key 不会回显…'
-    appendJobLog('create', 'request', '正在提交创建请求，API key 不会写入日志')
+    $('#upstream-create-state').removeAttribute('data-state')
+    $('#upstream-create-state').textContent = '正在提交创建请求，API Key 不会回显…'
+    view.log('request', '正在提交创建请求，API Key 不会写入日志')
     try {
-      const operation = createOperationId ?? (createOperationId = upstreamOperationId('upstream-create'))
       const rechargeValue = $('#upstream-create-recharge').value.trim()
       const groupIds = [...document.querySelectorAll('#upstream-create-groups input:checked')].map((input) => Number(input.value))
       if (groupIds.length === 0) throw new Error('至少选择一个号池')
@@ -1250,68 +1301,82 @@ export async function upstreamsPage() {
           operationId: operation,
         }),
       }, 20000)
-      $('#upstream-create-job').textContent = `JOB ${submitted.workflowId}`
-      appendJobLog('create', 'accepted', `Temporal 已接受作业 ${submitted.workflowId}`)
-      const result = await waitUpstreamJob(submitted.workflowId, jobStatusLogger('create'))
-      appendJobLog('create', 'verify', `运行面回读账号 #${result.account?.id ?? '—'}，费率 ${result.account?.rateCnyPerApiUsd ?? '—'}`, 'done')
-      if (result.accounting?.mutation) appendJobLog('create', 'accounting', `人民币采购成本已记账 ${cny(result.accounting.amountCny)}`, 'done')
-      appendJobLog('create', 'done', '创建、分组绑定和终态校验完成', 'done')
-      $('#upstream-create-state').textContent = `创建成功：账号 #${result.account?.id ?? '—'}${result.accounting?.mutation ? `，已记账 ${cny(result.accounting.amountCny)}` : ''}`
-      $('#upstream-create-state').dataset.state = 'success'
-      $('#upstream-create-api-key').value = ''
-      createOperationId = null
+      view.accepted(submitted.workflowId)
+      const result = await waitUpstreamJob(submitted.workflowId, view.report)
+      view.log('verify', `已核对账号 #${result.account?.id ?? '—'}，费率 ${result.account?.rateCnyPerApiUsd ?? '—'}`, 'done')
+      view.finish(`创建成功，账号 #${result.account?.id ?? '—'}${result.accounting?.mutation ? `，已记账 ${cny(result.accounting.amountCny)}` : ''}`)
+      if (current()) $('#upstream-create-api-key').value = ''
       await Promise.all([load(), loadQuotaSummary()])
-      setTimeout(() => { if (createDialog.open) createDialog.close() }, 350)
+      if (current()) createDialog.close()
+      else if (owned()) $('#upstream-create-state').textContent = view.outcome + '。已保留后续修改，尚未提交。'
+      if (createOperationId === operation) createOperationId = null
     } catch (error) {
-      $('#upstream-create-state').textContent = error instanceof Error ? error.message : String(error)
-      $('#upstream-create-state').dataset.state = 'error'
-      appendJobLog('create', 'failed', error instanceof Error ? error.message : String(error), 'failed')
+      view.finish('创建上游失败，' + (error instanceof Error ? error.message : String(error)), true)
     } finally { button.disabled = false }
   })
   $('#upstream-edit-form').addEventListener('submit', async (event) => {
     event.preventDefault()
-    if (!activeUpstream) return
+    const viewAtSubmit = editView
+    if (!viewAtSubmit || editing.has(viewAtSubmit.id)) return
+    const { id, rechargeKey } = viewAtSubmit
+    const suffix = $('#upstream-edit-suffix').value
+    const rate = $('#upstream-edit-rate').value
+    const amount = $('#upstream-edit-recharge').value.trim()
+    const current = () => editDialog.open && editView === viewAtSubmit
+    const unchanged = () => current() && suffix === $('#upstream-edit-suffix').value
+      && rate === $('#upstream-edit-rate').value && amount === $('#upstream-edit-recharge').value.trim()
+    const view = jobView('edit', current)
     const button = $('#upstream-edit-submit')
+    editing.add(id)
     button.disabled = true
     $('#upstream-edit-state').textContent = '正在保存调整…'
     $('#upstream-edit-state').removeAttribute('data-state')
     resetJobLog('edit')
-    appendJobLog('edit', 'request', `正在提交账号 #${activeUpstream.id} 调整`)
+    view.log('request', `正在提交账号 #${id} 调整`)
+    let saved = false
     try {
-      const id = Number(activeUpstream.id)
       const submittedUpdate = await requestJson(`/api/upstreams/${id}`, {
         method: 'PATCH',
         headers: { 'Idempotency-Key': upstreamOperationId(`upstream-update-${id}`) },
-        body: JSON.stringify({ suffix: $('#upstream-edit-suffix').value, rateCnyPerApiUsd: Number($('#upstream-edit-rate').value) }),
+        body: JSON.stringify({ suffix, rateCnyPerApiUsd: Number(rate) }),
       })
-      $('#upstream-edit-job').textContent = `JOB ${submittedUpdate.workflowId}`
-      appendJobLog('edit', 'accepted', `Temporal 已接受调整作业 ${submittedUpdate.workflowId}`)
-      const updated = await waitUpstreamJob(submittedUpdate.workflowId, jobStatusLogger('edit'))
-      appendJobLog('edit', 'verify', `运行面回读费率 ${updated.account?.rateCnyPerApiUsd ?? '—'}，后缀 ${updated.account?.suffix ?? '—'}`, 'done')
-      const rechargeValue = $('#upstream-edit-recharge').value.trim()
+      view.accepted(submittedUpdate.workflowId)
+      const updated = await waitUpstreamJob(submittedUpdate.workflowId, view.report)
+      saved = true
+      view.log('verify', `已核对费率 ${updated.account?.rateCnyPerApiUsd ?? '—'}，后缀 ${updated.account?.suffix ?? '—'}`, 'done')
       let recharge = null
-      if (rechargeValue) {
+      if (amount) {
         const submittedRecharge = await requestJson(`/api/upstreams/${id}/recharge`, {
           method: 'POST',
-          headers: { 'Idempotency-Key': editRechargeOperationId ?? upstreamOperationId(`upstream-recharge-${id}`) },
-          body: JSON.stringify({ amountCny: Number(rechargeValue) }),
+          headers: { 'Idempotency-Key': rechargeKey },
+          body: JSON.stringify({ amountCny: Number(amount) }),
         }, 20000)
-        recharge = await waitUpstreamJob(submittedRecharge.workflowId)
-        appendJobLog('edit', 'accounting', `追加充值已记账 ${cny(recharge.accounting?.amountCny ?? recharge.amountCny)}`, 'done')
+        view.accepted(submittedRecharge.workflowId)
+        recharge = await waitUpstreamJob(submittedRecharge.workflowId, view.report)
+        view.log('accounting', `追加充值已记账 ${cny(recharge.accounting?.amountCny ?? recharge.amountCny)}`, 'done')
       }
-      appendJobLog('edit', 'done', '调整和终态校验完成', 'done')
-      $('#upstream-edit-state').textContent = recharge?.recovered ? '调整与充值完成，已恢复调度。' : '调整完成。'
-      $('#upstream-edit-state').dataset.state = 'success'
-      editRechargeOperationId = null
+      const result = `账号 #${id} 已保存${amount ? '并完成充值' : ''}${recharge?.recovered ? '，已恢复调度' : ''}`
+      view.finish(result)
       await Promise.all([load(), loadQuotaSummary()])
-      setTimeout(() => { if (editDialog.open) editDialog.close() }, 350)
+      if (unchanged()) editDialog.close()
+      else if (current()) {
+        if (amount === $('#upstream-edit-recharge').value.trim()) $('#upstream-edit-recharge').value = ''
+        viewAtSubmit.rechargeKey = upstreamOperationId(`upstream-recharge-${id}`)
+        $('#upstream-edit-state').textContent = result + '。已保留后续修改，尚未提交。'
+      }
     } catch (error) {
-      $('#upstream-edit-state').textContent = error instanceof Error ? error.message : String(error)
-      $('#upstream-edit-state').dataset.state = 'error'
-      appendJobLog('edit', 'failed', error instanceof Error ? error.message : String(error), 'failed')
-    } finally { button.disabled = false }
+      const stage = saved ? '调整已保存，充值结果请核对' : '保存调整未完成'
+      view.finish(`账号 #${id} ${stage}，${error instanceof Error ? error.message : String(error)}`, true)
+      if (saved) await load()
+    } finally {
+      editing.delete(id)
+      if (editView?.id === id) {
+        button.disabled = false
+        if (!current() && editDialog.open) $('#upstream-edit-state').textContent = view.outcome
+      }
+    }
   })
-  await Promise.all([load(), initialSummary])
+  await Promise.all([load(), initialSummary, initialOptions])
   if (new URLSearchParams(location.search).get('action') === 'create') {
     $('#upstream-create').click()
   }

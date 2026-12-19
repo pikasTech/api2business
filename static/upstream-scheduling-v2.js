@@ -172,7 +172,7 @@ function renderQuota(summary = {}, accounts = [], usage = []) {
   $('#v2-quota-sample-cost').textContent = costText(summary.sampleRealtimeCostCnyPerApiUsd)
   const wallets = Array.isArray(summary.walletDistribution) ? summary.walletDistribution : []
   renderDonut({ ring: $('#v2-quota-ring'), detail: $('#v2-quota-ring-detail'), items: wallets, center: summary.totalRemainingCny == null ? '—' : cny(summary.totalRemainingCny), centerLabel: '总余额', emptyDetail: '暂无可用余额明细', itemLabel: (item) => item.wallet, itemDetail: (item) => `${percent(item.ratio)} · ${cny(item.remainingCny)}${item.schedulable ? '' : ' · 不可调度'}` })
-  $('#v2-quota-monitor-state').textContent = `${scopeLabel(state.activeScope)} · ${time(summary.sampledAt)} · ${number(summary.knownWallets)} 个钱包${summary.warning ? ` · ${summary.warning}` : ''}`
+  $('#v2-quota-monitor-state').textContent = `${scopeLabel(state.activeScope)} · ${time(summary.sampledAt)} · ${number(summary.knownWallets)} 个钱包余额已知${summary.warning ? ` · ${String(summary.warning).replaceAll('个 wallet ', '个钱包')}` : ''}`
   const quality = buildSupplierQualityAssets({ walletDistribution: wallets, scoreRows: accounts, upstreamAccounts: usage, consumedCny: summary.consumedCny, burnWindowHours: summary.burnWindowHours })
   renderDonut({ ring: $('#v2-supplier-quality-ring'), detail: $('#v2-supplier-quality-detail'), items: quality.qualityBands, center: cny(quality.goodBalanceCny), centerLabel: quality.goodBalanceRatio == null ? '优质余额' : `优质 ${percent(quality.goodBalanceRatio)}`, emptyDetail: '暂无可计算的供应商余额', itemColor: (item) => ({ good: 'var(--signal)', mid: 'var(--warning)', risk: 'var(--line)' })[item.band], itemLabel: (item) => ({ good: '优质', mid: '一般', risk: '不良' })[item.band], itemDetail: (item) => `${cny(item.remainingCny)} · ${percent(item.ratio)} · ${number(item.supplierCount)} 个供应商` })
   $('#v2-quota-quality-estimated-hours').textContent = availabilityDuration(quality.estimatedGoodAvailableHours)
@@ -429,7 +429,8 @@ function renderSnapshot(data) {
   const unavailableCount = (quotaCoverage.unavailableAccountIds ?? []).length
   const missingCount = (quotaCoverage.missingAccountIds ?? []).length
   $('#v2-snapshot-time').textContent = time(data.data?.refreshedAt)
-  $('#v2-snapshot-detail').textContent = data.cache?.ageMs == null ? '北京时间' : `北京时间 · 快照距今 ${age(data.cache.ageMs / 1000)}`
+  const cachedAt = data.cache?.capturedAt
+  $('#v2-snapshot-detail').textContent = cachedAt ? `北京时间 · 缓存生成于 ${time(cachedAt)}` : '北京时间'
   $('#v2-data-state').textContent = data.data?.status === 'ready' ? '已就绪' : data.data?.status ?? '不可用'
   $('#v2-data-state').dataset.state = data.data?.status === 'ready' ? 'ready' : 'unavailable'
   const cacheState = String(data.cache?.state ?? 'refreshed')
