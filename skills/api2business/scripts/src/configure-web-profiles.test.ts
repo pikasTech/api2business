@@ -35,3 +35,23 @@ test('all pages have smoke paths and updating them preserves other YAML and loca
     expect(configureWebProfiles(path, false).changes).toEqual([])
   } finally { rmSync(path, {force:true}) }
 })
+
+test('retired profit capture is removed without touching custom routes or selectors', () => {
+  const root = new URL('../../../../', import.meta.url)
+  const input = readFileSync(new URL('config/api2business.example.yaml', root),'utf8')
+  const path = new URL('config/' + randomUUID() + '.yaml',root).pathname
+  try {
+    const selector='#profit-window[data-ready="true"]'
+    for (const [route,ready] of [['/profit',selector],['/custom',selector],['/profit','#local']]) {
+      const modified = input.replace('    ranking:\n', `    profit:\n      path: ${route}\n      readySelector: '${ready}'\n    ranking:\n`)
+      writeFileSync(path,modified)
+      const changes = route === '/profit' && ready === selector ? [{name:'profit',action:'remove-retired-page'}] : []
+      expect(configureWebProfiles(path,false).changes).toEqual(changes)
+      expect(readFileSync(path,'utf8')).toBe(modified)
+      expect(configureWebProfiles(path,true).changes).toEqual(changes)
+      const result=parse(readFileSync(path,'utf8')).webProbe.smokeProfiles.profit
+      expect(result).toEqual(changes.length ? undefined : {path:route,readySelector:ready})
+      expect(configureWebProfiles(path,false).changes).toEqual([])
+    }
+  } finally { rmSync(path,{force:true}) }
+})

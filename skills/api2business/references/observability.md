@@ -19,38 +19,35 @@
 
 ## 首屏测量
 
-- 先读[首屏计时口径](../../../docs/specs/operational-observability.md#网页首屏性能)。
-  直接进入 `/observability#web-performance` 只读统计。切换实际访问与验收探测，
-  选择页面、指标、版本和尺寸，展开查看成功、失败与提前离开的分段和样本数。独立入口截图使用
-  `web screenshot --profile web-performance --over-api <绝对 http(s) URL> --json`。
-- `observability web-performance --over-api <绝对 http(s) URL> --json` 返回最近 24 小时分组。
-  可同时使用带时区的 `--start` 和 `--end` 比较同一时段。
-  按[首屏计时口径](../../../docs/specs/operational-observability.md#网页首屏性能)分来源核对。
-  面板来回切换时同一窗口每类最多读取一次，迟到响应不能替换当前选择。
-  有写入错误时同时检查 HTTP 状态、管理接口和网页样本。出现只读事务写入错误，
-  复测[经营库连接隔离](upstream-scheduling.md#经营库连接隔离)，验证写入条数与事务回滚后的实际记录。
-- `web screenshot --profile ranking --screen mobile --over-api <绝对 http(s) URL> --json`
-  直接从手机宽度导航，换成 `desktop` 测桌面。省略 `--screen` 采集全套布局。
-  使用 `--profile home` 检查根路径直达调度页。通过目录可从任一页面进入性能面板。
-  调整窗口后截取的手机画面只验证布局，首屏时间归属导航时的视口。
-- 核对浏览器标记与首屏真实数据。发现延迟先区分请求启动晚、后端排队、
-  响应下载或主线程绘制慢。用量页核对随文档返回次数、摘要绘制及完整首屏。
-  关键数字绘制看浏览器直接观测的时间。只有动画帧估算时标注估算，不相互替代。
-  资源加载事件在文档捕获阶段监听。正式域名同时核对资源计时与聚合结果，不能只依靠模拟事件。
-  脚本未启动时先核对下载失败及独立脚本恢复记录，核对首次读取有没有重复。
-  对首批脚本分开发出前等待、响应等待和下载，核对重复传输。
-  页面跳动时分别看首个偏移和主要偏移，交叉核对完整样式、数据与图表就绪时间。
-  宽表格需在桌面和窄屏核对相邻列、展开内容和横移后固定列，整页无溢出仍可能遮住金额。
-  将增量刷新与首次读取分开。看切换 7 天、30 天和自动刷新时间，核对费率读取与用量排队。
-  缺少真实访问样本时另列验收探测。隔离库对照要保留生产默认规划选项，再单独测试优化项。
-  巡检主报告完成后还要核对探活成本就绪、经营库、用量查询和排队时长。
-  查询有变更时，固定同一 `--end` 对比天数、金额、覆盖率和未知记录。
-- 对比前后固定页面、视口和缓存状态。
-  需要确认主线程长时间占用时，可由管理 CLI 单次运行
-  `observability web-performance --profile cpu --over-api <绝对 http(s) URL> --json`。
-  按 20 毫秒间隔采样约 20 秒，不带历史窗口。
-  用 `started`、`elapsedMs` 与 `recentLoopMaxMs` 对齐时间段，
-  核对 `top`、`seconds` 的文件、函数和命中数。空闲时样本很少，不能反推请求耗时。
+- [首屏计时口径](../../../docs/specs/operational-observability.md#网页首屏性能)
+  定义指标、来源和聚合方式。
+  发起新一轮导航、核图或补采见[Web 全站复测与截图](web-acceptance.md)。
+  已有 `review.json` 先看其中的时窗，不用重复请求。
+- 面板 `/observability#web-performance` 可按版本、页面和初始尺寸筛选。
+  来回切换同一窗口每类最多读取一次，迟到的响应不能覆盖当前选择。
+  CLI 默认查最近 24 小时。固定对照时同时指定带时区的 `--start` 和 `--end`。
+
+```bash
+bun skills/api2business/scripts/api2business-cli.ts observability web-performance \
+  --summary --over-api https://api2business.hwpod.com
+```
+
+- `--json` 返回结构化分组，去掉 `--summary` 查完整分段。
+  先分开浏览器与验收探测、版本和设备，再看就绪、失败和提前离开的数量。
+  数字写入、下一帧估算和浏览器实绘不可互换。
+  网络中断、脚本未启动或不支持实绘时明确缺样。
+- 慢在文档或脚本时，对齐请求启动、响应等待、下载、执行和样式就绪。
+  首次偏移与主要偏移分别对照数据和图表渲染。
+  检查入口脚本恢复记录、首读复用和重复传输。
+- 慢在接口时，对照排队、查询和主线程耗时。初次读、自动刷新和窗口切换分开看。
+  巡检主报告完成后还要核对探活成本就绪、经营库、用量查询和排队。
+  查询变更在隔离库保留默认计划作对照，用同一截止时间核对天数、金额、覆盖率和未知记录。
+- 遥测写入异常要对照 HTTP 状态、管理接口及网页样本。只读事务写入错误按
+  [经营库连接隔离](upstream-scheduling.md#经营库连接隔离)核实，检查写入和回滚后的实际数据。
+- 只有定位到主线程长时间占用时才在管理命令使用 `--profile cpu`。
+  不与历史时间窗或 `--summary` 合用。按 20 毫秒间隔采样约 20 秒。
+  用 `started`、`elapsedMs`、`recentLoopMaxMs` 对齐请求，
+  看 `top`、`seconds` 的文件、函数和命中数。空闲采样不能推断负载下的响应时间。
 
 ## 最短操作
 
@@ -76,6 +73,8 @@
   整组回执遗失才给 followup 加 `--resume`，返回与 patrol 同形的报告、当前快照和原截止时间的探活成本。
   仅缺部分来源时单用 `--only snapshot.codex,probeCosts,coverage.claude` 等，按 errors 键选择，
   不与 `--workflow-id`、`--summary`、`--resume` 合用。工作流单用 status。
+  今日用量缺失只补 `--only today`，复用原报告 ID，核对报告截止时刻与北京时间零点。
+  时间、排除对象及重试规则见[巡检规格](../../../docs/specs/sub2api-patrol.md)。
   仅需报告摘要用 `--only report`。明细用 `observability get --id UUID`，按需加 `--include-records`。
   get 的报告字段直接在顶层，不包含快照、探活成本或实时补查。
   以下是单项入口，不要求逐条重跑。
@@ -226,7 +225,7 @@ bun skills/api2business/scripts/api2business-cli.ts --config config/api2business
 ```
 
 - `--account <账号ID>` 在同一冻结报告中筛选共享钱包，关联账号仍完整显示。
-- 截图和邮件流程复用 [项目技能](../SKILL.md)。
+- 截图与交付见[单页与交互](web-acceptance.md#单页与交互)。
 
 ## 原生调度诊断补充
 

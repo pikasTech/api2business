@@ -104,6 +104,14 @@ ORDER BY usage.actual_cost DESC, u.id
 export const userRankingQuery = rankingSql(false);
 const dailyUsageQuery = rankingSql(true);
 
+// Keep the five shared placeholders in one place, including the empty rate
+// series used by callers that only need usage and billed amounts.
+export function userRankingParameters(
+  startUtc: string, endUtc: string, todayStartUtc: string, rates: Row[] = [], relayIds: number[] = [],
+): string[] {
+  return [startUtc, endUtc, JSON.stringify(rates), todayStartUtc, JSON.stringify(relayIds)];
+}
+
 export async function collectUserRanking(
   reads: Sub2ApiReadClient,
   startUtc: string,
@@ -114,7 +122,7 @@ export async function collectUserRanking(
   relayIds: number[] = [],
   trendTimezone?: string,
 ) {
-  const parameters = [startUtc, endUtc, JSON.stringify(rates), todayStartUtc, JSON.stringify(relayIds)];
+  const parameters = userRankingParameters(startUtc, endUtc, todayStartUtc, rates, relayIds);
   if (trendTimezone) parameters.push(trendTimezone);
   return await reads.query<Row>({
     key: JSON.stringify(["users.daily-ranking", startUtc, endUtc, todayStartUtc, trendTimezone]),

@@ -1,3 +1,4 @@
+import { readResponseObject, responseErrorDetail } from "./http-response-body";
 import type { AppConfig } from "./config";
 import type { RankingSourceRow, Sub2ApiUser } from "./types";
 
@@ -108,8 +109,10 @@ export class Sub2ApiClient {
       headers,
       signal: AbortSignal.timeout(remainingTimeoutMs(deadline)),
     });
-    const payload = (await response.json().catch(() => null)) as Envelope<T> | null;
-    if (!response.ok || !payload || payload.code !== 0) throw new Error(`Sub2API ${init.method ?? "GET"} ${path} failed: HTTP ${response.status} ${payload?.message ?? "invalid response"}`);
+    const operation = `Sub2API ${init.method ?? "GET"} ${path.split("?")[0]}`;
+    const payload = await readResponseObject<Envelope<T>>(response,operation);
+    if (!response.ok || payload.code !== 0)
+      throw new Error(`${operation} failed: HTTP ${response.status} ${responseErrorDetail(payload) || "invalid response"}`);
     return payload.data;
   }
 

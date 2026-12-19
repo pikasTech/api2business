@@ -362,15 +362,22 @@ async function loadOauthCutoffHistory() {
   oauthCutoffHistoryLoading = true
   try {
     const data = await requestJson('/api/oauth/api-key-cutoff/history', { refresh: true })
-    oauthCutoffLogs = (data.events ?? []).filter((row) => row.trigger !== 'external-error').map((row) => ({
+    if (!Array.isArray(data?.events)) throw new Error('响应缺少调度记录列表')
+    const lines = data.invalidLines?.map(item => item.line).join('、')
+    const warning = data.partial
+      ? `有 ${data.invalidCount} 条记录无法解析${lines ? '（行号 ' + lines + (data.invalidCount > data.invalidLines.length ? ' 等' : '') + '）' : ''}，仅展示有效记录`
+      : ''
+    const rows = data.events.filter((row) => row.trigger !== 'external-error').map((row) => ({
       ...row,
       trigger: cutoffTriggerLabel(row),
       resultLabel: row.action === 'restore' ? `成功 · 恢复 ${number(row.afterCount)} 个` : '成功',
     }))
+    if (data.partial && !data.events.length) throw new Error('未读到有效记录。' + warning)
+    oauthCutoffLogs = rows
     renderOauthCutoffLogs()
-    $('#oauth-log-state').textContent = ''
+    $('#oauth-log-state').textContent = warning
   } catch (error) {
-    $('#oauth-log-state').textContent = '记录读取失败：' + error.message
+    $('#oauth-log-state').textContent = '记录读取失败，' + error.message + (oauthCutoffLogs.length ? '。仍显示上次结果' : '')
   } finally {
     oauthCutoffHistoryLoading = false
   }

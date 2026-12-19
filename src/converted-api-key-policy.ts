@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { normalizeUpstreamWallet } from "./upstream-valuation";
 
 export interface FailoverTemplateRule {
@@ -64,4 +65,25 @@ export function apiKeyTemplatePolicy(
     tempUnschedulableEnabled: true,
     rules: platformRules,
   };
+}
+
+const templateFields = new Set(["error_code", "keywords", "duration_minutes", "description"]);
+
+// The broker can return a JSON array or its text representation. A malformed
+// value cannot verify an intentionally empty template on a converted account.
+export function compareTemplateRules(value: unknown, expected: FailoverTemplateRule[]) {
+  let actual = value;
+  if (typeof actual === "string") {
+    try { actual = JSON.parse(actual); }
+    catch { return {ok:false,reason:"invalid-template-json"} as const; }
+  }
+  if (!Array.isArray(actual) || actual.some(rule => !rule || typeof rule !== "object" || Array.isArray(rule)))
+    return {ok:false,reason:"invalid-template-shape"} as const;
+  const declared = actual.map(rule => Object.fromEntries(
+    Object.entries(rule).filter(([key]) => templateFields.has(key)),
+  ));
+  const metadataKeys = actual.map(rule => Object.keys(rule).filter(key => !templateFields.has(key)))
+    .filter(keys => keys.length > 0);
+  return {ok:true, declared, metadataKeys, aligned:isDeepStrictEqual(declared,expected),
+    exact:isDeepStrictEqual(actual,expected)} as const;
 }

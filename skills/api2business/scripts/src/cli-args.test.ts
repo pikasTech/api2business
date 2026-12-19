@@ -582,3 +582,21 @@ test("live API CPU measurement cannot be confused with a historical window", () 
   expect(()=>parseArgs([...args,"--profile","cpu","--start","2026-03-01"])).toThrow("历史");
   expect(()=>parseArgs([...args,"--profile","desktop"])).toThrow("cpu");
 });
+
+test("batch review arguments and web telemetry reject irrelevant, duplicate or unsafe destinations",()=>{
+  const config=["--config","config/api2business.example.yaml"];
+  const batch=[...config,"web","review","--over-api"];
+  const good=[...batch,"https://api2business.example.com"];
+  expect(parseArgs([...good,"--profile","home,ranking","--screen","mobile","--rounds","3"])).toMatchObject({
+    command:["web","review"],profile:"home,ranking",screen:"mobile",rounds:3,overApiUrl:good.at(-1)});
+  expect(parseArgs([...good,"--resume","--output","/tmp/demo"])).toMatchObject({resume:true,output:"/tmp/demo"});
+  for (const invalid of ["https:domain.test","http:/domain.test","http:///domain.test","http://u:p@domain.test",
+    "https://domain.test?","https://domain.test#","ftp://domain.test","http://domain.test/ no"]) {
+    expect(()=>parseArgs([...batch,invalid])).toThrow("--over-api");
+  }
+  for (const bad of [["--rounds","3","--rounds","4"],["--summary"],["--confirm"],["--selector","h1"]])
+    expect(()=>parseArgs([...good,...bad])).toThrow("web review");
+  expect(()=>parseArgs([...config,"native","status","--over-api","https://example.test"])).toThrow("--over-api");
+  expect(()=>parseArgs([...config,"observability","web-performance","--profile","cpu","--summary"])).toThrow("cpu");
+  expect(parseArgs([...config,"observability","web-performance","--summary"])).toMatchObject({summary:true});
+});

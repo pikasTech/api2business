@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { expect, test } from "bun:test";
 import {
   SingleConnectionSub2ApiReadExecutor,
+  closeRecycledDatabase,
   type ScoreDatabaseLike,
 } from "./sub2api-read-executor";
 
@@ -343,4 +344,12 @@ test("live broker identity and last failure survive a later successful read", as
   expect(JSON.stringify(recovered)).not.toContain('sensitive SQL detail');
   expect(recovered.totalQueries).toBe(2);
   await executor.close();
+});
+
+test("connection cleanup separates success, rejected close and timeout without exporting error text",async()=>{
+  expect(await closeRecycledDatabase({close:async()=>{}})).toBeNull();
+  expect(await closeRecycledDatabase({close:async()=>{ throw Object.assign(new Error("postgres://private"),{code:"ECONNRESET"}); }}))
+    .toBe("close-failed/ECONNRESET");
+  expect(await closeRecycledDatabase({close:async()=>{throw new Error("sensitive");}})).toBe("close-failed");
+  expect(await closeRecycledDatabase({close:async()=>new Promise<void>(()=>{})},5)).toBe("close-timeout");
 });

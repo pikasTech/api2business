@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { loadConfig } from "./config";
-import { boundedNativeLogs, COMPOSE_READ_TIMEOUT_MS, COMPOSE_UP_TIMEOUT_MS, nativeComponentRequiresTemporalAddress } from "./native-services";
+import { boundedNativeLogs, composeArgs, composeStatus, COMPOSE_READ_TIMEOUT_MS, COMPOSE_UP_TIMEOUT_MS, nativeComponentRequiresTemporalAddress } from "./native-services";
 import { readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -70,4 +70,35 @@ test("bounds compose log output without dropping status metadata", () => {
   expect(result.preview).toHaveLength(12);
   expect(result.lineCount).toBe(30);
   expect(result).not.toHaveProperty("output");
+});
+
+test("Compose status reads real state, handles missing services, and reports a failing replica",()=>{
+  const api={Service:"api",State:"running",Health:"healthy",Command:"private"};
+  const worker={Service:"worker",State:"running",Health:"healthy"};
+  const web={Service:"web",State:"running",Health:""};
+  const lines=[api,worker,web].map(row=>JSON.stringify(row)).join("\n");
+  const ready=composeStatus(lines);
+  expect(ready).toMatchObject({ok:true,components:[
+    {component:"api",health:"healthy",state:"running"},
+    {component:"worker",health:"healthy",state:"running"},
+    {component:"web",health:null,state:"running"},
+  ]});
+  expect(JSON.stringify(ready)).not.toContain("private");
+  expect(composeStatus("","web")).toMatchObject({ok:false,component:"web",state:"missing"});
+  expect(composeStatus(JSON.stringify([api,web]))).toMatchObject({ok:false});
+  for (const health of ["starting","unhealthy"]) {
+    expect(composeStatus(JSON.stringify([{...worker,Health:health}]),"worker"))
+      .toMatchObject({ok:false,component:"worker",health});
+  }
+  expect(composeStatus(JSON.stringify([api,{...api,State:"exited",ExitCode:137}]),"api"))
+    .toMatchObject({ok:false,state:"exited",exitCode:137,instances:2});
+  expect(()=>composeStatus("not-json")).toThrow("JSON");
+  expect(()=>composeStatus('[{"State":"running"}]')).toThrow("Service");
+});
+
+test("CLI can start or inspect the whole product once without touching other services",()=>{
+  const config=loadConfig("config/api2business.example.yaml");
+  expect(composeArgs(config,"ps").slice(-6)).toEqual(["--all","--format","json","api","worker","web"]);
+  expect(composeArgs(config,"up").slice(-6)).toEqual(["--detach","--wait","--build","api","worker","web"]);
+  expect(composeArgs(config,"up","api",true).slice(-5)).toEqual(["--detach","--wait","--no-build","--no-deps","api"]);
 });

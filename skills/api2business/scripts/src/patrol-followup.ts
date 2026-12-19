@@ -5,7 +5,7 @@ import {reserves} from "./patrol-reserves";
 import {DateTime} from "luxon";
 import type {AdminHttpClient} from "../../../../src/admin-http-client";
 import type {AppConfig} from "../../../../src/config";
-import {userRankingQuery} from "../../../../src/user-ranking-database";
+import {userRankingParameters, userRankingQuery} from "../../../../src/user-ranking-database";
 import {summarizeScoreRanking} from "./score-ranking-summary";
 
 type Row=Record<string,any>;
@@ -40,19 +40,30 @@ export function beijingWindow(window:Row) {
 async function today(client:Client,config:AppConfig,window:ReturnType<typeof beijingWindow>) {
   const policy=config.lottery.eligibility;
   const normalize=(items:string[])=>items.map(v=>v.trim().toLowerCase()).filter(Boolean);
+  if (!window.midnight || !window.end) throw new Error("报告窗口无效");
+  const parameters = userRankingParameters(window.midnight, window.end, window.midnight, [], config.ranking.relayApiKeyIds);
+  const filterIndex = parameters.push(JSON.stringify({
+    statuses: normalize(policy.statuses),
+    roles: normalize(policy.excludedRoles),
+    internal: normalize(config.ranking.internalIdentities),
+    fields: policy.identityFields,
+    excluded: normalize(policy.excludedIdentities),
+  }));
   const query=await client.sub2ApiRead({
     key:JSON.stringify(["patrol.today",window.end]),kind:"users.daily-ranking",priority:"manual",cacheMode:"bypass-cache",
     sql:`WITH eligible AS (${userRankingQuery})
-      SELECT count(*)::int AS users, sum(requests)::bigint AS requests,
-        sum(tokens)::bigint AS tokens, sum(actual_cost)::numeric AS actual_cost
+      SELECT count(*)::int AS users, COALESCE(sum(requests),0)::bigint AS requests,
+        COALESCE(sum(tokens),0)::bigint AS tokens, COALESCE(sum(actual_cost),0)::numeric AS actual_cost
       FROM eligible
-      WHERE lower(trim(status))=ANY(ARRAY(SELECT jsonb_array_elements_text($4::jsonb))) AND lower(trim(role))<>ALL(ARRAY(SELECT jsonb_array_elements_text($5::jsonb)))
-      AND NOT ARRAY[lower(trim(username)),lower(trim(email)),lower(trim(split_part(email,'@',1)))] && ARRAY(SELECT jsonb_array_elements_text($6::jsonb))
-      AND NOT ARRAY[CASE WHEN 'username'=ANY(ARRAY(SELECT jsonb_array_elements_text($7::jsonb))) THEN lower(trim(username)) END,
-        CASE WHEN 'email'=ANY(ARRAY(SELECT jsonb_array_elements_text($7::jsonb))) THEN lower(trim(email)) END,
-        CASE WHEN 'emailLocalPart'=ANY(ARRAY(SELECT jsonb_array_elements_text($7::jsonb))) THEN lower(trim(split_part(email,'@',1))) END] && ARRAY(SELECT jsonb_array_elements_text($8::jsonb))`,
-    parameters:[window.midnight,window.end,window.midnight,...[normalize(policy.statuses),normalize(policy.excludedRoles),
-      normalize(config.ranking.internalIdentities),policy.identityFields,normalize(policy.excludedIdentities)].map(value=>JSON.stringify(value))]
+      CROSS JOIN jsonb_to_record($${filterIndex}::jsonb)
+        AS policy(statuses text[], roles text[], internal text[], fields text[], excluded text[])
+      WHERE lower(trim(status))=ANY(policy.statuses)
+      AND lower(trim(COALESCE(role,'')))<>ALL(policy.roles)
+      AND NOT ARRAY[lower(trim(username)),lower(trim(email)),lower(trim(split_part(email,'@',1)))] && policy.internal
+      AND NOT ARRAY[CASE WHEN 'username'=ANY(policy.fields) THEN lower(trim(username)) END,
+        CASE WHEN 'email'=ANY(policy.fields) THEN lower(trim(email)) END,
+        CASE WHEN 'emailLocalPart'=ANY(policy.fields) THEN lower(trim(split_part(email,'@',1))) END] && policy.excluded`,
+    parameters,
   });
   if(!query.rows[0]) throw new Error("用户用量无汇总行");
   return query.rows[0];

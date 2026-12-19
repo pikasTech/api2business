@@ -160,14 +160,14 @@ bun skills/api2business/scripts/api2business-cli.ts --config config/api2business
 
 ## 领域操作
 
-- 全站首屏、分段遥测、性能回归与手机首开按[首屏测量](references/observability.md#首屏测量)执行。
+- 全站首屏、指定页面、手机首开与截图走[Web 验收](#验收)。
+  已有样本需要分析时，直接看[首屏测量](references/observability.md#首屏测量)。
 
 - 用户用量的活跃人数、完整集合和分页口径见
   [用户用量规格](../../docs/specs/user-usage.md)。
   - 调整成本权重或核对折算价先看[用量毛利](../../docs/specs/user-usage.md#用量毛利)，用支付端实际倍率交叉核对。
-  - 用 `web screenshot --profile ranking --days 7 --over-api <绝对 http(s) URL>`。
-    将 7 换成 30 即可采集长窗口。命令等待目标曲线渲染，自动截全页，
-    按窗口分开保存。取 `retainedScreenshots`，按[验收清单](../../docs/specs/user-usage.md#验收)核图。
+  - 图表定向取证按[单页与交互](references/web-acceptance.md#单页与交互)执行。
+    金额、日期与窗口切换见[用量验收](../../docs/specs/user-usage.md#验收)。
   - 内部测试账号名单只由 owning YAML `ranking.internalIdentities` 管理。
   - 使用 `config ranking-internal-users --file <identities.json> [--confirm]`
     受控修改，身份不在回执中输出。需要排除内部中转重复用量时，
@@ -316,7 +316,7 @@ bun skills/api2business/scripts/api2business-cli.ts --config config/api2business
   - URL 参数规则只见“运行面与排队诊断”。
 - 多个同充值地址 API Key 只对实际充值动作记一笔充值；余额共享钱包、账号投影和写入范围见
   [额度监控](references/quota-monitoring.md) 与 [上游与调度](references/upstream-scheduling.md)。
-- 收入、采购、充值、退款和毛利读取 `references/accounting.md`。
+- 收入、采购、充值、退款和毛利读取[记账与核算](references/accounting.md)。
 - 手工收入明细使用 `cash ledger --period YYYY-MM --over-api <absolute-http(s)-URL>`，汇总使用 `profit daily`。
 - BugTeam 客户 API 使用 `bugteam` CLI 命令组，配置中的 `bugTeam.customerToken`、`customerAccount`、`customerPassword` 只能引用仓库外 Secret：
   - 只读：`bugteam login`、`balance`、`inventory --product <id> --quantity N`、`shelves --product <id>`、`pickup order-status --id <id>`、`recoveries list`。
@@ -396,69 +396,19 @@ bun skills/api2business/scripts/api2business-cli.ts --config config/api2business
 
 ## 验收
 
-- 验证 `/health`、Web 登录、主要数据页和至少一个异步作业。
-- 新增页面或修改就绪条件时，先维护 `config/api2business.example.yaml` 的
-  `webProbe.smokeProfiles`，用 `config web-profiles` 预览。
-  追加 `--confirm` 补齐缺页和缺失的附加视口，同步同路径选择器，保留已有视口和登录配置。
-  再次预览应无变化。等待真实数据，禁止用加载框代替已渲染内容。
-- 全站变更覆盖主导航所有页面，并复核上游管理、登录、页内目录及窄屏表格。
-  性能对比在相同视口、相同时间点读取 WebProbe 报告的
-  `performance.pageAssets`。业务查询耗时和静态文件传输量分别记录。
-- 页面截图使用正式 CLI 取得临时 session，再交给受控 WebProbe。
+- 全站首屏和同窗遥测用一条命令。先审查共用路径，再按数据批量修改并复测。
 
   ```bash
-  bun skills/api2business/scripts/api2business-cli.ts \
-    --config config/api2business.yaml \
-    --over-api <absolute-http(s)-URL> \
-    web screenshot \
-    --profile upstream-scheduling-v2 \
-    --scope grok
+  bun skills/api2business/scripts/api2business-cli.ts web review \
+    --over-api https://api2business.hwpod.com
   ```
 
-- `--scope` 可选，只接受 owning YAML 中已启用的作用域（含自定义 scope）；CLI 将其写入
-  V2 深链查询参数，并在 stderr 输出带 profile、scope 和 phase 的短进度行，避免临时脚本拼接 URL
-  或长时间无输出。省略时使用配置中的默认作用域。
-- 成功回执的 `retainedScreenshots` 按 profile 和 scope 保留各视口 PNG。
-  - WebProbe 的稳定文件名不含 scope，下一个作用域会覆盖它。
-  - `remotePath` 指向的临时目录在探针退出后删除，不能当作附件路径。
-- 连拍复用 `web screenshot`。
-  - `web screenshot --help` 直接显示本操作参数，不要求配置或重印完整 catalog。
-  - `--burst-count 1..30` 和 `--burst-interval 200ms..10s` 控制同页采集。
-  - 多帧时使用 profile 的桌面视口；单帧采集桌面、附加视口（含紧凑桌面）和移动视口。
-  - `--manifest <绝对路径>` 留存完整原始事件，默认回执保留有界失败请求。
-  - manifest 父目录由产品 CLI 自动创建；调用方只需传绝对文件路径。独立 Api2Business 页面使用本技能
-    的正式登录会话，不使用 HWLAB WebProbe 的 `--managed-auth`。
-  - 采集期间每五秒输出 profile、scope、phase 和耗时。
-- `--session-ttl-seconds <正整数>` 显式创建独立的短时效验收会话。
-  - 期限必须短于 `webAuth.sessionTtlSeconds`；省略时使用正式登录 API 返回的会话。
-  - 先通过正式 `/api/login` 认证，再从 owning Secret source 读取签名材料。
-  - 复用原生认证函数，不修改部署配置或其他用户会话。
-  - 失效复验和正反经验见
-    [Web 登录态与失效复验](../../docs/reference/web-authentication.md)。
-
-```bash
-bun skills/api2business/scripts/api2business-cli.ts \
-  --config config/api2business.yaml --over-api <absolute-http(s)-URL> \
-  web screenshot --profile upstream-scheduling-v2 --scope codex \
-  --session-ttl-seconds 20 --burst-count 10 --burst-interval 5s \
-  --manifest /absolute/path/session-expiry.json
-```
-
-- CLI 通过 `/api/login` 获取 Cookie，并只在内存中传给 WebProbe；WebProbe 不填写登录表单，Cookie 不进入 argv、日志、报告或磁盘。
-- 需要把负余额或分页结果移入截图时，用 `--click-selector` 点击既有排序或分页控件。
-  - V2 排序表头须带 `[data-sort-bound="1"]`，等待交互绑定后再点。
-  - 例如人民币余额排序使用 `'#v2-account-table [data-sort-key="balance"][data-sort-bound="1"]'`。
-  - 静态表头先于脚本出现，过早点中不会改变排序；采集成功不代表点击生效。
-  - 此参数在等待前点击，不能把展开后的折下表格留在视口内。
-  - 此参数只辅助取景，是否符合验收目标仍须人工看图。
-- 长页排版验收使用 `--full-page` 采集完整页面高度。
-  - 它只展开页面主滚动，不展开表格等内部 `overflow:auto` 容器。
-  - 需要单独核对表内列宽时，再配合 `--selector` 取景。
-- 折下区块使用 `--selector <css>`，在 settle 之后裁切元素。
-  - 选择器和投影规则见
-    [上游与调度](references/upstream-scheduling.md#失败或误判模式)。
-- 验证重启后账本、缓存、采样和作业状态仍可读取。
-- 失败时按配置、Secret、网络、数据库、worker 和外部 API 的顺序定位首个断点。
+- 指定页面、失败续采、交互截图、配置同步和收尾清单见
+  [Web 全站复测与截图](references/web-acceptance.md)。
+  只分析历史数据时用[首屏测量](references/observability.md#首屏测量)，无需重拍。
+- 发布复验核对 `/health`、正式登录、主要页面和已有异步作业。
+  重启后检查账本、缓存、采样和作业仍可读。
+  失败时从配置、凭据来源、网络、数据库、worker 和外部接口中定位首个断点。
 
 ## 固定窗口巡检与 SLO
 

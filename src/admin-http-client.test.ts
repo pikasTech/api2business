@@ -85,6 +85,14 @@ test('template check reports the first bounded rule mismatch without exposing ot
     const malformed = await client.upstreamTemplateCheck([44]);
     expect(malformed).toMatchObject({ ok: false, misaligned: [{ accountId: 44, reason: "invalid-template-json" }] });
     expect(JSON.stringify(malformed)).not.toContain("invalid-private-data");
+    actualRules = {private: "not-an-array"};
+    const invalidShape=await client.upstreamTemplateCheck([44]);
+    expect(invalidShape).toMatchObject({ok:false,misaligned:[{accountId:44,reason:"invalid-template-shape"}]});
+    expect(JSON.stringify(invalidShape)).not.toContain("not-an-array");
+    actualRules = rules;
+    expect(await client.upstreamTemplateCheck([44,45])).toMatchObject({
+      ok:false,verified:[44],misaligned:[{accountId:45,reason:"runtime-account-missing-from-readback"}],
+    });
   } finally {
     server.stop(true);
     if (previous === undefined) delete process.env.API2BUSINESS_TEST_TEMPLATE_DIFF_TOKEN;

@@ -342,6 +342,21 @@ LEFT JOIN business_samples b ON b.account_id = t.account_id
 ORDER BY (t.coverage_required AND a.latest_record_at IS NULL), a.latest_record_at, t.account_id
 `;
 
+export class IdleProbeScopeError extends Error {
+  readonly code = "idle_probe_scope_unavailable";
+  constructor() {
+    super("探活作用域为空、未知或未启用，请用 upstream-scheduling-v2 scopes 查看可用作用域");
+  }
+}
+
+function requestedProbeScope(config: AppConfig, name?: string) {
+  if (name === undefined) return undefined;
+  const scheduling = config.operations?.upstreamSchedulingV2;
+  const scope = scheduling?.enabled && Object.hasOwn(scheduling.scopes, name) ? scheduling.scopes[name] : undefined;
+  if (!name.trim() || !scope?.enabled) throw new IdleProbeScopeError();
+  return scope;
+}
+
 export class IdleAccountProbeService {
   // Each scheduling scope has an independent round. A slow Claude/Codex/Grok
   // round must not make the other scopes report a false in-flight skip.
@@ -360,10 +375,7 @@ export class IdleAccountProbeService {
     const policy = this.config.sub2api.idleProbe;
     const explicit = [...new Set(accountIds)].filter((id) => Number.isSafeInteger(id) && id > 0);
     if (explicit.length !== accountIds.length) throw new Error("idle probe account IDs must be unique positive integers");
-    const scope = scopeName ? this.config.operations.upstreamSchedulingV2?.scopes[scopeName] : undefined;
-    if (scopeName && (!this.config.operations.upstreamSchedulingV2?.enabled || !scope?.enabled)) {
-      throw new Error(`idle probe scope is unavailable: ${scopeName}`);
-    }
+    const scope = requestedProbeScope(this.config, scopeName);
     const groupIds = scope?.eligibleGroupIds ?? this.config.sub2api.priorityPlan.eligibleGroupIds;
     const probePlatform = scope?.platform ?? this.config.sub2api.priorityPlan.platform;
     const preferredModels = scope?.idleProbeModels ?? policy.platformModels?.[probePlatform] ?? [policy.model];
@@ -495,10 +507,7 @@ export class IdleAccountProbeService {
       throw new Error("idle probe coverage window must be an integer from 1 to 1440 minutes");
     }
     const scheduling = this.config.operations?.upstreamSchedulingV2;
-    const scope = scopeName ? scheduling?.scopes[scopeName] : undefined;
-    if (scopeName && (!scheduling?.enabled || !scope?.enabled)) {
-      throw new Error(`idle probe scope is unavailable: ${scopeName}`);
-    }
+    const scope = requestedProbeScope(this.config, scopeName);
     const selectedScope = scopeName ?? scheduling?.defaultScope ?? "codex";
     const groupIds = scope?.eligibleGroupIds ?? this.config.sub2api.priorityPlan.eligibleGroupIds;
     const platform = scope?.platform ?? this.config.sub2api.priorityPlan.platform;

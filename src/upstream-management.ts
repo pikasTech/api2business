@@ -5,7 +5,7 @@ import type { Sub2ApiRuntimeService } from "./sub2api-runtime-service";
 import type { TemporalGateway } from "./temporal-client";
 import type { ProbeIsolationService } from "./probe-isolation";
 import { dirname, join } from "node:path";
-import { readApiKeyCutoffEvents, recordApiKeyCutoffEvent, type ApiKeyCutoffTrigger } from "./api-key-cutoff-ledger";
+import { readApiKeyCutoffEvents, readApiKeyCutoffHistory, recordApiKeyCutoffEvent, type ApiKeyCutoffTrigger } from "./api-key-cutoff-ledger";
 import {
   failedUpstreamUsageResult,
   queryUpstreamUsageConcurrently,
@@ -27,7 +27,7 @@ import { providerActualCostUsd, upstreamCostBasisSql } from "./upstream-cost-sql
 import { summarizeQuotaProviderCoverage, summarizeQuotaWindowCoverage } from "./upstream-usage";
 import { configuredWalletKey } from "./upstream-wallet";
 import { initializeUpstreams } from "./upstream-onboarding";
-import { apiKeyTemplatePolicy } from "./converted-api-key-policy";
+import { apiKeyTemplatePolicy, compareTemplateRules } from "./converted-api-key-policy";
 
 type Row = Record<string, unknown>;
 
@@ -38,15 +38,6 @@ function rulesForFailoverPlatform(
   const normalized = platform.toLowerCase();
   if (normalized === "openai" || normalized === "anthropic" || normalized === "grok" || normalized === "deepseek" || normalized === "opencode_go" || normalized === "command_code" || normalized === "gemini") return rulesByPlatform[normalized];
   return [];
-}
-
-function canonicalJson(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
-  if (value && typeof value === "object") {
-    const row = value as Row;
-    return `{${Object.keys(row).sort().map((key) => `${JSON.stringify(key)}:${canonicalJson(row[key])}`).join(",")}}`;
-  }
-  return JSON.stringify(value);
 }
 
 export interface UpstreamManagementErrorDetails {
@@ -415,7 +406,7 @@ export class UpstreamManagementService {
   }
 
   apiKeyCutoffHistory() {
-    return readApiKeyCutoffEvents(this.apiKeyCutoffLedgerPath(), 100);
+    return readApiKeyCutoffHistory(this.apiKeyCutoffLedgerPath(), 100);
   }
 
   private async recordRecharge(input: {
@@ -1449,7 +1440,7 @@ export class UpstreamManagementService {
       priority: "manual",
       cacheMode: "bypass-cache",
       sql: `SELECT id,
-          COALESCE((credentials->>'pool_mode')::boolean, true) AS pool_mode,
+          COALESCE((credentials->>'pool_mode')::boolean, false) AS pool_mode,
           COALESCE((credentials->>'temp_unschedulable_enabled')::boolean, false) AS temp_enabled,
           COALESCE(credentials->'temp_unschedulable_rules', '[]'::jsonb) AS temp_rules
         FROM accounts
@@ -1471,9 +1462,6 @@ export class UpstreamManagementService {
     }> = [];
     for (const row of verify?.rows ?? []) {
       const accountId = Number(row.id);
-      const rawRules = typeof row.temp_rules === "string" ? (() => {
-        try { return JSON.parse(row.temp_rules) as unknown; } catch { return []; }
-      })() : row.temp_rules;
       const target = query.rows.find((candidate) => Number(candidate.id) === accountId);
       const platform = String(target?.platform ?? "").toLowerCase();
       const expectedRules = rulesForFailoverPlatform(expectedRulesByPlatform, platform);
@@ -1483,7 +1471,12 @@ export class UpstreamManagementService {
         target?.base_url,
         expectedRules,
       );
-      const rulesAligned = canonicalJson(rawRules) === canonicalJson(policy.rules);
+      const comparison = compareTemplateRules(row.temp_rules,policy.rules);
+      if (!comparison.ok) {
+        misaligned.push({accountId,converted:policy.converted,reason:comparison.reason,rulesAligned:false});
+        continue;
+      }
+      const rulesAligned = comparison.aligned;
       const poolAligned = policy.poolMode === undefined || row.pool_mode === policy.poolMode;
       const tempAligned = row.temp_enabled === policy.tempUnschedulableEnabled;
       if (poolAligned && tempAligned && rulesAligned) verified.push(accountId);
@@ -1493,7 +1486,7 @@ export class UpstreamManagementService {
         converted: policy.converted,
         poolMode: row.pool_mode,
         tempEnabled: row.temp_enabled,
-        ruleCount: Array.isArray(rawRules) ? rawRules.length : 0,
+        ruleCount: comparison.declared.length,
         rulesAligned,
       });
     }

@@ -425,3 +425,27 @@ test('refreshing an existing report keeps the successful section and distinguish
   expect(actions).toEqual(['report','true','true'])
   expect(main.textContent).toBe('confirmed')
 })
+
+test('cutoff history warns on partial data and retains good rows through malformed or failed reads',async()=>{
+  const env=harness()
+  let input:any={events:[{trigger:'manual',occurredAt:'known',durationSeconds:600,result:'success'},
+    {trigger:'external-error',occurredAt:'do-not-mix'}],partial:true,invalidCount:10,invalidLines:[{line:3},{line:8}]}
+  const load=runInNewContext(await pageCode('oauth-cost','let oauthCutoffLogs','async function cutoffOauthApiKeys')+
+    '\nloadOauthCutoffHistory',{...env,requestJson:async()=>input})
+  const body=env.$('#oauth-cutoff-log-body'),state=env.$('#oauth-log-state')
+  await load()
+  expect(body.innerHTML).toContain('known')
+  expect(body.innerHTML).not.toContain('do-not-mix')
+  expect(state.textContent).toContain('10 条')
+  expect(state.textContent).toContain('3、8 等')
+  for (input of [{events:[],partial:true,invalidCount:1},null,{}, {events:'oops'}]) {
+    await load()
+    expect(body.innerHTML).toContain('known')
+    expect(state.textContent).toContain('记录读取失败')
+    expect(state.textContent).toContain('仍显示上次结果')
+  }
+  input={events:[]}
+  await load()
+  expect(state.textContent).toBe('')
+  expect(body.innerHTML).toContain('暂无')
+})
