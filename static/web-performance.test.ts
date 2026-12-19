@@ -451,3 +451,28 @@ test('other dashboards report buffered real card paints, not placeholder text or
     expect(reports[0].metrics).toMatchObject({elementSupported:1, summaryPaintMs:77})
   }
 })
+
+test('late card estimates supplement the same visit only once without claiming actual Element Timing', async()=>{
+  let painted=false
+  const visit=journey('operations',true,{
+    performance:{mark(){},now:()=>204,getEntriesByName:(name:string) => {
+      if(name==='a2b:summary-dom')return [{startTime:90}]
+      if(name==='a2b:summary-view' && painted)return [{startTime:216}]
+      return []
+    },getEntriesByType:(key:string)=>key==='navigation'?[{responseEnd:110}]:[]},
+  })
+  visit.view.finish()
+  visit.frames.shift()!();visit.frames.shift()!()
+  expect(visit.reports[0].metrics).toMatchObject({cardsBeforeEndMs:20,summaryDomMs:90})
+  expect(visit.reports[0].metrics.summaryMs).toBeUndefined()
+  painted=true
+  visit.view.detail('cardEstimate')
+  visit.view.detail('cardEstimate')
+  await Promise.resolve()
+  expect(visit.reports).toHaveLength(2)
+  expect(visit.reports[1]).toMatchObject({id:visit.reports[0].id,metrics:{summaryMs:216}})
+  expect(visit.reports[1].metrics.summaryPaintMs).toBeUndefined()
+  visit.view.detail('cardEstimate')
+  await Promise.resolve()
+  expect(visit.reports).toHaveLength(2)
+})

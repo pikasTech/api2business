@@ -49,15 +49,27 @@ export function previewCards(render) {
     .catch(() => console.warn('未能提前展示摘要，将通过页面主程序加载'))
 }
 
-// No timing marker on a placeholder or on a later refresh. Never collect the value.
+// A placeholder may already have painted. Chromium observes the first paint
+// of the text block, so insert a fresh block only when a real value arrives.
 export function cardNumber(node, raw, text) {
+  const prior = node.firstElementChild
+  if (prior?.getAttribute('elementtiming') === 'primary-total') {
+    if (prior.textContent !== text) prior.textContent = text
+    return
+  }
   if (raw != null && Number.isFinite(Number(raw)) && !globalThis.__a2bCard && globalThis.document?.body && !document.body.dataset.firstView) {
     globalThis.__a2bCard = true
-    node.setAttribute('elementtiming', 'primary-total')
+    const value = document.createElement('span')
+    value.style.cssText = 'display:block;font:inherit;color:inherit'
+    value.setAttribute('elementtiming', 'primary-total')
+    value.textContent = text
+    node.replaceChildren(value)
     if (globalThis.performance?.mark && typeof requestAnimationFrame === 'function') {
       performance.mark('a2b:summary-dom')
-      requestAnimationFrame(() => requestAnimationFrame(() => performance.mark('a2b:summary-view')))
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        performance.mark('a2b:summary-view')
+        globalThis.__a2bView?.detail?.('cardEstimate')
+      }))
     }
-  }
-  if (node.textContent !== text) node.textContent = text
+  } else if (node.textContent !== text) node.textContent = text
 }
