@@ -18,7 +18,7 @@ test("quota query derates each billed row before applying the live upstream rate
   expect(source).toContain("SUM(u.actual_cost / NULLIF(u.rate_multiplier, 0))");
   expect(source).toContain("saleRateMissingCount");
   expect(source).toContain("usage_buckets");
-  expect(source).toContain("floor(extract(epoch FROM u2.created_at) / 300)");
+  expect(source).toContain("floor(extract(epoch FROM u.created_at) / 300)");
 });
 
 test("upstream names preserve historical six-decimal rates", () => {
@@ -790,4 +790,35 @@ test("pause reports uncovered models without blocking the pause", async () => {
   expect(coverageBody).toContain("jsonb_object_keys");
   expect(coverageBody).toContain("COALESCE(a.schedulable, false) = true");
   expect(coverageBody).toContain("uncoveredModels");
+});
+
+test('quota monitor emits the public directory once, preserving cross-group buckets, missing rates and empty accounts', async () => {
+  const config = loadConfig('config/api2business.example.yaml');
+  const account = { account_id: 7, name: 'fixture', platform: 'openai', base_url: 'https://test.example',
+    group_names: ['GPT 混池','GPT 保不降智'], status:'active', schedulable:true, private_field: 'must-not-leak' };
+  const bucket = (groupName:string, amount:number, minute:string) => ({
+    sampledAt:'2026-04-04T12:'+minute+':00Z',groupName,apiAmountUsd:amount,requestCount:1,
+  });
+  const resultRows = [
+    { ...account, group_name:'GPT 混池', actual_div_sale_usd:2, usage_buckets:[bucket('GPT 混池',2,'30')] },
+    { ...account, group_name:'GPT 保不降智', actual_div_sale_usd:4, usage_buckets:JSON.stringify([bucket('GPT 保不降智',4,'25')]) },
+    { ...account, account_id:8, group_name:'GPT 混池', actual_div_sale_usd:2, sale_rate_missing_count:1, usage_buckets:[bucket('GPT 混池',2,'10')] },
+    { ...account, account_id:9, group_name:null, actual_div_sale_usd:null, usage_buckets:null },
+  ];
+  const reads = {query:async (input:{sql:string})=>{
+    expect(input.sql.match(/FROM usage_logs/gu)).toHaveLength(1);
+    expect(input.sql).not.toContain('api_key');
+    return {rows:resultRows};
+  }} as unknown as Sub2ApiReadClient;
+  const service = new UpstreamManagementService(config,reads);
+  const rates = new Map([[7,0.5],[8,1],[9,1]]);
+  const response = await service.quotaMonitorUsage([],rates);
+  expect(JSON.stringify(response)).not.toContain('must-not-leak');
+  const accounts = response.accounts as {id:number;walletKey:string}[];
+  expect(accounts.map(a=>a.id)).toEqual([9,8,7]);
+  expect(new Set(accounts.map(a=>a.walletKey)).size).toBe(1);
+  const rows = response.rows as {apiAmountUsd:number|null;usageBuckets:{apiAmountUsd:number}[]}[];
+  expect(rows.map(r=>r.apiAmountUsd)).toEqual([3,null,null,0]);
+  expect(rows.flatMap(r=>r.usageBuckets).map(b=>b.apiAmountUsd)).toEqual([2,1]);
+  expect(await service.quotaMonitorUsage([7],rates)).not.toHaveProperty('accounts');
 });

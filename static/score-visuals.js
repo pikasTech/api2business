@@ -10,7 +10,13 @@ export function renderDonut({ ring, detail, items, center, centerLabel, emptyDet
     return `${color} ${start}deg ${angle}deg`
   })
   ring.style.background = stops.length ? `radial-gradient(circle, var(--surface) 0 56%, transparent 57%), conic-gradient(${stops.join(',')})` : ''
-  ring.innerHTML = `<strong>${center}</strong><small>${centerLabel}</small>`
+  ring.innerHTML = '<strong></strong><small></small>'
+  const value = ring.firstElementChild
+  value.textContent = center
+  ring.lastElementChild.textContent = centerLabel
+  if (ring.classList.contains('quota-ring')) {
+    value.style.fontSize = Math.max(12, Math.min(20, Math.floor(142 / Math.max(1, String(center).length)))) + 'px'
+  }
   detail.textContent = ''
   detail.style.display = 'none'
   const hideDetail = () => { detail.style.display = 'none' }

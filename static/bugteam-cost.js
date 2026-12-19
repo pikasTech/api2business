@@ -6,7 +6,7 @@ const $ = (selector) => document.querySelector(selector)
 let selectedHours = 6
 let refreshTimer = null
 let purchaseOptions = null
-let currentAvailable = 0
+let currentAvailable = null
 let currentUnitPrice = null
 let purchaseRunning = false
 let sampleRunning = false
@@ -93,7 +93,7 @@ async function sampleNow() {
 function updatePurchaseQuote() {
   const quantity = Math.max(1, Number($('#bugteam-purchase-quantity')?.value ?? 1))
   $('#bugteam-purchase-quote').textContent = currentUnitPrice === null ? '—' : `¥${number(currentUnitPrice * quantity, 2)}`
-  $('#bugteam-purchase-stock').textContent = currentAvailable > 0 ? `${currentAvailable} 个可售 · 下单时刷新报价` : '当前无库存'
+  $('#bugteam-purchase-stock').textContent = currentAvailable === null ? '库存尚未确认' : currentAvailable > 0 ? `${currentAvailable} 个可售 · 下单时刷新报价` : '当前无库存'
   $('#bugteam-purchase-quantity').max = Math.max(1, currentAvailable)
   $('#bugteam-purchase-submit').disabled = !purchaseOptions || purchaseRunning || currentAvailable < quantity
 }
@@ -115,21 +115,26 @@ function render(data) {
   for (const selector of ['#bugteam-available-window', '#bugteam-price-window', '#bugteam-speed-window']) $(selector).textContent = windowText
   $('#bugteam-cost-window').textContent = `${number(data.expectedOutputApiUsd, 0)} API 美元预期产出`
 
+  const detail = $('#bugteam-error')
+  const message = data.lastError?.message ?? ''
+  detail.hidden = !message
+  detail.querySelector('code').textContent = message
+  const reason = message.includes('HTTP 522') ? '供应商连接超时（HTTP 522）' : '未能取得供应商报价'
   if (!latest) {
-    currentAvailable = 0
+    currentAvailable = null
     currentUnitPrice = null
     for (const id of ['available', 'unit-price', 'cost-range', 'fill-rate', 'remaining', 'sampled-at']) {
       $('#bugteam-' + id).textContent = '—'
     }
     state.dataset.state = data.lastError ? 'unavailable' : 'stale'
     state.textContent = data.lastError ? '采样失败' : '等待样本'
-    $('#bugteam-sample-state').textContent = data.lastError?.message ?? '尚无成功采样'
+    $('#bugteam-sample-state').textContent = data.lastError ? reason + '，库存和价格暂不可用' : '尚无成功采样'
   } else {
     const empty = latest.status === 'empty'
     state.dataset.state = data.lastError ? 'stale' : 'ready'
     state.textContent = data.lastError ? '沿用最近样本' : (empty ? '库存为空' : '实时')
     $('#bugteam-sample-state').textContent = data.lastError
-      ? `最近采样失败：${data.lastError.message}`
+      ? `${reason}，显示最近成功样本`
       : `每 ${data.sampling.intervalSeconds} 秒采样 · ${data.product}`
     $('#bugteam-available').textContent = latest.available ?? '—'
     $('#bugteam-unit-price').textContent = displayLatest.unitPriceCny === null ? '—' : `¥${number(displayLatest.unitPriceCny, 2)}`
@@ -245,6 +250,7 @@ async function load() {
     if (generation !== loadGeneration) return
     $('#bugteam-state').dataset.state = 'unavailable'
     $('#bugteam-state').textContent = '不可用'
+    $('#bugteam-error').hidden = true
     $('#bugteam-sample-state').textContent = error instanceof Error ? error.message : String(error)
   } finally {
     if (generation === loadGeneration) {

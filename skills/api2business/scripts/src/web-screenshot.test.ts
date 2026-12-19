@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { rankingScreenshotDays, ensureManifestParent, parseWebProbeOutput, retainScreenshotCopies } from "./web-screenshot";
+import { viewportList, rankingScreenshotDays, ensureManifestParent, parseWebProbeOutput, retainScreenshotCopies } from "./web-screenshot";
 
 test("web-probe output keeps the terminal JSON after progress lines", () => {
   expect(parseWebProbeOutput([
@@ -65,4 +65,10 @@ test("ranking captures only supported windows and burst filenames have one exten
   const result = retainScreenshotCopies({screenshot:{localPath:"/tmp/chart-burst-01.png"}},
     {directory:"/tmp",profile:"ranking-30d",scope:null,copyFile:()=>{}});
   expect(result.retainedScreenshots).toEqual(["/tmp/ranking-30d-default-chart-burst-01.png"]);
+});
+
+test('additional desktop widths preserve both original capture sizes and skip duplicate views', () => {
+  expect(viewportList('1440x1000','390x844',['1920x1080','960x600','1440x1000'])).toBe('1440x1000,1920x1080,960x600,390x844');
+  expect(viewportList('1920x1080','390x844')).toBe('1920x1080,390x844');
+  expect(() => viewportList('1920x1080','390x844',['960'])).toThrow('additionalViewports');
 });

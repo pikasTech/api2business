@@ -37,14 +37,14 @@ test('quota retrieval overlaps independent reads, skips raw billing cache and do
       if (url.includes('summary')) return {totalRemainingCny:30,walletDistribution:[{wallet:'https://demo.test',remainingCny:30,remainingUsd:60}]}
       if (url.includes('monitor-usage')) {
         if (fail) throw new Error('test read failure')
-        return {rows:[{accountId:1,status:'active',schedulable:true,usageBuckets:[{sampledAt:new Date().toISOString(), apiAmountUsd:2}]}]}
+        return {accounts:[{id:1,baseUrl:'https://demo.test',groupNames:['GPT']}],rows:[{accountId:1,status:'active',schedulable:true,usageBuckets:[{sampledAt:new Date().toISOString(), apiAmountUsd:2}]}]}
       }
-      return {totalPages:1,accounts:[{id:1,baseUrl:'https://demo.test',groupNames:['GPT']}]}
+      throw new Error('unexpected directory request')
     },
   })
   Object.defineProperty(env.$('#quota-group-cards'), 'innerHTML', { set:()=>{ cards++ } })
   await read()
-  expect(urls).toEqual(['/api/upstreams?page=1&pageSize=100','/api/upstreams/quota-summary','/api/upstreams/quota-monitor-usage?accountIds=1'])
+  expect(urls).toEqual(['/api/upstreams/quota-monitor-usage','/api/upstreams/quota-summary'])
   const html = env.$('#quota-monitor-body').innerHTML
   expect(html).toContain('demo.test')
   expect(html).toContain('<td>30</td><td>1</td>')
@@ -165,4 +165,30 @@ test('a late cash save retains the next edited entry, updates both lists and blo
   expect({reads,writes,reset}).toEqual({reads:4,writes:1,reset:0})
   expect(env.$('#cash-description').value).toEqual('第二笔')
   expect(env.$('#operations-state').textContent).toContain('记录已保存')
+})
+
+test('first scheduling visit overlaps scope and snapshot without showing an unverified scope', async () => {
+  const source = await Bun.file(new URL('upstream-scheduling-v2.js',import.meta.url)).text()
+  const env = harness()
+  const calls:string[] = []
+  const renders:string[] = []
+  let finish!:(v:any)=>void
+  const scopes=new Promise(resolve=>{finish=resolve})
+  const run = runInNewContext(source.replace(/^import .*$/gm,'').replace('export async function','async function') + `
+    requestJson=read;renderScopeSwitch=clearAutoRefresh=scheduleAutoRefresh=updateScopeDeepLink=()=>{};
+    renderSnapshot = d => append(d.scope)
+    loadScopes`, {
+      ...env,document:{...env.document,querySelector:env.$}, append:(s:string)=>renders.push(s),
+      read:async(url:string)=>{
+        calls.push(url)
+        return url.endsWith('/scopes') ? scopes : {scope:'codex',ok:true}
+      },
+  })
+  const reading=run()
+  expect(calls.map(x=>x.split('/').pop())).toEqual(['scopes','snapshot'])
+  expect(renders).toEqual([])
+  finish({defaultScope:'codex',scopes:[{name:'codex',enabled:true}]})
+  await reading
+  expect(renders).toEqual(['codex'])
+  expect(calls).toHaveLength(2)
 })

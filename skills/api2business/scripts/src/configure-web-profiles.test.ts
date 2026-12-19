@@ -11,19 +11,24 @@ test('all pages have smoke paths and updating them preserves other YAML and loca
   for (const file of readdirSync(new URL('static/',root))) {
     if (!file.endsWith('.html') || file === 'index.html') continue
     const name = file.slice(0,-5)
+    expect(template[name].additionalViewports).toContain('960x600')
     expect(template[name].path).toBe('/' + name)
     expect(template[name].readySelector).not.toBe('body')
   }
   const path = new URL('config/' + randomUUID() + '.yaml', root).pathname
   try {
     const modified = input.replace('    lottery:\n','    local-lottery:\n')
+      .replace('      additionalViewports: ["1920x1080", "960x600"]\n', '')
+      .replace('      additionalViewports: ["960x600"]', '      additionalViewports: ["900x600"]')
       .replace('width: 1440', 'width: 1300').replace('#cash-page[data-ready=true]', '#retired-element')
     writeFileSync(path, modified)
-    expect(configureWebProfiles(path, false).changes.length).toBe(2)
+    expect(configureWebProfiles(path, false).changes.length).toBe(3)
     expect(readFileSync(path,'utf8')).toBe(modified)
     expect(configureWebProfiles(path, true).applied).toBeTrue()
     const result = readFileSync(path,'utf8')
     expect(result.split('\nsub2api:')[1]).toBe(modified.split('\nsub2api:')[1])
+    expect(parse(result).webProbe.smokeProfiles.ranking.additionalViewports).toEqual(['1920x1080','960x600'])
+    expect(parse(result).webProbe.smokeProfiles['upstream-scheduling-v2'].additionalViewports).toEqual(['900x600'])
     expect(parse(result).webProbe.smokeProfiles.ranking.viewport.width).toBe(1300)
     expect(configureWebProfiles(path, false).changes).toEqual([])
   } finally { rmSync(path, {force:true}) }

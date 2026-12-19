@@ -300,11 +300,17 @@ function scheduleOauthCostRefresh() {
 
 async function loadRuntime(profile) {
   const request = ++runtimeRequest
+  const label = $('#oauth-runtime-state')
+  label.dataset.state = 'loading'
   try {
     const data = await requestJson(`/api/oauth/runtime-summary?profile=${profile}`)
-    if (request === runtimeRequest) renderOauthRuntimeSummary(data)
+    if (request !== runtimeRequest) return
+    renderOauthRuntimeSummary(data)
+    label.dataset.state = 'ready'
   } catch (error) {
-    if (request === runtimeRequest) $('#oauth-runtime-state').textContent = '采样读取失败：' + error.message
+    if (request !== runtimeRequest) return
+    label.dataset.state = 'error'
+    label.textContent = '采样读取失败：' + error.message
   }
 }
 
@@ -503,7 +509,7 @@ async function restoreOauthApiKeysNow() {
 
 export async function oauthCostPage() {
   const cutoffControls = document.querySelector('.oauth-cutoff-controls')
-  if (cutoffControls && !$('#external-cutoff-run')) cutoffControls.insertAdjacentHTML('beforeend', '<label><span>外部断流测试账号</span><input id="external-cutoff-account" type="number" min="1" step="1" placeholder="账号 ID" /></label><label class="toggle-field"><input id="external-cutoff-live" type="checkbox" /><span>允许真实切断</span></label><button id="external-cutoff-run" class="query-command" type="button"><span class="query-spinner" aria-hidden="true"></span><span>执行断流匹配</span></button><small id="external-cutoff-state" class="oauth-cutoff-state" aria-live="polite">默认 dryrun，只记录切断和恢复</small>')
+  if (cutoffControls && !$('#external-cutoff-run')) cutoffControls.insertAdjacentHTML('beforeend', '<label><span>外部断流测试账号</span><input id="external-cutoff-account" type="number" min="1" step="1" placeholder="账号 ID" /></label><label class="toggle-field"><input id="external-cutoff-live" type="checkbox" /><span>允许真实切断</span></label><button id="external-cutoff-run" class="query-command" type="button"><span class="query-spinner" aria-hidden="true"></span><span>执行断流匹配</span></button><small id="external-cutoff-state" class="oauth-cutoff-state" aria-live="polite">默认模拟，仅记录切断和恢复</small>')
   renderOauthCutoffLogs()
   renderExternalCutoffLogs()
   $('#external-cutoff-run')?.addEventListener('click', () => void runExternalCutoff())
@@ -1015,7 +1021,7 @@ export async function upstreamsPage() {
     if (logs.querySelector('.empty')) logs.innerHTML = ''
     const item = document.createElement('li')
     item.dataset.state = state
-    item.innerHTML = `<time>${escapeHtml(new Date().toLocaleTimeString('zh-CN', { hour12: false }))}</time><b>${escapeHtml(stage)}</b><span>${escapeHtml(message)}</span>`
+    item.innerHTML = `<time>${escapeHtml(new Date().toLocaleTimeString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false }))}</time><b>${escapeHtml(stage)}</b><span>${escapeHtml(message)}</span>`
     logs.append(item)
     logs.scrollTop = logs.scrollHeight
   }
@@ -1306,7 +1312,7 @@ export async function upstreamsPage() {
     } finally { button.disabled = false }
   })
   await Promise.all([load(), initialSummary])
-  if (route.get('action') === 'create') {
+  if (new URLSearchParams(location.search).get('action') === 'create') {
     $('#upstream-create').click()
   }
 }

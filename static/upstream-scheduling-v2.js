@@ -429,7 +429,7 @@ function renderSnapshot(data) {
   const unavailableCount = (quotaCoverage.unavailableAccountIds ?? []).length
   const missingCount = (quotaCoverage.missingAccountIds ?? []).length
   $('#v2-snapshot-time').textContent = time(data.data?.refreshedAt)
-  $('#v2-snapshot-detail').textContent = `最近快照：${time(data.data?.refreshedAt)}`
+  $('#v2-snapshot-detail').textContent = data.cache?.ageMs == null ? '北京时间' : `北京时间 · 快照距今 ${age(data.cache.ageMs / 1000)}`
   $('#v2-data-state').textContent = data.data?.status === 'ready' ? '已就绪' : data.data?.status ?? '不可用'
   $('#v2-data-state').dataset.state = data.data?.status === 'ready' ? 'ready' : 'unavailable'
   const cacheState = String(data.cache?.state ?? 'refreshed')
@@ -449,7 +449,7 @@ function renderSnapshot(data) {
   performance.mark(`upstream-scheduling-v2:${data.scope}:rendered`)
 }
 
-async function loadScope(forceRefresh = false) {
+async function loadScope(forceRefresh = false, initialRead = null) {
   if (!state.activeScope) return loadScopes()
   clearAutoRefresh()
   if (state.snapshot?.scope !== state.activeScope) {
@@ -466,7 +466,11 @@ async function loadScope(forceRefresh = false) {
   $('#v2-data-state').textContent = forceRefresh ? '刷新中' : '读取中'
   $('#v2-data-state').dataset.state = 'refreshing'
   try {
-    const data = await requestJson(`/api/v2/upstream-scheduling/snapshot?scope=${encodeURIComponent(scope)}`, { refresh: forceRefresh })
+    const initial = initialRead && await initialRead
+    if (requestId !== state.scopeRequestId || state.activeScope !== scope) return
+    if (initial?.error) throw initial.error
+    const data = initial?.data?.scope === scope ? initial.data
+      : await requestJson(`/api/v2/upstream-scheduling/snapshot?scope=${encodeURIComponent(scope)}`, { refresh: forceRefresh })
     if (requestId !== state.scopeRequestId || state.activeScope !== scope) return
     renderSnapshot(data)
     delete document.body.dataset.scopePending
@@ -521,14 +525,20 @@ async function loadScopes() {
   const button = $('#v2-refresh')
   button.disabled = true
   try {
-    const data = await requestJson('/api/v2/upstream-scheduling/scopes')
+    // The server resolves an omitted scope against its own configured default.
+    // Only display the response after checking the enabled directory and the current URL.
+    const requested = new URLSearchParams(location.search).get('scope')
+    const directory = requestJson('/api/v2/upstream-scheduling/scopes')
+    const initialRead = requestJson('/api/v2/upstream-scheduling/snapshot' +
+      (requested ? '?scope=' + encodeURIComponent(requested) : '')).then(data => ({ data }), error => ({ error }))
+    const data = await directory
     state.scopes = Array.isArray(data.scopes) ? data.scopes : []
     const fallback = enabledScope(data.defaultScope) ?? state.scopes.find(scope => scope.enabled)?.name ?? null
     state.activeScope = scopeFromLocation(fallback)
     renderScopeSwitch()
     if (!state.activeScope) throw new Error('暂无启用的平台')
     updateScopeDeepLink(state.activeScope)
-    return loadScope()
+    return loadScope(false, (requested || data.defaultScope) === state.activeScope ? initialRead : null)
   } catch (error) {
     $('#v2-data-state').textContent = '读取失败'
     $('#v2-data-state').dataset.state = 'unavailable'

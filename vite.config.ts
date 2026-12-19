@@ -103,5 +103,7 @@ export default defineConfig({
     fs: { strict: true, allow: [resolve(process.cwd(), "static")] },
     watch: { usePolling: true, interval: 300 },
   },
-  preview: listener,
+  // Vite inherits server.headers when omitted and would override the per-file
+  // Cache-Control selected by builtPages at the end of the asset pipeline.
+  preview: { ...listener, headers: {} },
 });

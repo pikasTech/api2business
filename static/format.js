@@ -8,7 +8,7 @@ export function decimal(digits, minimum = digits) {
 }
 
 const clocks = new Map()
-export function fullTime(date, timeZone) {
+export function fullTime(date, timeZone = 'Asia/Shanghai') {
   if (!clocks.has(timeZone)) clocks.set(timeZone, new Intl.DateTimeFormat('zh-CN', {
     timeZone, year:'numeric', month:'numeric', day:'numeric', hour:'numeric', minute:'numeric', second:'numeric', hour12:false,
   }))

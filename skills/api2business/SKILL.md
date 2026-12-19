@@ -397,7 +397,7 @@ bun skills/api2business/scripts/api2business-cli.ts --config config/api2business
 - 验证 `/health`、Web 登录、主要数据页和至少一个异步作业。
 - 新增页面或修改就绪条件时，先维护 `config/api2business.example.yaml` 的
   `webProbe.smokeProfiles`，用 `config web-profiles` 预览。
-  追加 `--confirm` 只补齐缺页并同步同路径选择器，不改变已有视口或登录配置。
+  追加 `--confirm` 补齐缺页和缺失的附加视口，同步同路径选择器，保留已有视口和登录配置。
   再次预览应无变化。等待真实数据，禁止用加载框代替已渲染内容。
 - 全站变更覆盖主导航所有页面，并复核上游管理、登录、页内目录及窄屏表格。
   性能对比在相同视口、相同时间点读取 WebProbe 报告的
@@ -416,13 +416,13 @@ bun skills/api2business/scripts/api2business-cli.ts --config config/api2business
 - `--scope` 可选，只接受 owning YAML 中已启用的作用域（含自定义 scope）；CLI 将其写入
   V2 深链查询参数，并在 stderr 输出带 profile、scope 和 phase 的短进度行，避免临时脚本拼接 URL
   或长时间无输出。省略时使用配置中的默认作用域。
-- 成功回执的 `retainedScreenshots` 按 profile 和 scope 保留桌面与窄屏 PNG。
+- 成功回执的 `retainedScreenshots` 按 profile 和 scope 保留各视口 PNG。
   - WebProbe 的稳定文件名不含 scope，下一个作用域会覆盖它。
   - `remotePath` 指向的临时目录在探针退出后删除，不能当作附件路径。
 - 连拍复用 `web screenshot`。
   - `web screenshot --help` 直接显示本操作参数，不要求配置或重印完整 catalog。
   - `--burst-count 1..30` 和 `--burst-interval 200ms..10s` 控制同页采集。
-  - 多帧时使用 profile 的桌面视口；单帧保持桌面与移动视口采集。
+  - 多帧时使用 profile 的桌面视口；单帧采集桌面、附加视口（含紧凑桌面）和移动视口。
   - `--manifest <绝对路径>` 留存完整原始事件，默认回执保留有界失败请求。
   - manifest 父目录由产品 CLI 自动创建；调用方只需传绝对文件路径。独立 Api2Business 页面使用本技能
     的正式登录会话，不使用 HWLAB WebProbe 的 `--managed-auth`。

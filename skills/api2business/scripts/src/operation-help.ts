@@ -835,7 +835,7 @@ export function operationHelp(args: string[]): Record<string, unknown> | null {
   if (position('config','idle-probes') >= 0) return {ok:true, command:'config idle-probes', usage:'config idle-probes --file <scope-policy.json> [--confirm]', behavior:'只修改本地 owning YAML。输入为作用域到 {mode?, enabled?, intervalSeconds?} 的对象，默认预览；未列出的字段和作用域保持原状。周期修改后重启 worker，并核对自动调度间隔。'};
   if (position('config','web-profiles') >= 0) return {
     ok:true, command:'config web-profiles', usage:`${entry} --config <owning-YAML> config web-profiles [--confirm] [--json]`,
-    behavior:'预览示例 YAML 中的页面验收配置。--confirm 补齐缺页并同步同路径页面的就绪选择器，保留自定义路径、视口和登录配置。',
+    behavior:'预览示例 YAML 中的页面验收配置。--confirm 补齐缺少的页面和附加视口，同步同路径页面的就绪选择器，保留已有视口、登录配置和自定义路径。',
     verification:'再次预览，确认 changes 为空。使用 web screenshot 核对数据及截图。'
   };
   if (position('config','ranking-internal-users') >= 0) return {ok:true, command:'config ranking-internal-users', usage:'bun skills/api2business/scripts/api2business-cli.ts --config <owning-YAML> config ranking-internal-users --file <identities.json> [--confirm] [--json]', behavior:'输入是用户名、完整邮箱或邮箱本地部分组成的 JSON 字符串数组，也可用 {identities, relayApiKeyIds} 排除中转密钥的重复用量；默认预览，--confirm 通过唯一受控入口写入 ranking.internalIdentities。身份值不出现在回执中。', verification:'预览和变更回执只披露账号数量，不输出身份。确认写入后按项目 CLI 重启 API 并核验新配置生效。'};

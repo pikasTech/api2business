@@ -5,7 +5,7 @@ import { loadConfig } from '../../../../src/config'
 
 export function configureWebProfiles(path: string, confirm: boolean) {
   const template = Bun.YAML.parse(readFileSync(new URL('../../../../config/api2business.example.yaml', import.meta.url), 'utf8')) as {
-    webProbe: { smokeProfiles: Record<string, { path: string, readySelector: string }> }
+    webProbe: { smokeProfiles: Record<string, { path: string, readySelector: string, additionalViewports?: string[] }> }
   }
   const input = readFileSync(path, 'utf8')
   const document = parseDocument(input)
@@ -19,6 +19,10 @@ export function configureWebProfiles(path: string, confirm: boolean) {
     } else if (profiles.getIn([name, 'path']) === profile.path && profiles.getIn([name, 'readySelector']) !== profile.readySelector) {
       profiles.setIn([name, 'readySelector'], profile.readySelector)
       changes.push({ name, action: 'readySelector' })
+    }
+    if (profile.additionalViewports && profiles.getIn([name,'path']) === profile.path && !profiles.hasIn([name,'additionalViewports'])) {
+      profiles.setIn([name, 'additionalViewports'], document.createNode(profile.additionalViewports))
+      changes.push({ name, action: 'additionalViewports' })
     }
   }
   if (confirm && changes.length) {

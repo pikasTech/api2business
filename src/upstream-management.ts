@@ -1001,7 +1001,7 @@ export class UpstreamManagementService {
     const normalizedSearch = searchValue(search);
     const offset = (page - 1) * pageSize;
     const query = await this.reads.query<Row>({
-      key: `upstreams:${page}:${normalizedSearch.toLowerCase()}`,
+      key: `upstreams:${page}:${pageSize}:${normalizedSearch.toLowerCase()}`,
       kind: "upstreams-page",
       priority: "manual",
       cacheMode: "prefer-cache",
@@ -1060,31 +1060,45 @@ export class UpstreamManagementService {
       kind: "upstreams.quota-monitor-usage",
       priority: "manual",
       cacheMode: "prefer-cache",
+      // One bounded time scan. A bucket belongs to a single group, regardless
+      // of how many other groups the account served during the day.
       sql: `
-        SELECT a.id AS account_id, a.status, COALESCE(a.schedulable, false) AS schedulable,
-          a.temp_unschedulable_until, a.rate_limit_reset_at, a.overload_until,
-          a.expires_at, a.auto_pause_on_expired, COALESCE(g.name, '') AS group_name,
-          COALESCE(SUM(${upstreamCostBasisSql("u")}), 0)::numeric AS api_amount_usd,
-          COALESCE(SUM(u.actual_cost / NULLIF(u.rate_multiplier, 0)), 0)::numeric AS actual_div_sale_usd,
-          COUNT(*) FILTER (WHERE u.actual_cost > 0 AND (u.rate_multiplier IS NULL OR u.rate_multiplier <= 0))::int AS sale_rate_missing_count,
-          (SELECT jsonb_agg(jsonb_build_object('sampledAt', bucket_at, 'groupName', group_name, 'apiAmountUsd', api_amount_usd, 'requestCount', request_count) ORDER BY bucket_at)
-             FROM (SELECT to_timestamp(floor(extract(epoch FROM u2.created_at) / 300) * 300) AS bucket_at,
-                          COALESCE(g2.name, '') AS group_name,
-                          SUM(u2.actual_cost / NULLIF(u2.rate_multiplier, 0))::numeric AS api_amount_usd,
-                          COUNT(*)::int AS request_count
-                     FROM usage_logs u2 LEFT JOIN groups g2 ON g2.id = u2.group_id
-                    WHERE u2.account_id = a.id AND u2.created_at >= now() - INTERVAL '24 hours'
-                      AND LOWER(CONCAT_WS(' ', u2.requested_model, u2.model, u2.upstream_model)) NOT LIKE '%luna%'
-                    GROUP BY 1, 2) usage_buckets) AS usage_buckets,
-          COUNT(u.id)::int AS request_count
-        FROM accounts a
-        LEFT JOIN usage_logs u ON u.account_id = a.id
-          AND u.created_at >= now() - INTERVAL '24 hours'
-          AND LOWER(CONCAT_WS(' ', u.requested_model, u.model, u.upstream_model)) NOT LIKE '%luna%'
-        LEFT JOIN groups g ON g.id = u.group_id
-        WHERE a.deleted_at IS NULL AND LOWER(a.type) = 'apikey'
-          AND (${ids.length ? 'a.id = ANY(string_to_array($1, \',\')::bigint[])' : 'TRUE'})
-        GROUP BY a.id, g.name ORDER BY a.id, g.name`,
+        WITH selected AS MATERIALIZED (
+          SELECT a.id, a.name, a.platform, a.status, COALESCE(a.schedulable, false) AS schedulable,
+            a.temp_unschedulable_until, a.rate_limit_reset_at, a.overload_until, a.expires_at,
+            a.auto_pause_on_expired, RTRIM(COALESCE(a.credentials->>'base_url',''),'/') AS base_url
+          FROM accounts a
+          WHERE a.deleted_at IS NULL AND LOWER(a.type) = 'apikey'
+            AND (${ids.length ? "a.id = ANY(string_to_array($1, ',')::bigint[])" : "TRUE"})
+        ), memberships AS (
+          SELECT ag.account_id, array_agg(DISTINCT g.name ORDER BY g.name) AS group_names
+          FROM account_groups ag JOIN selected s ON ag.account_id=s.id
+          JOIN groups g ON g.id=ag.group_id AND g.deleted_at IS NULL AND g.name IS NOT NULL
+          GROUP BY ag.account_id
+        ), buckets AS (
+          SELECT u.account_id, g.name AS group_name,
+            to_timestamp(floor(extract(epoch FROM u.created_at) / 300) * 300) AS bucket_at,
+            SUM(u.actual_cost / NULLIF(u.rate_multiplier, 0))::numeric AS actual_div_sale_usd,
+            COUNT(*) FILTER (WHERE u.actual_cost > 0 AND (u.rate_multiplier IS NULL OR u.rate_multiplier <= 0))::int AS sale_rate_missing_count,
+            COUNT(*)::int AS request_count
+          FROM usage_logs u JOIN selected s ON s.id=u.account_id LEFT JOIN groups g ON g.id=u.group_id
+          WHERE u.created_at >= now() - INTERVAL '24 hours'
+            AND LOWER(CONCAT_WS(' ', u.requested_model, u.model, u.upstream_model)) NOT LIKE '%luna%'
+          GROUP BY 1, 2, 3
+        ), grouped AS (
+          SELECT account_id, group_name, SUM(actual_div_sale_usd) AS actual_div_sale_usd,
+            SUM(sale_rate_missing_count)::int AS sale_rate_missing_count, SUM(request_count)::int AS request_count,
+            jsonb_agg(jsonb_build_object('sampledAt', bucket_at, 'groupName', COALESCE(group_name,''),
+              'apiAmountUsd', actual_div_sale_usd, 'requestCount', request_count) ORDER BY bucket_at) AS usage_buckets
+          FROM buckets GROUP BY account_id, group_name
+        )
+        SELECT a.id AS account_id, a.name, a.platform, a.base_url, m.group_names,
+          a.status, a.schedulable, a.temp_unschedulable_until, a.rate_limit_reset_at, a.overload_until,
+          a.expires_at, a.auto_pause_on_expired, g.group_name, g.actual_div_sale_usd,
+          g.sale_rate_missing_count, g.usage_buckets, g.request_count
+        FROM selected a LEFT JOIN grouped g ON g.account_id=a.id
+        LEFT JOIN memberships m ON m.account_id=a.id
+        ORDER BY a.id, g.group_name`,
       parameters: ids.length ? [ids.join(",")] : [],
     });
     type UsageRow = {
@@ -1103,21 +1117,34 @@ export class UpstreamManagementService {
       usageBuckets: Row[];
       requestCount: number;
     };
+    const directory = new Map<number, Row>();
     const rows: UsageRow[] = query.rows.map((row) => {
-      let usageBuckets: Row[] = [];
-      if (Array.isArray(row.usage_buckets)) usageBuckets = row.usage_buckets as Row[];
-      else if (typeof row.usage_buckets === 'string') {
-        try {
-          const parsed = JSON.parse(row.usage_buckets);
-          if (Array.isArray(parsed)) usageBuckets = parsed as Row[];
-        } catch { /* malformed optional bucket data stays empty */ }
+      const accountId = Number(row.account_id);
+      const baseUrl = String(row.base_url ?? "");
+      if (!ids.length && baseUrl && !directory.has(accountId)) {
+        directory.set(accountId, { id: accountId, name: String(row.name ?? ""), baseUrl,
+          walletKey: configuredWalletKey(baseUrl, this.config.sub2api.newApiCredentials),
+          platform: String(row.platform ?? ""), groupNames: arrayStrings(row.group_names) });
       }
-      return { accountId: Number(row.account_id), status: String(row.status ?? ''), schedulable: row.schedulable === true, tempUnschedulableUntil: row.temp_unschedulable_until == null ? null : String(row.temp_unschedulable_until), rateLimitResetAt: row.rate_limit_reset_at == null ? null : String(row.rate_limit_reset_at), overloadUntil: row.overload_until == null ? null : String(row.overload_until), expiresAt: row.expires_at == null ? null : String(row.expires_at), autoPauseOnExpired: row.auto_pause_on_expired === true, groupName: String(row.group_name || ''), apiAmountUsd: Number.isFinite(Number(row.api_amount_usd)) ? Number(row.api_amount_usd) : null, actualDivSaleUsd: Number(row.actual_div_sale_usd || 0), saleRateMissingCount: Number(row.sale_rate_missing_count || 0), usageBuckets, requestCount: Number(row.request_count || 0) };
+      const buckets = typeof row.usage_buckets === "string" ? JSON.parse(row.usage_buckets) : row.usage_buckets ?? [];
+      if (!Array.isArray(buckets)) throw new Error(`账号 #${accountId} 用量时间分桶格式错误`);
+      return { accountId, status: String(row.status ?? ""), schedulable: row.schedulable === true,
+        tempUnschedulableUntil: row.temp_unschedulable_until == null ? null : String(row.temp_unschedulable_until),
+        rateLimitResetAt: row.rate_limit_reset_at == null ? null : String(row.rate_limit_reset_at),
+        overloadUntil: row.overload_until == null ? null : String(row.overload_until),
+        expiresAt: row.expires_at == null ? null : String(row.expires_at), autoPauseOnExpired: row.auto_pause_on_expired === true,
+        groupName: String(row.group_name || ""), apiAmountUsd: null, actualDivSaleUsd: Number(row.actual_div_sale_usd ?? 0),
+        saleRateMissingCount: Number(row.sale_rate_missing_count ?? 0), usageBuckets: buckets,
+        requestCount: Number(row.request_count ?? 0) };
     });
     // Sub2API actual_cost 可能已包含下游售卖倍率；用实时有效倍率折回供应商实际成本。
     // 一个账号可能按组聚合成多行，只把账号级实际成本落到一个业务组，避免重复计入。
     const byAccount = new Map<number, typeof rows>();
-    for (const row of rows) byAccount.set(row.accountId, [...(byAccount.get(row.accountId) ?? []), row]);
+    for (const row of rows) {
+      const group = byAccount.get(row.accountId);
+      if (group) group.push(row);
+      else byAccount.set(row.accountId, [row]);
+    }
     for (const [accountId, accountRows] of byAccount) {
       const rate = providerRateByAccount.get(accountId);
       const missingSaleRate = accountRows.some((row) => Number(row.saleRateMissingCount || 0) > 0);
@@ -1128,15 +1155,16 @@ export class UpstreamManagementService {
         for (const row of accountRows) { row.apiAmountUsd = null; row.usageBuckets = []; }
         continue;
       }
-      // usage_buckets 是账号级相关子查询，会在每个分组聚合行重复返回；只取一份。
-      const sourceBuckets = accountRows.find((row) => row.usageBuckets.length > 0)?.usageBuckets ?? [];
+      // Recover the original account-wide chronology before attaching it once.
+      const sourceBuckets = accountRows.flatMap(row => row.usageBuckets)
+        .sort((a, b) => String(a.sampledAt).localeCompare(String(b.sampledAt)));
       const usageBuckets = sourceBuckets.map((bucket) => ({
         sampledAt: String(bucket.sampledAt ?? ''), groupName: String(bucket.groupName ?? ''),
         apiAmountUsd: providerActualCostUsd(Number(bucket.apiAmountUsd), rate), requestCount: Number(bucket.requestCount ?? 0),
       })).filter((bucket): bucket is { sampledAt: string; groupName: string; apiAmountUsd: number; requestCount: number } => bucket.apiAmountUsd !== null && bucket.sampledAt !== "");
       for (const row of accountRows) { row.apiAmountUsd = row === target ? actual : null; row.usageBuckets = row === target ? usageBuckets : []; }
     }
-    return { ok: true, windowHours: 24, rows, databaseQueries: query.cached ? 0 : 1, queueDurationMs: query.queueDurationMs, queryDurationMs: query.queryDurationMs };
+    return { ok: true, windowHours: 24, rows, ...(!ids.length ? { accounts: [...directory.values()].reverse() } : {}), databaseQueries: query.cached ? 0 : 1, queueDurationMs: query.queueDurationMs, queryDurationMs: query.queryDurationMs };
   }
 
   async usage(accountIds: number[]): Promise<Record<string, unknown>> {
