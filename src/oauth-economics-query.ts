@@ -1,7 +1,9 @@
+import { stagedUsage } from "./oauth-history";
+
 // Both plans use exactly the same distinct set of current and archived IDs.
 // On a spread-out Grok history, one bitmap can read shared heap pages once.
 // Small OAuth pools keep the existing per-target join.
-function statement(grok: boolean) {
+function statement(grok: boolean, staged = false) {
   const match = grok
     ? "WHERE usage.account_id = ANY(ARRAY(SELECT account_id FROM usage_targets))"
     : "JOIN usage_targets target ON target.account_id = usage.account_id";
@@ -60,7 +62,7 @@ WITH cost_input AS (
   UNION
   SELECT account_id FROM cost_scope WHERE NOT is_current
 ), usage_totals AS (
-  SELECT
+${staged ? stagedUsage : `  SELECT
     usage.account_id,
     COUNT(*)::bigint AS request_count,
     COALESCE(SUM(usage.input_tokens + usage.output_tokens), 0)::bigint AS token_count,
@@ -70,6 +72,7 @@ WITH cost_input AS (
   FROM usage_logs usage
   ${match}
   GROUP BY usage.account_id
+`}
 ), group_rows AS (
   SELECT
     'pool'::text AS scope,
@@ -206,6 +209,7 @@ FROM health_row health
 
 export const oauthEconomicsSql = statement(false);
 const grokSql = statement(true);
+export const grokSampleSql = statement(true, true);
 
 export function oauthEconomicsQuery(profile: "codex" | "grok") {
   return profile === "grok"
