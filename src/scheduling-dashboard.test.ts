@@ -12,6 +12,7 @@ function sample() {
     ok:true,scope:"codex",features:{planWrite:true},cache:{state:"stale",capturedAt:now},data:{
       status:"ready",refreshedAt:now, poolQuality:{score:93.126,grade:"A",recentCallLimit:21,sampledAt:now,
         rawSuccessRequests:444,rawFailureRequests:1,ttftP95Ms:430,firstTokenSamples:400},
+      quota:{totalRemainingCny:4,history:[{sampledAt:now}],groupHistory:[{label:"private"}]},
       accounts:[{accountName:injection,accountId:7,candyAttempts:{wrong:2},usage:{apiAmountUsd:33},
         scoreComponents:{debug:"private"},costProbe:{source:"probe"}}],
       usage:[{accountId:7,baseUrl:"https://upstream.test",billingMultiplier:{hint:"private"}}],
@@ -28,6 +29,8 @@ test("Web projection preserves display, sort and per-account probe inputs withou
   const out=schedulingDashboard(snapshot as never,directory as never);
   expect(JSON.stringify(snapshot)).toBe(original);
   expect(JSON.stringify(out)).not.toContain("private");
+  expect(out.data.quota).toEqual({totalRemainingCny:4,history:[{sampledAt:now}]});
+  expect(snapshot.data.quota.groupHistory).toHaveLength(1);
   expect(out.data.accounts[0]).toMatchObject({accountId:7,accountName:injection,candyAttempts:{wrong:2},usage:{apiAmountUsd:33},costProbe:{source:"probe"}});
   expect(out.data.probeHistory.records[0]).toMatchObject({operationId:"one",cache:{accounts:[{accountId:7,cacheState:"miss"}]}});
   expect(out.data.priorityHistory[0]).toMatchObject({profile_changed_counts:{codex:1}});

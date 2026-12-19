@@ -5,7 +5,8 @@ import { join, resolve } from "node:path";
 import { loadConfig } from "./src/config";
 import { schedulingDocument } from "./src/scheduling-document";
 import { rankingDocument } from "./src/ranking-document";
-import { constants, createGzip } from "node:zlib";
+import { constants, createBrotliCompress, createGzip } from "node:zlib";
+import { webEncoding } from "./src/web-encoding";
 
 const configPath = process.env.API2BUSINESS_CONFIG_PATH;
 const runtimeId = process.env.API2BUSINESS_RUNTIME_ID;
@@ -108,7 +109,18 @@ const builtPages: Plugin = {
     const filledDashboard = pages.has("/upstream-scheduling-v2") ? schedulingDocument(
       readFileSync(join(dist, "upstream-scheduling-v2.html"), "utf8"), target.webApiBaseUrl, config.webAuth.cookieName,
     ) : null;
-    const assets = new Set(readdirSync(join(dist, "assets")).map(name => "/assets/" + name));
+    const paths = readdirSync(join(dist, "assets"));
+    const assets = new Set(paths.filter(name => !name.endsWith(".br")).map(name => "/assets/" + name));
+    const encoded = new Map<string, { bytes: Buffer; type: string; tag: string }>();
+    for (const name of paths) {
+      if (!/^[\w-]+-[\w-]+\.(?:js|css)\.br$/u.test(name)) continue;
+      const path = "/assets/" + name.slice(0, -3);
+      if (!assets.has(path)) continue;
+      const bytes = readFileSync(join(dist, "assets", name));
+      const type = path.endsWith(".css") ? "text/css" : "text/javascript";
+      const tag = '"' + createHash("sha256").update(bytes).digest("hex").slice(0, 32) + '"';
+      encoded.set(path, { bytes, type, tag });
+    }
     // Advertise the same modules as the document, before the browser
     // receives or parses the inline critical styles and the JSON payload.
     const hints = new Map<string,string>();
@@ -123,6 +135,20 @@ const builtPages: Plugin = {
       const path = url.split("?", 1)[0];
       if (assets.has(path)) {
         response.setHeader("Cache-Control", "private, max-age=31536000, immutable");
+        const variant = encoded.get(path);
+        if (variant) response.setHeader("Vary", "Accept-Encoding");
+        if (variant && (request.method === "GET" || request.method === "HEAD") && !request.headers?.range
+            && webEncoding(request.headers?.["accept-encoding"]) === "br") {
+          response.setHeader("ETag", variant.tag);
+          if (request.headers["if-none-match"] === variant.tag) {
+            response.statusCode = 304;
+            return response.end();
+          }
+          response.setHeader("Content-Type", variant.type + "; charset=utf-8");
+          response.setHeader("Content-Encoding", "br");
+          response.setHeader("Content-Length", variant.bytes.byteLength);
+          return response.end(request.method === "HEAD" ? undefined : variant.bytes);
+        }
       } else if (!path.startsWith("/api/") && path !== "/health") {
         for (const [name, value] of Object.entries(frontendNoStoreHeaders)) response.setHeader(name, value);
         // Serve the home document on the first round trip. The browser
@@ -140,10 +166,12 @@ const builtPages: Plugin = {
             if (!result?.html) return next();
             response.setHeader("Content-Type", "text/html; charset=utf-8");
             response.setHeader("Vary", "Cookie, Accept-Encoding");
-            const gzip = request.headers["accept-encoding"]?.split(",").some(item => item.trim() === "gzip");
-            if (!gzip) return response.end(result.html);
-            response.setHeader("Content-Encoding", "gzip");
-            const encoder = createGzip({ level: 4 });
+            const encoding = webEncoding(request.headers?.["accept-encoding"]);
+            if (!encoding) return response.end(result.html);
+            response.setHeader("Content-Encoding", encoding);
+            const encoder = encoding === "br"
+              ? createBrotliCompress({ params: { [constants.BROTLI_PARAM_QUALITY]: 4 } })
+              : createGzip({ level: 4 });
             encoder.on("error", err => response.destroy(err));
             encoder.pipe(response);
             // Release the visible part first. Reuse the same compression
@@ -153,7 +181,7 @@ const builtPages: Plugin = {
             if (split <= 0) return encoder.end(result.html);
             response.setHeader("X-Accel-Buffering","no");
             encoder.write(result.html.slice(0,split));
-            encoder.flush(constants.Z_SYNC_FLUSH);
+            encoder.flush(encoding === "br" ? constants.BROTLI_OPERATION_FLUSH : constants.Z_SYNC_FLUSH);
             encoder.end(result.html.slice(split));
           }).catch(next);
           return;

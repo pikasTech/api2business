@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { resolveConfig } from 'vite'
 import { Writable } from 'node:stream'
-import { gunzipSync } from 'node:zlib'
+import { brotliCompressSync, brotliDecompressSync, gunzipSync } from 'node:zlib'
+import { webEncoding } from './web-encoding'
 import { readFileSync } from 'node:fs'
 
 test('resolved preview keeps page cache policy separate from hash assets and API proxy', async () => {
@@ -33,7 +34,10 @@ test('resolved preview keeps page cache policy separate from hash assets and API
     receive(response, req)
     expect(response.headers['server-timing'].split('proxy;')).toHaveLength(2)
     mkdirSync(join(temp, 'dist/assets'), {recursive:true})
-    writeFileSync(join(temp, 'dist/assets/app-hash.js'), '')
+    const moduleText='export const ready=true;'
+    writeFileSync(join(temp, 'dist/assets/app-hash.js'), moduleText)
+    writeFileSync(join(temp, 'dist/assets/app-hash.js.br'), brotliCompressSync(moduleText))
+    writeFileSync(join(temp, 'dist/assets/orphan-hash.js.br'), brotliCompressSync('orphan'))
     const template = readFileSync(new URL('../static/ranking.html',import.meta.url), 'utf8')
       .replace('</head>', '<script data-page="ranking"></script><script data-cold="1">coldOnly()</script>' +
         '<script type="module" data-rescue="/assets/spare.js" src="/assets/app-hash.js"></script>' +
@@ -66,7 +70,8 @@ test('resolved preview keeps page cache policy separate from hash assets and API
         response.on('error',fail)
         response.on('finish',()=> {
           const content = Buffer.concat(chunks)
-          done((headers.has('content-encoding') ? gunzipSync(content) : content).toString())
+          const compressed = headers.get('content-encoding')
+          done((compressed === 'br' ? brotliDecompressSync(content) : compressed === 'gzip' ? gunzipSync(content) : content).toString())
         })
         handle({url:'/ranking',method:'GET',headers:{cookie:sid ? 'api2business_session='+sid : '', 'accept-encoding':encoding}},
           response, ()=>done('static'))
@@ -79,7 +84,7 @@ test('resolved preview keeps page cache policy separate from hash assets and API
     expect(expired.headers.get('server-timing')).toStartWith('html_skip')
     expect(filled.headers.get('cache-control')).toContain('private, no-store')
     expect(filled.headers.get('vary')).toBe('Cookie, Accept-Encoding')
-    expect(filled.headers.get('content-encoding')).toBe('gzip')
+    expect(filled.headers.get('content-encoding')).toBe('br')
     expect(filled.headers.get('server-timing')).toContain('html_render')
     expect(filled.headers.get('link')).toBe('</assets/app-hash.js>; rel=modulepreload; crossorigin')
     expect(guest.headers.get('link')).toEqual(filled.headers.get('link'))
@@ -88,7 +93,33 @@ test('resolved preview keeps page cache policy separate from hash assets and API
     expect(filled.body).toContain('elementtiming="usage-total">17</strong>')
     expect(plain.headers.has('content-encoding')).toBeFalse()
     expect(plain.body).toEqual(filled.body)
-    expect(reads).toBe(3)
+    const gzip = await visit('one','br;q=0, gzip')
+    expect(gzip.headers.get('content-encoding')).toBe('gzip')
+    expect(gzip.body).toEqual(filled.body)
+    expect(reads).toBe(4)
+    function asset(method:string, values:Record<string,string>={},url='/assets/app-hash.js?v=1') {
+      const headers = new Headers()
+      let bytes:Buffer|undefined, fallback=false
+      const response = {statusCode:200,setHeader:(k:string,v:string)=>headers.set(k,String(v)),end:(body:Buffer)=>{bytes=body}}
+      handle({method,url,headers:{'accept-encoding':'gzip, br',...values}},response,()=>{fallback=true})
+      return {headers,body:bytes as Buffer|undefined,status:response.statusCode,fallback}
+    }
+    const script = asset('GET')
+    expect(script.fallback).toBeFalse()
+    expect(script.headers.get('vary')).toBe('Accept-Encoding')
+    expect(script.headers.get('content-type')).toStartWith('text/javascript')
+    expect(script.headers.get('content-encoding')).toBe('br')
+    expect(script.headers.get('cache-control')).toContain('immutable')
+    expect(brotliDecompressSync(script.body!).toString()).toBe(moduleText)
+    const head = asset('HEAD')
+    expect(head.body).toBeUndefined()
+    expect(head.headers.get('content-length')).toBe(String(script.body!.length))
+    const cached = asset('GET',{'if-none-match':script.headers.get('etag')!})
+    expect(cached.status).toBe(304)
+    expect(cached.body).toBeUndefined()
+    expect(asset('GET',{'accept-encoding':'br;q=0,gzip'}).fallback).toBeTrue()
+    expect(asset('GET',{range:'bytes=0-8'}).fallback).toBeTrue()
+    expect(asset('GET',{},'/assets/orphan-hash.js').fallback).toBeTrue()
     const get = (url:string) => {
       const req = {url,method:'GET'}
       const headers = new Headers()
@@ -109,4 +140,18 @@ test('resolved preview keeps page cache policy separate from hash assets and API
     }
     rmSync(temp,{recursive:true,force:true})
   }
+})
+
+
+test('web compression negotiates client choices, disabled variants and fallbacks', () => {
+  expect(webEncoding(undefined)).toBeNull()
+  expect(webEncoding('br, gzip')).toBe('br')
+  expect(webEncoding('GZIP; q=1, br;q=0.8')).toBe('gzip')
+  expect(webEncoding('br;q=0.8, gzip;q=0.6')).toBe('br')
+  expect(webEncoding('gzip; q=0, br;q=0, *')).toBeNull()
+  expect(webEncoding('gzip, br;q=invalid')).toBe('gzip')
+  expect(webEncoding('identity, gzip;q=0.5')).toBeNull()
+  expect(webEncoding('identity')).toBeNull()
+  expect(webEncoding('zstd,*;q=0.2')).toBe('gzip')
+  expect(webEncoding('br, *;q=0')).toBe('br')
 })
