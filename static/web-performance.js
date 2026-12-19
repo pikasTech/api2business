@@ -11,6 +11,7 @@ export function watchFirstView(page) {
   const revision = document.body.dataset.build ?? /\/app-([\w-]+)\.js/u.exec(document.querySelector('[src*="/assets/app-"],[href*="/assets/app-"]')?.outerHTML ?? '')?.[1] ?? 'source'
   const id = crypto.randomUUID()
   const reads = new Map()
+  const rankingReads = page === 'ranking' ? new WeakMap() : null
   let documentRead
   let outcome, framePending = false, firstSent = false, ended = false
   let canReport = page !== 'login'
@@ -124,20 +125,22 @@ export function watchFirstView(page) {
     servicePhases(read)
   }
 
-  function servicePhases(read, probe = false) {
-    const phases = probe ? {
-      app: 'probeServerMs', ops_max: 'probeOperationsMaxMs',
+  function servicePhases(read, kind = '') {
+    const phases = kind === 'auto' ? {
+      app: 'autoServerMs', rates_max: 'autoRatesMaxMs', broker_query_max: 'autoQueryMaxMs', broker_queue_max: 'autoQueueMaxMs',
+    } : kind === 'probe' ? {
+      app: 'probeServerMs', ops_max: 'probeOperationsMaxMs', rates_max: 'probeRatesMaxMs',
       broker_query_max: 'probeQueryMaxMs', broker_queue_max: 'probeQueueMaxMs',
     } : { proxy_send: 'proxySendMs', to_handler: 'toHandlerMs',
       loop_max: 'loopMaxMs', proxy: 'proxyMs', app: 'serverMs', cache_read: 'cacheReadMs',
-      cache_write: 'cacheWriteMs', compute: 'computeMs', ops_max: 'operationsMaxMs',
+      cache_write: 'cacheWriteMs', compute: 'computeMs', ops_max: 'operationsMaxMs', rates_max: 'ratesMaxMs',
       broker_query_max: 'queryMaxMs', broker_queue_max: 'queueMaxMs' }
     const parts = read.timing.split(',').map(p => p.trim())
     for (const [phase, key] of Object.entries(phases)) {
       const match = parts.find(p => p.startsWith(phase + ';dur='))
       if (match) metrics[key] = Number(match.split('=')[1])
     }
-    if (probe) return
+    if (kind) return
     if (metrics.proxyMs != null && metrics.serverMs != null) {
       metrics.proxyWaitMs = Math.max(0, metrics.proxyMs - metrics.serverMs)
       if (metrics.toHandlerMs != null) metrics.returnWaitMs = Math.max(0, metrics.proxyWaitMs - metrics.toHandlerMs)
@@ -190,8 +193,30 @@ export function watchFirstView(page) {
   addEventListener('unhandledrejection', () => { metrics.jsErrors = (metrics.jsErrors ?? 0) + 1 })
   return {
     finish,
+    // One foreground measurement per action and outcome. Superseded
+    // selections cannot report a duration after a newer view took over.
+    ranking: (action, current) => {
+      if (!rankingReads || ended || outcome !== 'ready' || !['week','month','auto'].includes(action)) return
+      const start = performance.now()
+      return safe(data => {
+        const key = action + (data ? 'ViewMs' : 'ErrorMs')
+        if (ended || metrics[key] != null) return
+        const phase = data && rankingReads.get(data)
+        requestAnimationFrame(() => requestAnimationFrame(safe(() => {
+          if (ended || metrics[key] != null || !current() || document.visibilityState === 'hidden') return
+          metrics[key] = performance.now() - start
+          if (data && action === 'auto' && phase) servicePhases(phase, 'auto')
+          mark('ranking-' + action + (data ? '-view' : '-error'))
+          publish(false, true)
+        })))
+      })
+    },
     detail: safe((key, error = false) => {
       if (ended) return
+      if (page === 'ranking' && key === 'alternateDaily') {
+        if (!framePending && !outcome) metrics.alternateDaily = 1
+        return
+      }
       if (page === 'upstream-scheduling-v2' && key === 'previousSnapshot') {
         if (!framePending && !outcome) metrics.previousSnapshot = 1
         return
@@ -216,12 +241,16 @@ export function watchFirstView(page) {
       metrics[key] = (metrics[key] ?? 0) + 1
     }),
     read: safe((url, response, data) => {
-      if (ended || ((framePending || outcome) && page !== 'observability')) return
+      if (ended) return
+      if (rankingReads && outcome === 'ready' && data?.ok && url.startsWith('/api/ranking?')) {
+        rankingReads.set(data, {timing:response.headers.get('server-timing') ?? ''})
+      }
+      if ((framePending || outcome) && page !== 'observability') return
       const href = new URL(url, location.href)
       if (href.origin !== location.origin || !href.pathname.startsWith('/api/')) return
       if (page === 'observability' && href.pathname === '/api/observability/probe-costs') {
         if (metrics.probeCostsMs == null && metrics.probeErrorMs == null) {
-          servicePhases({ timing: response.headers.get('server-timing') ?? '' }, true)
+          servicePhases({ timing: response.headers.get('server-timing') ?? '' }, 'probe')
         }
         return
       }

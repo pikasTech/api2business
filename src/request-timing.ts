@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 
-type Phase = "to_handler" | "loop_max" | "cache_read" | "cache_write" | "compute" | "ops_max" | "broker_queue_max" | "broker_query_max";
+type Phase = "to_handler" | "loop_max" | "cache_read" | "cache_write" | "compute" | "ops_max" | "rates_max" | "broker_queue_max" | "broker_query_max";
 type Timings = { values: Map<Phase, number>; layer?: "memory" | "persistent" | "joined" };
 const scope = new AsyncLocalStorage<Timings>();
 

@@ -10,6 +10,16 @@ interface FakeSql extends Function {
 
 function sqlClient(query: (sql: string) => Promise<unknown[]>): SQL {
   const client = (async (strings: TemplateStringsArray) => await query(strings.join("?"))) as unknown as FakeSql;
+  Object.assign(client, {
+    begin: async (mode: string, run: (transaction: FakeSql) => Promise<unknown>) => {
+      expect(mode).toBe("READ ONLY");
+      return await run(client);
+    },
+    unsafe: async (statement: string) => {
+      expect(statement).toBe("SET LOCAL jit = off");
+      return [];
+    },
+  });
   client.close = async () => undefined;
   return client as unknown as SQL;
 }

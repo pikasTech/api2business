@@ -217,3 +217,46 @@ test('a same-day month supplies the shorter window without mixing filters, chang
   await read(url,7,false)
   expect(calls.slice(2)).toEqual([url+':cache',url+':cache'])
 })
+
+test('a cold month can show verified daily totals from the other window without using its chart or overriding a later selection',async()=>{
+  const source = await Bun.file(new URL('ranking.js',import.meta.url)).text()
+  const code = source.slice(source.indexOf('async function rankingResponse'),source.indexOf('async function refreshRankingPage'))
+  const endDate = new Date().toISOString().slice(0,10)
+  const points = (count:number)=>Array.from({length:count},()=>({profitCny:100,selfCostCny:2}))
+  const rank = (days:number)=>({activeUsers:1,excludeInternal:true,rows:[],totals:{requests:3},endDate,
+    trend:{timezone:'UTC',days,endDate,points:points(days)}})
+  const url='/api/ranking?days=30&excludeInternal=true'
+  for (const kind of ['valid','differentFilter','incomplete','yesterday','stale','error','finished','noTotals']) {
+    const rank7:any=rank(7)
+    if(kind==='differentFilter') rank7.excludeInternal=false
+    if(kind==='incomplete') rank7.trend.points.pop()
+    if(kind==='yesterday') rank7.endDate=rank7.trend.endDate='2022-01-01'
+    if(kind==='error') rank7.costError='unsupported'
+    if(kind==='noTotals') delete rank7.totals
+    const requests:string[]=[]
+    const rendered:any[]=[]
+    const node={textContent:''}
+    let accept!:(result:any)=>void
+    const preview=new Promise(resolve=>{accept=resolve})
+    const env:any = {validRanking,rankingToday,rankingWindows:new Map(),rankingSnapshot:null,rankingLoading:true,rankingRequest:1,
+      $:()=>node, renderRankingSummary:(_:unknown,data:any)=>rendered.push(data),
+      requestJson:async(path:string,options:any)=>{
+        requests.push(path+':'+String(options.refresh))
+        if (path===url && !options.refresh) return {ranking:{trend:{days:30,points:[]}}}
+        if (options.refresh) return {ranking:rank(30)}
+        return preview
+      }}
+    const {read,show}=runInNewContext(code+'\n;({read:rankingResponse,show:previewRankingDay})',env)
+    const result=await read(url,30,false,false,()=>{void show(30,true,1)})
+    expect(result.ranking.trend.days).toBe(30)
+    const joining=show(30,true,1)
+    if(kind==='stale') env.rankingRequest++
+    if(kind==='finished') env.rankingLoading=false
+    accept({ranking:rank7})
+    await joining
+    expect(requests).toEqual([url+':false',url.replace('days=30','days=7')+':false',url+':true'])
+    expect(rendered.length>0).toBe(kind==='valid')
+    expect(node.textContent.includes('30 天')).toBe(kind==='valid')
+    expect(env.rankingSnapshot).toBeNull()
+  }
+})
