@@ -1,5 +1,6 @@
 const recoverableConnectionPatterns = [
   /connection (?:is )?closed/iu,
+  /^Failed to bind query: ConnectionClosed\b/iu,
   /connection terminated/iu,
   /connection reset/iu,
   /server closed the connection unexpectedly/iu,

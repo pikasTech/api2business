@@ -48,6 +48,7 @@ export class OperationsStore {
   private recyclePromise: Promise<void> | null = null;
   private closed = false;
   private readTimeouts = 0;
+  private activeOperations = 0;
   private connectionRecycles = 0;
   private retirementFailures = 0;
 
@@ -487,7 +488,7 @@ export class OperationsStore {
           errorType: error instanceof Error ? error.name : "unknown", valuesPrinted: false }));
         throw error;
       }
-    });
+    }, timeoutMs < this.readTimeoutMs);
   }
 
   private async persistQuery<T>(query: () => PromiseLike<T> & { cancel?: () => void }): Promise<T> {
@@ -505,6 +506,8 @@ export class OperationsStore {
 
   private async readDeadline<T>(query: PromiseLike<T> & { cancel?: () => void }, timeoutMs: number): Promise<T> {
     let timer: ReturnType<typeof setTimeout> | undefined;
+    const businessRead = timeoutMs === this.readTimeoutMs;
+    if (businessRead) this.activeOperations++;
     try {
       return await Promise.race([
         Promise.resolve(query),
@@ -519,23 +522,30 @@ export class OperationsStore {
       ]);
     } finally {
       if (timer) clearTimeout(timer);
+      if (businessRead) this.activeOperations--;
     }
   }
 
-  private async withConnectionRecovery<T>(operation: () => Promise<T>): Promise<T> {
+  private async withConnectionRecovery<T>(operation: () => Promise<T>, shortProbe = false): Promise<T> {
+    // A readiness SELECT can time out in the queue before the data queries
+    // have reached their own deadline. Never disconnect those queries just
+    // because of the shorter probe. Genuine connection errors still recycle.
+    const recover = async (error: unknown, generation: number) => {
+      const timeout = error instanceof Error && error.name === "operations_read_timeout";
+      if (!timeout && !isRecoverableDatabaseConnectionError(error)) throw error;
+      if (shortProbe && timeout && this.activeOperations > 0) return;
+      await this.recycleConnections(generation);
+    };
     const observedGeneration = this.connectionGeneration;
     try {
       return await operation();
     } catch (error) {
-      if (!isRecoverableDatabaseConnectionError(error) && !(error instanceof Error && error.name === "operations_read_timeout")) throw error;
-      await this.recycleConnections(observedGeneration);
+      await recover(error, observedGeneration);
       const retryGeneration = this.connectionGeneration;
       try {
         return await operation();
       } catch (retryError) {
-        if (isRecoverableDatabaseConnectionError(retryError) || (retryError instanceof Error && retryError.name === "operations_read_timeout")) {
-          await this.recycleConnections(retryGeneration);
-        }
+        await recover(retryError, retryGeneration);
         throw retryError;
       }
     }
@@ -631,10 +641,19 @@ export class OperationsStore {
       ), per_sample AS (
         SELECT account_id,at,MAX(rate_cny) AS rate_cny,MAX(wallet_rate_cny) AS wallet_rate_cny
         FROM anchored GROUP BY account_id,at
+      ), compared AS (
+        -- Ignore repeated readings before the expensive carry-forward windows.
+        -- A missing field keeps its prior value and is never a rate change.
+        SELECT *, LAG(rate_cny) OVER w AS prior_rate, LAG(wallet_rate_cny) OVER w AS prior_wallet
+        FROM per_sample WINDOW w AS (PARTITION BY account_id ORDER BY at)
+      ), candidates AS (
+        SELECT account_id,at,rate_cny,wallet_rate_cny FROM compared
+        WHERE (rate_cny IS NOT NULL AND rate_cny IS DISTINCT FROM prior_rate)
+           OR (wallet_rate_cny IS NOT NULL AND wallet_rate_cny IS DISTINCT FROM prior_wallet)
       ), filled AS (
         SELECT account_id,at,rate_cny,wallet_rate_cny,
           COUNT(rate_cny) OVER w AS rate_group,COUNT(wallet_rate_cny) OVER w AS wallet_group
-        FROM per_sample WINDOW w AS (PARTITION BY account_id ORDER BY at)
+        FROM candidates WINDOW w AS (PARTITION BY account_id ORDER BY at)
       ), carried AS (
         SELECT account_id,at,
           MAX(rate_cny) OVER (PARTITION BY account_id,rate_group) AS rate_cny,

@@ -16,11 +16,11 @@ test("quota monitor reads usage and summary without downloading unused per-accou
   const app = await read("./app.js");
   const html = await read("./quota-monitor.html");
   expect(app).not.toContain("/api/upstreams/usage-cache");
-  expect(app).toContain("quotaMonitorAccountRead('/api/upstreams/quota-monitor-usage', ids)");
+  expect(app).toContain("requestJson('/api/upstreams/quota-monitor-usage',");
   expect(app).toContain("requestJson('/api/upstreams/quota-summary',");
   expect(app).toContain("quotaMonitorExcludedWallets");
   expect(app).toContain("已过滤");
-  expect(app).toContain("/api/upstreams?page=1&pageSize=100");
+  expect(app).not.toContain("/api/upstreams?page=1&pageSize=100");
   expect(app).toContain("const [{ accounts, rows }, summary] = await Promise.all(");
   expect((await read("../src/http.ts"))).toContain("pageSize must be from 1 to 100");
   expect(html).toContain('id="quota-monitor-refresh-interval"');
@@ -64,7 +64,7 @@ test("shared navigation remains horizontally scrollable", async () => {
 test("account display names preserve provider suffixes", async () => {
   const source = await read("./app.js");
   const start = source.indexOf("export function displayAccountName(value, baseUrl = '')");
-  const end = source.indexOf("\n}\n\nconst poolParticipationColors", start) + 2;
+  const end = source.indexOf("\n}", start) + 2;
   const displayAccountName = new Function(`${source.slice(start, end).replace("export function", "function")}; return displayAccountName`)();
   expect(displayAccountName("https://hyueapi.com pro 0.2", "https://hyueapi.com")).toBe("https://hyueapi.com pro");
   expect(displayAccountName("https://foo.test Grok-0.24", "https://foo.test")).toBe("https://foo.test Grok-0.24");

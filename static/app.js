@@ -89,8 +89,8 @@ async function shell() {
     ['oauth-cost', '/oauth-cost', 'OAuth 实时成本'],
     ['bugteam-cost', '/bugteam-cost', 'BugTeam 实时成本'],
     ['account-import', '/account-import', '账号导入'],
+    ['upstreams', '/upstreams', '上游管理'],
   ]
-  const allPages = [...links, ['upstreams', '/upstreams', '上游管理']]
   const navLinks = entries => entries.map(([id, href, label]) =>
     `<a href="${href}"${page === id ? ' aria-current="page"' : ''}>${label}</a>`).join('')
   mount.innerHTML = `<header class="topbar">
@@ -105,7 +105,9 @@ async function shell() {
   </header>
   <dialog id="page-directory" aria-labelledby="directory-title">
     <header><h2 id="directory-title">全部页面</h2><form method="dialog"><button class="text-command" aria-label="关闭目录">关闭</button></form></header>
-    <nav aria-label="全部页面">${navLinks(allPages)}</nav>
+    <input id="directory-search" type="search" autocomplete="off" placeholder="查找页面或本页内容" aria-label="查找页面或本页内容">
+    <nav aria-label="全部页面">${navLinks(links)}</nav>
+    <p id="directory-empty" hidden role="status">未找到匹配项，请换个关键词</p>
     <section hidden><h3>本页直达</h3><nav aria-label="本页直达"></nav></section>
   </dialog>`
   const directory = $('#page-directory')
@@ -127,14 +129,44 @@ async function shell() {
     targets.push(button)
   }
   sections.querySelector('nav').append(...targets)
-  sections.hidden = !targets.length
-  $('#open-pages').onclick = () => directory.showModal()
+  const search = $('#directory-search')
+  const entries = Array.from(directory.querySelectorAll('nav > *'))
+  const filter = () => {
+    const term = search.value.trim().toLowerCase().replace(/\s+/gu, '')
+    for (const entry of entries) {
+      const label = (entry.textContent + ' ' + (entry.getAttribute('href') ?? '')).replace(/\s+/gu, '').toLowerCase()
+      entry.hidden = !label.includes(term)
+    }
+    sections.hidden = !targets.some(target => !target.hidden)
+    $('#directory-empty').hidden = entries.some(entry => !entry.hidden)
+  }
+  search.oninput = filter
+  search.onkeydown = event => {
+    if (event.isComposing || (event.key !== 'Enter' && event.key !== 'ArrowDown')) return
+    const first = entries.find(entry => !entry.hidden)
+    if (!first) return
+    event.preventDefault()
+    if (event.key === 'Enter') first.click()
+    else first.focus()
+  }
+  const openDirectory = (keyboard = false) => {
+    search.value = ''
+    filter()
+    directory.showModal()
+    if (keyboard) search.focus()
+  }
+  $('#open-pages').onclick = () => openDirectory()
+  directory.addEventListener('click', event => {
+    if (event.target !== directory) return
+    const box = directory.getBoundingClientRect()
+    if (event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom) directory.close()
+  })
   document.addEventListener('keydown', event => {
     if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'k' || event.altKey || event.shiftKey) return
     if (document.querySelector('dialog[open]:not(#page-directory)')) return
     event.preventDefault()
     if (directory.open) directory.close()
-    else directory.showModal()
+    else openDirectory(true)
   })
   for (const wrap of document.querySelectorAll('main .table-wrap')) {
     wrap.tabIndex = 0
@@ -239,49 +271,7 @@ export function displayAccountName(value, baseUrl = '') {
   return /^https?:\/\/\S+\s+\S+\s+\d+(?:\.\d{1,6})?$/u.test(raw) ? raw.replace(rateSuffix, '').trim() : raw
 }
 
-const poolParticipationColors = ['#afdd4a', '#78b8de', '#d6a94d', '#d77b70', '#9ba7d7', '#74c7a1', '#d49ad2', '#b6a37c']
-
-export function renderDonut({ ring, detail, items, center, centerLabel, emptyDetail, itemLabel, itemDetail, itemColor }) {
-  const normalized = items.filter((item) => Number(item.ratio) > 0)
-  let angle = 0
-  const stops = normalized.map((item, index) => {
-    const start = angle
-    angle += Number(item.ratio) * 360
-    const color = itemColor?.(item, index) ?? poolParticipationColors[index % poolParticipationColors.length]
-    return `${color} ${start}deg ${angle}deg`
-  })
-  ring.style.background = stops.length ? `radial-gradient(circle, var(--surface) 0 56%, transparent 57%), conic-gradient(${stops.join(',')})` : ''
-  ring.innerHTML = `<strong>${center}</strong><small>${centerLabel}</small>`
-  detail.textContent = ''
-  detail.style.display = 'none'
-  const hideDetail = () => { detail.style.display = 'none' }
-  const showDetail = (event, text) => {
-    detail.textContent = text
-    detail.style.display = 'block'
-    const parent = detail.parentElement
-    const parentBounds = parent.getBoundingClientRect()
-    const bounds = detail.getBoundingClientRect()
-    const left = Math.max(6, Math.min(event.clientX - parentBounds.left + 12, parentBounds.width - bounds.width - 6))
-    const top = Math.max(6, Math.min(event.clientY - parentBounds.top + 12, parentBounds.height - bounds.height - 6))
-    detail.style.left = `${left}px`
-    detail.style.top = `${top}px`
-  }
-  ring.onpointermove = (event) => {
-    const bounds = ring.getBoundingClientRect()
-    const x = event.clientX - bounds.left - bounds.width / 2
-    const y = event.clientY - bounds.top - bounds.height / 2
-    const distance = Math.hypot(x, y)
-    if (distance < bounds.width * .28 || distance > bounds.width * .52) { hideDetail(); return }
-    const ratio = ((Math.atan2(x, -y) * 180 / Math.PI + 360) % 360) / 360
-    let cursor = 0
-    const item = normalized.find((candidate) => {
-      cursor += Number(candidate.ratio)
-      return ratio <= cursor
-    }) ?? normalized.at(-1)
-    if (item) showDetail(event, `${itemLabel(item)}\n${itemDetail(item)}`)
-  }
-  ring.onpointerleave = hideDetail
-}
+export { renderDonut } from './score-visuals.js'
 
 const rankingRefreshIntervals = new Set([0, 30, 60, 120, 300])
 const rankingRefreshStorageKey = 'api2business.rankingRefreshIntervalSeconds.v1'
@@ -691,7 +681,7 @@ function refreshQuotaConsumption() {
 function quotaPieMarkup(group, rows) {
   const { total, available, unavailable, ratio } = quotaAvailabilityTotals(rows, group)
   const labels = { 'codex-mix': 'Codex 混池', 'no-degrade': '不降智分组', ultrafast: 'UltraFast', claude: 'Claude', 'claude-kiro': 'Claude Kiro', grok: 'Grok' }
-  return `<article class="quota-group-card"><div class="quota-group-card-head"><div><p class="eyebrow">${labels[group]}</p><h3>${quotaDisplay(total)}</h3></div><span>${number(rows.length)} 个上游钱包</span></div><div class="quota-pie" style="--quota-pie:${ratio * 360}deg"><strong>${number(ratio * 100, 0)}%</strong><small>正余额中可用占比</small></div><dl><div><dt>可用额度</dt><dd>${quotaDisplay(available)}</dd></div><div><dt>不可用 / 欠费</dt><dd>${quotaDisplay(unavailable)}</dd></div></dl></article>`
+  return `<article class="quota-group-card"><div class="quota-group-card-head"><div><p class="eyebrow">${labels[group]}</p><h3>${quotaDisplay(total)}</h3></div><span>${number(rows.length)} 个上游钱包</span></div><div class="quota-pie" style="--quota-pie:${ratio * 360}deg"><strong>${number(ratio * 100, 0)}%</strong><small title="正余额中可用占比">可用占比</small></div><dl><div><dt>可用额度</dt><dd>${quotaDisplay(available)}</dd></div><div><dt>不可用 / 欠费</dt><dd>${quotaDisplay(unavailable)}</dd></div></dl></article>`
 }
 
 function renderQuotaCards() {
@@ -711,7 +701,7 @@ function renderQuotaMonitor() {
   const totalPages = Math.max(1, Math.ceil(sorted.length / quotaMonitorPageSize)); quotaMonitorPageNumber = Math.min(quotaMonitorPageNumber, totalPages)
   const pageRows = sorted.slice((quotaMonitorPageNumber - 1) * quotaMonitorPageSize, quotaMonitorPageNumber * quotaMonitorPageSize)
   const body = $('#quota-monitor-body'); if (body) body.innerHTML = pageRows.length ? pageRows.map((row) => `<tr><td>${upstreamWalletMarkup(row)}<small>${number(row.accountCount)} 个账号 · ${escapeHtml(row.wallet)}</small></td><td>${quotaDisplay(row.remaining)}</td><td>${quotaDisplay(row.consumed24h)}</td><td>${quotaDisplay(row.consumption['codex-mix'])}</td><td>${quotaDisplay(row.consumption['no-degrade'])}</td><td>${quotaDisplay(row.consumption.ultrafast)}<small>${number(row.ultraRequests)} 次</small></td><td>${quotaDisplay(row.consumption.claude)}</td><td>${quotaDisplay(row.consumption['claude-kiro'])}</td><td>${quotaDisplay(row.consumption.grok)}</td><td>${escapeHtml(row.groups.join('、') || '—')}</td></tr>`).join('') : '<tr><td colspan="10" class="empty">暂无额度缓存数据</td></tr>'
-  const state = $('#quota-monitor-state'); if (state.dataset.state === 'ready') state.textContent = `上游总资产 ${quotaDisplay(quotaMonitorTotalRemaining)} · ${quotaRangeLabel(quotaMonitorRange)} · 已过滤 ${number(quotaMonitorExcludedWallets.size)} 个自有钱包 · 读取 ${number(quotaMonitorRows.length)} 个上游钱包 · 共 ${totalPages} 页 · ${quotaReadAt.toLocaleTimeString('zh-CN', { hour12: false })}`
+  const state = $('#quota-monitor-state'); if (state.dataset.state === 'ready') state.textContent = `上游总资产 ${quotaDisplay(quotaMonitorTotalRemaining)} · ${quotaRangeLabel(quotaMonitorRange)} · 已过滤 ${number(quotaMonitorExcludedWallets.size)} 个自有钱包 · 读取 ${number(quotaMonitorRows.length)} 个上游钱包 · 共 ${totalPages} 页 · ${quotaReadAt.toLocaleTimeString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false })}`
   const consumptionLabel = $('#quota-monitor-consumption-label'); if (consumptionLabel) consumptionLabel.textContent = `${quotaRangeLabel(quotaMonitorRange)}消耗`
   const pageLabel = $('#quota-monitor-page'); if (pageLabel) pageLabel.textContent = `${quotaMonitorPageNumber} / ${totalPages} · ${number(sorted.length)} 条`
   $('#quota-monitor-prev')?.toggleAttribute('disabled', quotaMonitorPageNumber <= 1); $('#quota-monitor-next')?.toggleAttribute('disabled', quotaMonitorPageNumber >= totalPages)
@@ -723,26 +713,11 @@ function renderQuotaMonitor() {
   })
 }
 
-async function quotaMonitorAccountRead(path, accountIds) {
-  const chunks = []
-  for (let index = 0; index < accountIds.length; index += 100) chunks.push(accountIds.slice(index, index + 100))
-  const results = await Promise.all(chunks.map(chunk => requestJson(`${path}?accountIds=${chunk.join(',')}`)))
-  return results.flatMap(item => item.rows ?? [])
-}
-
 async function readQuotaUsage() {
-  const first = await requestJson('/api/upstreams?page=1&pageSize=100')
-  const accounts = [...first.accounts]
-  // Keep the database queue bounded even for a directory larger than 2,000 accounts.
-  for (let page = 2; page <= first.totalPages; page += 4) {
-    const count = Math.min(4, first.totalPages - page + 1)
-    const pages = await Promise.all(Array.from({ length: count }, (_, i) =>
-      requestJson(`/api/upstreams?page=${page + i}&pageSize=100`)))
-    for (const next of pages) accounts.push(...next.accounts)
-  }
-  const ids = accounts.map(row => Number(row.id)).filter(Number.isSafeInteger)
-  const rows = await quotaMonitorAccountRead('/api/upstreams/quota-monitor-usage', ids)
-  return { accounts, rows }
+  // The unfiltered view returns a compact directory and all groups in one snapshot.
+  const data = await requestJson('/api/upstreams/quota-monitor-usage', {}, 45000)
+  if (!Array.isArray(data.accounts) || !Array.isArray(data.rows)) throw new Error('额度数据不完整，请刷新后重试')
+  return data
 }
 
 let quotaGroupHistoryPoints = []
@@ -1326,7 +1301,8 @@ async function boot() {
   }
 }
 
-boot().catch((error) => {
+boot().then(() => { document.body.dataset.boot = 'ready' }).catch((error) => {
+  document.body.dataset.boot = 'failed'
   const target = $('.workspace') ?? $('main')
   if (target) target.insertAdjacentHTML('afterbegin', `<div class="fatal-state" role="alert">${escapeHtml(error instanceof Error ? error.message : String(error))} <a href="${escapeHtml(location.href)}">重新加载</a></div>`)
 })

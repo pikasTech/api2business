@@ -134,29 +134,28 @@ export type ConsumptionStallReport = {
 };
 
 export const consumptionStallSql = `
-WITH probe_keys AS (
-  SELECT k.id FROM api_keys k LEFT JOIN users u ON u.id=k.user_id
+WITH probe_keys AS MATERIALIZED (
+  SELECT k.id, SUBSTRING(k.name FROM '^api2business-probe-([0-9]+)$')::int AS account_id
+  FROM api_keys k LEFT JOIN users u ON u.id=k.user_id
   WHERE u.email='monitor-user@sub2api.platform-infra.local'
     OR LOWER(COALESCE(k.name,'')) LIKE 'api2business-probe-%'
-), probe_accounts AS (
-  SELECT k.id AS api_key_id,
-    SUBSTRING(k.name FROM '^api2business-probe-([0-9]+)$')::int AS account_id
-  FROM api_keys k LEFT JOIN users u ON u.id=k.user_id
-  WHERE (u.email='monitor-user@sub2api.platform-infra.local'
-    OR LOWER(COALESCE(k.name,'')) LIKE 'api2business-probe-%')
-    AND k.name ~ '^api2business-probe-[0-9]+$'
+), recent AS MATERIALIZED (
+  -- Read the two windows once, retaining only the fields used by the report.
+  SELECT u.account_id, u.api_key_id, u.group_id, u.created_at, u.total_cost,
+    u.requested_model, u.model, u.upstream_model
+  FROM usage_logs u
+  WHERE u.created_at >= $1::timestamptz AND u.created_at < $3::timestamptz
 ), probe_window AS (
-  SELECT p.account_id,
-    COUNT(*) FILTER (WHERE w.kind='usage')::int AS usage_count,
-    COUNT(*) FILTER (WHERE w.kind='error')::int AS error_count
+  SELECT p.account_id, SUM(w.usage_count)::int AS usage_count, SUM(w.error_count)::int AS error_count
   FROM (
-    SELECT api_key_id,'usage' AS kind FROM usage_logs
-    WHERE created_at >= $2::timestamptz AND created_at < $3::timestamptz
+    SELECT api_key_id, COUNT(*) AS usage_count, 0 AS error_count
+    FROM recent WHERE created_at >= $2::timestamptz GROUP BY api_key_id
     UNION ALL
-    SELECT api_key_id,'error' AS kind FROM ops_error_logs
+    SELECT api_key_id, 0 AS usage_count, COUNT(*) AS error_count FROM ops_error_logs
     WHERE created_at >= $2::timestamptz AND created_at < $3::timestamptz
+    GROUP BY api_key_id
   ) w
-  JOIN probe_accounts p ON p.api_key_id=w.api_key_id
+  JOIN probe_keys p ON p.id=w.api_key_id AND p.account_id IS NOT NULL
   GROUP BY p.account_id
 ), real_usage AS (
   -- Keep provider cost NULL when total_cost is unavailable. Coalescing it to
@@ -164,11 +163,10 @@ WITH probe_keys AS (
   SELECT u.account_id, u.group_id, u.created_at, u.total_cost AS provider_cost,
     COALESCE(NULLIF(TRIM(u.requested_model),''),NULLIF(TRIM(u.model),''),NULLIF(TRIM(u.upstream_model),''),'unknown') AS model,
     CASE WHEN u.created_at >= $2::timestamptz THEN 'current' ELSE 'previous' END AS window_key
-  FROM usage_logs u
+  FROM recent u
   LEFT JOIN probe_keys p ON p.id=u.api_key_id
   LEFT JOIN groups g ON g.id=u.group_id
-  WHERE u.created_at >= $1::timestamptz AND u.created_at < $3::timestamptz
-    AND p.id IS NULL
+  WHERE p.id IS NULL
     AND LOWER(COALESCE(g.name,'')) NOT LIKE 'api2business-probe-%'
     AND NOT ${audioRequestSql("u")}
 ), account_usage AS (

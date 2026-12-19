@@ -111,7 +111,7 @@ webProbe:
       outputLimits: { failures: 12, network: 40, console: 12 }
     bugteam-cost-mobile:
       path: /bugteam-cost
-      readySelector: "#bugteam-state"
+      readySelector: 'body[data-hours] #bugteam-state'
       screenshotName: api2business-bugteam-cost-mobile.png
       mobileScreenshotName: api2business-bugteam-cost-mobile-secondary.png
       viewport: { width: 390, height: 844 }
@@ -122,7 +122,7 @@ webProbe:
       outputLimits: { failures: 12, network: 40, console: 12 }
     observability:
       path: /observability
-      readySelector: '#observability-state[data-ready="true"]'
+      readySelector: 'body:has(#ob-probe-state[data-ready=true]) #observability-state[data-ready=true]'
       screenshotName: api2business-observability-desktop.png
       mobileScreenshotName: api2business-observability-mobile.png
       viewport:
@@ -153,7 +153,7 @@ webProbe:
 
     operations:
       path: /operations
-      readySelector: '#cash-page[data-ready=true]'
+      readySelector: 'body:has(#audit-page[data-ready=true]) #cash-page[data-ready=true]'
       screenshotName: api2business-operations-desktop.png
       mobileScreenshotName: api2business-operations-mobile.png
       viewport: { width: 1920, height: 1080 }
@@ -165,7 +165,7 @@ webProbe:
 
     oauth-cost:
       path: /oauth-cost
-      readySelector: '#oauth-cost-state[data-state=ready]'
+      readySelector: 'body:has(#oauth-runtime-state[data-state=ready]) #oauth-cost-state[data-state=ready]'
       screenshotName: api2business-oauth-cost-desktop.png
       mobileScreenshotName: api2business-oauth-cost-mobile.png
       viewport: { width: 1920, height: 1080 }
@@ -177,7 +177,7 @@ webProbe:
 
     upstreams:
       path: /upstreams
-      readySelector: '#upstream-state[data-state=ready]'
+      readySelector: 'body[data-boot=ready] #upstream-state[data-state=ready]'
       screenshotName: api2business-upstreams-desktop.png
       mobileScreenshotName: api2business-upstreams-mobile.png
       viewport: { width: 1920, height: 1080 }

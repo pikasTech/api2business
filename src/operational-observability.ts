@@ -196,6 +196,7 @@ export class OperationalObservability {
   private heartbeat: ReturnType<typeof setInterval> | null = null;
   private pending = new Set<Promise<void>>();
   private beat: Promise<void> | null = null;
+  private probeCostReads = new Map<string, Promise<Row>>();
   private probeCostCache = new Map<string, { expiresAt: number; payload: Row }>();
   constructor(private config: AppConfig, private store: OperationsStore, private reads: Sub2ApiReadClient) {}
   async start() {
@@ -269,6 +270,22 @@ export class OperationalObservability {
     const key = `${days}:${end ?? "live"}`;
     const cached = this.probeCostCache.get(key);
     if (!refresh && cached && cached.expiresAt > Date.now()) return cached.payload;
+    const active = this.probeCostReads.get(key);
+    if (!refresh && active) return active;
+    const pending = this.collectProbeCosts(days, until, asOf);
+    this.probeCostReads.set(key, pending);
+    try {
+      const result = await pending;
+      if (this.probeCostReads.get(key) === pending) {
+        this.probeCostCache.set(key,{ expiresAt:Date.now()+60_000,payload:result });
+        if (this.probeCostCache.size > 24) this.probeCostCache.delete(this.probeCostCache.keys().next().value!);
+      }
+      return result;
+    } finally {
+      if (this.probeCostReads.get(key) === pending) this.probeCostReads.delete(key);
+    }
+  }
+  private async collectProbeCosts(days: number, until: number, asOf: string) {
     const queryStart = new Date(until - (days + 9) * 86_400_000).toISOString();
     // Keep the seven complete days and their rate lookback identical for every
     // display length. Older display rows must not change carried recent rates.
@@ -285,12 +302,9 @@ export class OperationalObservability {
     });
     const sources = { queryStartedAt:query.queryStartedAt,queryCompletedAt:query.queryCompletedAt,
       queueDurationMs:query.queueDurationMs,queryDurationMs:query.queryDurationMs };
-    const result = { ...payload, sources };
-    this.probeCostCache.set(key,{ expiresAt:Date.now()+60_000,payload:result });
-    if (this.probeCostCache.size > 24) this.probeCostCache.delete(this.probeCostCache.keys().next().value!);
-    return result;
+    return { ...payload, sources };
   }
-  async consumptionStalls(start?: string | null,end?: string | null) {
+  async consumptionStalls(start?: string | null,end?: string | null, snapshot?: { cache: Row[]; capturedAt: string }) {
     if (!this.config.observability) throw new Error("observability is not configured in owning YAML");
     const window=observationWindow(start,end);
     const previousEnd=window.start;
@@ -302,8 +316,8 @@ export class OperationalObservability {
     const facts=row(query.rows[0]?.facts);
     const accounts=parseConsumptionStallAccountFacts(facts.accounts);
     const demand=parseConsumptionStallDemandFacts(facts.demand);
-    const cache=await this.store.getUpstreamUsageCache([]);
-    const observedAt=new Date().toISOString();
+    const cache=snapshot?.cache ?? await this.store.getUpstreamUsageCache([]);
+    const observedAt=snapshot?.capturedAt ?? new Date().toISOString();
     const wallets=walletGovernance(consumptionStallWalletAccounts(accounts),cache,this.config,observedAt).wallets as ConsumptionStallWallet[];
     const report=evaluateConsumptionStalls({accounts,demand,wallets,config:this.config.observability,
       excludedWalletKeys:this.config.operations.upstreamManagement.quotaMonitor?.excludedWalletKeys ?? [],
@@ -344,7 +358,7 @@ export class OperationalObservability {
       sourceCoverage={...taskScopeSourceCoverage(null),status:"unavailable",complete:false,error:"source_coverage_query_failed"};
     }
     const capturedAt=new Date().toISOString();
-    const consumptionStalls=await this.consumptionStalls(window.start,window.end);
+    const consumptionStalls=await this.consumptionStalls(window.start,window.end,{cache,capturedAt});
     const coverage=observerCoverage(http.instances,window.start,window.end);
     const settings=this.config.observability;
     const total=Number(facts.succeeded)+Number(facts.failed);

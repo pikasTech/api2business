@@ -224,3 +224,25 @@ test('success SLO requires strictly above 95 without rounding; historical compar
  expect(slo(99.9,99.9,'min')).toMatchObject({comparison:'gte',status:'met'});
  expect(slo(30000,30000,'max')).toMatchObject({comparison:'lte',status:'met'});
 });
+
+test('concurrent probe cost views share reads and a failed read releases the window', async () => {
+  let requests=0;
+  const store={observedCostRates:async()=>[],getUpstreamUsageCache:async()=>[]};
+  const reads={query:async()=>{
+    requests++;
+    if (requests===1) throw Error('fixture unavailable');
+    return {rows:[{facts:{days:[],probeCosts:[]}}]};
+  }};
+  const service=new OperationalObservability({...config,monitor:{timezone:'Asia/Shanghai'}} as AppConfig,
+    store as unknown as ConstructorParameters<typeof OperationalObservability>[1],
+    reads as unknown as ConstructorParameters<typeof OperationalObservability>[2]);
+  const failed=await Promise.allSettled([service.probeCosts(7,at),service.probeCosts(7,at)]);
+  expect(failed.map(x=>x.status)).toEqual(['rejected','rejected']);
+  expect(requests).toBe(1);
+  const same=await Promise.all([service.probeCosts(7,at),service.probeCosts(7,at)]);
+  expect(same[0]).toBe(same[1]);
+  await service.probeCosts(7,at);
+  expect(requests).toBe(2);
+  await service.probeCosts(7,at,true);
+  expect(requests).toBe(3);
+});

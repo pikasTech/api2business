@@ -297,3 +297,36 @@ for (const kind of ["http", "heartbeat", "retention"] as const) {
     } finally { await store.close(); }
   });
 }
+
+test('a short readiness timeout cannot retire the pool underneath an active report', async () => {
+  let checks = 0;
+  let finish!: (rows: unknown[]) => void;
+  const report = new Promise<unknown[]>(resolve => { finish = resolve; });
+  const store = new OperationsStore('postgres://fixture', () => sqlClient(async sql => {
+    if (!sql.includes('SELECT 1 AS ok')) return report;
+    checks++;
+    throw Object.assign(new Error('probe deadline'), { name: 'operations_read_timeout' });
+  }));
+  try {
+    const active = store.getSnapshot('observability:fixture');
+    await expect(store.health()).rejects.toMatchObject({ name: 'operations_read_timeout' });
+    expect(checks).toBe(2);
+    expect(store.connectionStatus().connectionRecycles).toBe(0);
+    finish([{payload: {ok: true}}]);
+    expect(await active).toMatchObject({payload: {ok: true}});
+  } finally { finish([]); await store.close(); }
+});
+
+test('Bun bind ConnectionClosed retries reads once, never a business write', async () => {
+  let reads = 0, writes = 0;
+  const store = new OperationsStore('postgres://fixture', () => sqlClient(async sql => {
+    if (sql.includes('INSERT INTO')) writes++;
+    else if (++reads > 1) return [{payload:{ok:true}}];
+    throw Error('Failed to bind query: ConnectionClosed');
+  }));
+  try {
+    expect(await store.getSnapshot('report')).toMatchObject({payload:{ok:true}});
+    await expect(store.completeSnapshot('report','test',{},new Date().toISOString())).rejects.toThrow('ConnectionClosed');
+    expect({reads,writes}).toEqual({reads:2,writes:1});
+  } finally { await store.close(); }
+});

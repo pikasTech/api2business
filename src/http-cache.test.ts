@@ -53,7 +53,7 @@ test("only hashed build outputs are cached by the L1 browser", async () => {
   expect(config).toContain("frontendNoStoreHeaders");
   expect(config).toContain('"Cache-Control": "private, no-store, max-age=0, must-revalidate"');
   expect(config).toContain("headers: frontendNoStoreHeaders");
-  expect(config).toContain("preview: listener");
+  expect(config).toContain("preview: { ...listener, headers: {} }");
   expect(config).toContain("if (assets.has(path))");
   expect(config).toContain("Object.entries(frontendNoStoreHeaders)");
   expect(config).toContain('pathname === "/upstream-scheduling-v2"');
