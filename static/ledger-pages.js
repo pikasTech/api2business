@@ -1,4 +1,4 @@
-import { bindHistoryChartTooltip, finiteChartValue, historyChartMarkup } from './history-chart.js?v=signed-balance-v1'
+import { renderHistoryChart, finiteChartValue } from './history-chart.js?v=signed-balance-v1'
 import { balanceNumber } from './balance-format.js?v=signed-balance-v1'
 import {
   $,
@@ -38,7 +38,8 @@ let oauthRefreshDueAt = null
 let oauthCutoffCountdownTimer = null
 let oauthCutoffDueAt = null
 let oauthCutoffRunning = false
-let oauthCostLoading = false
+let oauthRequest = 0
+let runtimeRequest = 0
 
 const oauthRefreshIntervalStorageKey = 'api2business.operations.oauth-refresh-interval.v2'
 const oauthRefreshIntervals = new Set([0, 30, 60, 120, 300])
@@ -69,19 +70,17 @@ function renderOauthRuntimeSummary(summary) {
   const points = Array.isArray(summary.history) ? summary.history : []
   const latestSampleSpeed = points.at(-1)?.sampleApiAmountUsdPerHour
   $('#oauth-runtime-sample-speed').textContent = latestSampleSpeed == null || !Number.isFinite(Number(latestSampleSpeed)) ? '暂不可计算' : usdText(latestSampleSpeed, 2)
-  $('#oauth-runtime-consumption-chart').innerHTML = historyChartMarkup(points, {
+  renderHistoryChart($('#oauth-runtime-consumption-chart'), points, {
     series: [
       { key: 'sampleApiAmountUsdPerHour', className: 'chart-sample-speed', label: '当前采样' },
       { key: 'rollingApiAmountUsdPerHour', className: 'chart-rolling-speed', label: '一小时滚动' },
     ],
     valueFormatter: (value) => usdText(value, value < 10 ? 2 : 1), unit: 'API 美元 / 小时', ariaLabel: 'OAuth API 产出速度',
   })
-  $('#oauth-runtime-remaining-chart').innerHTML = historyChartMarkup(points, {
+  renderHistoryChart($('#oauth-runtime-remaining-chart'), points, {
     series: [{ key: 'remainingExpectedApiAmountUsd', className: 'chart-schedulable', label: '实时剩余预期' }],
     valueFormatter: (value) => usdText(value, 1), unit: 'API 美元', ariaLabel: 'OAuth 实时剩余预期',
   })
-  bindHistoryChartTooltip($('#oauth-runtime-consumption-chart'))
-  bindHistoryChartTooltip($('#oauth-runtime-remaining-chart'))
   renderOauthForecast()
 }
 
@@ -294,38 +293,52 @@ function scheduleOauthCostRefresh() {
   oauthRefreshTimer = setTimeout(async () => {
     oauthRefreshDueAt = null
     renderOauthRefreshCountdown()
-    if (!document.hidden) await loadOauthCost({ automatic: true, refresh: true }).catch(error => console.error('自动刷新失败', error))
-    scheduleOauthCostRefresh()
+    if (!document.hidden) await loadOauthCost({ automatic: true, refresh: true })
+    else scheduleOauthCostRefresh()
   }, interval * 1000)
 }
 
-async function loadOauthCost({ automatic = false, refresh = false } = {}) {
-  if (oauthCostLoading) return
-  oauthCostLoading = true
+async function loadRuntime(profile) {
+  const request = ++runtimeRequest
+  try {
+    const data = await requestJson(`/api/oauth/runtime-summary?profile=${profile}`)
+    if (request === runtimeRequest) renderOauthRuntimeSummary(data)
+  } catch (error) {
+    if (request === runtimeRequest) $('#oauth-runtime-state').textContent = '采样读取失败：' + error.message
+  }
+}
+
+async function loadOauthCost({ automatic = false, refresh = false, page = oauthPage, archivedPage = oauthArchivedPage, paging = false } = {}) {
+  const request = ++oauthRequest
+  const profile = oauthProfile
   const button = $('#oauth-cost-refresh')
+  const state = $('#oauth-cost-state')
+  clearOauthRefreshTimer()
   button.disabled = true
   button.classList.add('is-loading')
   button.setAttribute('aria-busy', 'true')
-  $('#oauth-cost-state').textContent = automatic ? '自动刷新中，正在通过单连接队列核算…' : '正在通过单连接队列核算…'
+  state.dataset.state = 'loading'
+  state.textContent = automatic ? '正在自动刷新…' : '正在读取号池成本…'
+  if (!paging) void loadRuntime(profile)
   try {
-    const cutoffHistoryRequest = loadOauthCutoffHistory().catch(() => null)
-    const runtimeRequest = requestJson(`/api/oauth/runtime-summary?profile=${oauthProfile}`)
-      .then(renderOauthRuntimeSummary)
-      .catch((error) => {
-        $('#oauth-runtime-state').textContent = `采样读取失败：${error instanceof Error ? error.message : String(error)}`
-      })
-    const data = await requestJson(`/api/operations/oauth-cost?profile=${oauthProfile}&page=${oauthPage}&archivedPage=${oauthArchivedPage}`, { refresh }, 60000)
+    const data = await requestJson(`/api/operations/oauth-cost?profile=${profile}&page=${page}&archivedPage=${archivedPage}`, { refresh }, 60000)
+    if (request !== oauthRequest) return
     renderOauthCost(data)
-    await Promise.all([runtimeRequest, cutoffHistoryRequest])
+    oauthPage = Number(data.pagination?.page ?? page)
+    oauthArchivedPage = Number(data.archived?.pagination?.page ?? archivedPage)
+    state.dataset.state = 'ready'
+    delete document.body.dataset.oauthPending
   } catch (error) {
-    $('#oauth-cost-state').textContent = `核算失败：${error instanceof Error ? error.message : String(error)}`
-    throw error
+    if (request !== oauthRequest) return
+    state.dataset.state = 'error'
+    state.textContent = `核算失败：${error.message}，请刷新重试`
   } finally {
-    button.disabled = false
-    button.classList.remove('is-loading')
-    button.removeAttribute('aria-busy')
-    oauthCostLoading = false
-    if (!automatic) scheduleOauthCostRefresh()
+    if (request === oauthRequest) {
+      button.disabled = false
+      button.classList.remove('is-loading')
+      button.removeAttribute('aria-busy')
+      scheduleOauthCostRefresh()
+    }
   }
 }
 
@@ -359,13 +372,16 @@ async function loadOauthCutoffHistory() {
   if (oauthCutoffHistoryLoading) return
   oauthCutoffHistoryLoading = true
   try {
-    const data = await requestJson('/api/oauth/api-key-cutoff/history')
+    const data = await requestJson('/api/oauth/api-key-cutoff/history', { refresh: true })
     oauthCutoffLogs = (data.events ?? []).filter((row) => row.trigger !== 'external-error').map((row) => ({
       ...row,
       trigger: cutoffTriggerLabel(row),
       resultLabel: row.action === 'restore' ? `成功 · 恢复 ${number(row.afterCount)} 个` : '成功',
     }))
     renderOauthCutoffLogs()
+    $('#oauth-log-state').textContent = ''
+  } catch (error) {
+    $('#oauth-log-state').textContent = '记录读取失败：' + error.message
   } finally {
     oauthCutoffHistoryLoading = false
   }
@@ -385,10 +401,16 @@ async function runExternalCutoff() {
   } catch (error) { if (state) state.textContent = error instanceof Error ? error.message : String(error) }
   finally { button.disabled = false; button.classList.remove('is-loading') }
 }
+let cutoffHistoryVisible = false
 function startOauthCutoffHistoryRefresh() {
+  const history = $('.oauth-cutoff-log-section')
+  new IntersectionObserver(([entry]) => {
+    cutoffHistoryVisible = entry.isIntersecting
+    if (cutoffHistoryVisible && !document.hidden) void loadOauthCutoffHistory()
+  }, { rootMargin: '250px' }).observe(history)
   if (oauthCutoffHistoryTimer !== null) clearInterval(oauthCutoffHistoryTimer)
   oauthCutoffHistoryTimer = setInterval(() => {
-    if (!document.hidden) void loadOauthCutoffHistory().catch(error => console.error('历史读取失败', error))
+    if (!document.hidden && cutoffHistoryVisible) void loadOauthCutoffHistory()
   }, 5000)
 }
 function renderOauthCutoffLogs() {
@@ -451,7 +473,7 @@ async function cutoffOauthApiKeys() {
     const failedLabel = error instanceof Error ? error.message : String(error)
     const failed = readOauthCutoffLogs().map((item) => item.result === 'pending' ? { ...item, result: 'failed', resultLabel: failedLabel } : item)
     saveOauthCutoffLogs(failed); renderOauthCutoffLogs()
-    await loadOauthCost({ refresh: true }).catch(() => null)
+    await loadOauthCost({ refresh: true })
   } finally {
     oauthCutoffRunning = false
     $('#oauth-api-key-restore').disabled = false
@@ -490,6 +512,12 @@ export async function oauthCostPage() {
       const selected = button.dataset.oauthProfile
       if (selected !== 'codex' && selected !== 'grok' || selected === oauthProfile) return
       oauthProfile = selected
+      document.body.dataset.oauthPending = 'true'
+      $('#oauth-runtime-state').textContent = '正在读取' + (selected === 'grok' ? ' Grok' : ' Codex') + ' 采样…'
+      for (const id of ['sample-speed', 'consumed']) $('#oauth-runtime-' + id).textContent = '—'
+      for (const id of ['consumption', 'remaining']) $('#oauth-runtime-' + id + '-chart').replaceChildren()
+      const schedulable = $('#oauth-api-key-schedulable')
+      if (schedulable) { schedulable.textContent = '—'; delete schedulable.dataset.value }
       oauthRuntimeSnapshot = null
       oauthCurrentRemainingExpected = null
       renderOauthForecast()
@@ -513,10 +541,14 @@ export async function oauthCostPage() {
   $('#oauth-cost-form').addEventListener('submit', async (event) => {
     event.preventDefault(); oauthPage = 1; oauthArchivedPage = 1; await loadOauthCost({ refresh: true })
   })
-  $('#oauth-prev').addEventListener('click', async () => { oauthPage -= 1; await loadOauthCost({ refresh: true }) })
-  $('#oauth-next').addEventListener('click', async () => { oauthPage += 1; await loadOauthCost({ refresh: true }) })
-  $('#oauth-archived-prev').addEventListener('click', async () => { oauthArchivedPage -= 1; await loadOauthCost({ refresh: true }) })
-  $('#oauth-archived-next').addEventListener('click', async () => { oauthArchivedPage += 1; await loadOauthCost({ refresh: true }) })
+  for (const [prefix, archived] of [['oauth', false], ['oauth-archived', true]]) {
+    for (const [move, delta] of [['prev', -1], ['next', 1]]) {
+      $('#'+prefix+'-'+move).onclick = () => loadOauthCost({
+        refresh: true, paging: true,
+        [archived ? 'archivedPage' : 'page']: (archived ? oauthArchivedPage : oauthPage) + delta,
+      })
+    }
+  }
   $('#oauth-api-key-cutoff').addEventListener('click', () => void cutoffOauthApiKeys())
   $('#oauth-api-key-restore').addEventListener('click', () => void restoreOauthApiKeysNow())
   $('#oauth-runtime-sample').addEventListener('click', async () => {
@@ -531,9 +563,8 @@ export async function oauthCostPage() {
     } catch (error) { $('#oauth-cost-state').textContent = error instanceof Error ? error.message : String(error) }
     finally { button.disabled = false; button.classList.remove('is-loading') }
   })
-  await loadOauthCost()
   startOauthCutoffHistoryRefresh()
-  scheduleOauthCostRefresh()
+  await loadOauthCost()
 }
 
 export async function accountImportPage() {
@@ -568,15 +599,24 @@ export async function accountImportPage() {
   let importPreview = null
   let previewSequence = 0
   const platformSelect = $('#import-platform')
-  const detectedImportPlatform = () => {
-    if (importPreview?.platform) return importPreview.platform
-    if (importInputFormat !== 'json') return null
+  let parsedContent
+  let parsedSummary
+  function inputSummary() {
+    if (parsedContent === importContent) return parsedSummary
+    parsedContent = importContent
+    parsedSummary = { accountCount: 0, platform: null }
+    if (importInputFormat !== 'json') return parsedSummary
     try {
-      const payload = JSON.parse(importContent)
-      const platforms = new Set((payload?.accounts ?? []).map((account) => String(account?.platform ?? '').toLowerCase()))
-      return platforms.size === 1 && (platforms.has('openai') || platforms.has('grok')) ? [...platforms][0] : null
-    } catch { return null }
+      const accounts = JSON.parse(importContent)?.accounts
+      if (Array.isArray(accounts)) {
+        const first = String(accounts[0]?.platform ?? '').toLowerCase()
+        parsedSummary.accountCount = accounts.length
+        if (['openai', 'grok'].includes(first) && accounts.every(item => String(item?.platform ?? '').toLowerCase() === first)) parsedSummary.platform = first
+      }
+    } catch { /* Pasted JSON may still be incomplete. The server validates on preview. */ }
+    return parsedSummary
   }
+  const detectedImportPlatform = () => importPreview?.platform ?? inputSummary().platform
   const applyDetectedPlatform = () => {
     const detected = detectedImportPlatform()
     const platform = platformSelect.value === 'auto' ? detected : platformSelect.value
@@ -601,14 +641,7 @@ export async function accountImportPage() {
       : `${preview}${source} Codex · 类型继续按单价自动选择或手动调整`
   }
   platformSelect.addEventListener('change', applyDetectedPlatform)
-  const importedAccountCount = () => {
-    if (importPreview?.accountCount) return importPreview.accountCount
-    if (importInputFormat !== 'json') return 0
-    try {
-      const payload = JSON.parse(importContent)
-      return Array.isArray(payload?.accounts) ? payload.accounts.length : 0
-    } catch { return 0 }
-  }
+  const importedAccountCount = () => importPreview?.accountCount ?? inputSummary().accountCount
   const planTypeLabel = (value) => ({ free: 'Free', k12: 'K12', plus: 'Plus / Pro', team: 'Team' })[value] ?? String(value).toUpperCase()
   const planTypeDescription = (value) => ({
     free: '免费额度账号',
@@ -658,16 +691,21 @@ export async function accountImportPage() {
     if (!file) return
     const sequence = ++previewSequence
     const zip = file.name.toLowerCase().endsWith('.zip') || file.type === 'application/zip'
-    importInputFormat = zip ? 'zip' : 'json'
-    importPreview = null
-    importContent = zip ? bytesToBase64(new Uint8Array(await file.arrayBuffer())) : await file.text()
-    $('#import-json').value = zip ? '正在安全解析并合并 ZIP 内的 JSON…' : importContent
-    $('#import-json').readOnly = zip
-    $('#import-json').placeholder = zip ? 'ZIP 解析后将在这里展示合并 JSON' : '粘贴 Sub2API 导出的 JSON'
-    $('#file-state').textContent = `${file.name} · ${number(file.size)} bytes`
     $('#import-submit').disabled = true
-    $('#import-platform-state').textContent = zip ? '正在解析 ZIP、合并 JSON 并识别账号数量' : '正在聚合 JSON 并识别账号数量'
+    $('#file-state').textContent = `正在读取 ${file.name}…`
+    importPreview = null
+    importContent = ''
+    $('#import-json').value = ''
+    $('#import-json').readOnly = zip
     try {
+      const content = zip ? bytesToBase64(new Uint8Array(await file.arrayBuffer())) : await file.text()
+      if (sequence !== previewSequence) return
+      importInputFormat = zip ? 'zip' : 'json'
+      importContent = content
+      $('#import-json').value = zip ? '正在解析 ZIP…' : content
+      $('#import-json').placeholder = zip ? 'ZIP 解析后将在这里展示合并 JSON' : '粘贴 Sub2API 导出的 JSON'
+      $('#file-state').textContent = `${file.name} · ${number(file.size)} bytes`
+      $('#import-platform-state').textContent = '正在识别账号数量与平台…'
       const preview = await requestJson('/api/account-import/preview', {
         method: 'POST', body: JSON.stringify({ content: importContent, inputFormat: importInputFormat }),
       }, 30000)
@@ -681,7 +719,12 @@ export async function accountImportPage() {
     } catch (error) {
       if (sequence !== previewSequence) return
       importPreview = null
-      if (zip) $('#import-json').value = ''
+      if (zip) {
+        $('#import-json').value = ''
+        $('#import-json').readOnly = false
+        importContent = ''
+        importInputFormat = 'json'
+      }
       $('#file-state').textContent = `${file.name} · ${zip ? 'ZIP' : 'JSON'} 解析失败`
       $('#import-platform-state').textContent = error instanceof Error ? error.message : String(error)
     } finally {
@@ -690,6 +733,9 @@ export async function accountImportPage() {
   }
   $('#import-json').addEventListener('input', () => {
     if ($('#import-json').readOnly) return
+    ++previewSequence
+    $('#import-submit').disabled = importSubmitting
+    $('#file-state').textContent = '手动编辑 JSON'
     importInputFormat = 'json'
     importContent = $('#import-json').value
     importPreview = null
@@ -707,7 +753,10 @@ export async function accountImportPage() {
     event.preventDefault()
     fileInput.click()
   })
-  fileInput.addEventListener('change', () => loadFile(fileInput.files?.[0]))
+  fileInput.addEventListener('change', () => {
+    void loadFile(fileInput.files?.[0])
+    fileInput.value = ''
+  })
   for (const eventName of ['dragenter', 'dragover']) zone.addEventListener(eventName, (event) => { event.preventDefault(); zone.classList.add('is-dragging') })
   for (const eventName of ['dragleave', 'drop']) zone.addEventListener(eventName, (event) => { event.preventDefault(); zone.classList.remove('is-dragging') })
   zone.addEventListener('drop', (event) => loadFile(event.dataTransfer?.files?.[0]))
@@ -783,20 +832,26 @@ export async function accountImportPage() {
   }
   $('#import-form').addEventListener('submit', async (event) => {
     event.preventDefault()
+    if ($('#import-submit').disabled) return
     if (!importPreview) {
+      const sequence = ++previewSequence
+      $('#import-submit').disabled = true
       try {
         const content = importInputFormat === 'zip' ? importContent : $('#import-json').value
         const preview = await requestJson('/api/account-import/preview', {
           method: 'POST', body: JSON.stringify({ content, inputFormat: importInputFormat }),
         }, 30000)
+        if (sequence !== previewSequence) return
         importPreview = preview
-        importContent = preview.content
+        if (importInputFormat !== 'zip') importContent = preview.content
         $('#import-json').value = JSON.stringify(JSON.parse(preview.content), null, 2)
         applyDetectedPlatform()
         updateUnitCostFromTotal()
       } catch (error) {
-        $('#import-platform-state').textContent = error instanceof Error ? error.message : String(error)
+        if (sequence === previewSequence) $('#import-platform-state').textContent = error.message
         return
+      } finally {
+        if (sequence === previewSequence) $('#import-submit').disabled = false
       }
     }
     openPlanTypeConfirmation()
@@ -895,22 +950,20 @@ export async function upstreamsPage() {
   }
   const renderQuotaCharts = (history) => {
     const points = Array.isArray(history) ? history : []
-    $('#quota-balance-chart').innerHTML = historyChartMarkup(points, {
+    renderHistoryChart($('#quota-balance-chart'), points, {
       series: [
         { key: 'sampleApiAmountUsdPerHour', className: 'chart-sample-speed', label: '当前采样' },
         { key: 'rollingApiAmountUsdPerHour', className: 'chart-rolling-speed', label: '一小时滚动' },
       ],
       valueFormatter: (value) => usdText(value, value < 10 ? 2 : 1), unit: 'API 美元 / 小时', ariaLabel: '上游 API 消耗速率',
     })
-    $('#quota-cost-chart').innerHTML = historyChartMarkup(points, {
+    renderHistoryChart($('#quota-cost-chart'), points, {
       series: [
         { key: 'sampleRealtimeCostCnyPerApiUsd', className: 'chart-cost', label: '当前采样' },
         { key: 'realtimeCostCnyPerApiUsd', className: 'chart-rolling-cost', label: '一小时滚动' },
       ],
       valueFormatter: (value) => `¥${number(value, 4)}`, unit: '人民币 / API 美元', ariaLabel: '上游当前采样与一小时滚动实时成本',
     })
-    bindHistoryChartTooltip($('#quota-balance-chart'))
-    bindHistoryChartTooltip($('#quota-cost-chart'))
   }
   const loadQuotaSummary = async () => {
     try {
@@ -1031,10 +1084,17 @@ export async function upstreamsPage() {
       render(data)
       const ids = lastUpstreamRows.map((row) => Number(row.id)).filter(Number.isSafeInteger)
       if (ids.length) {
-        const cachedUsage = await requestJson(`/api/upstreams/usage-cache?accountIds=${ids.join(',')}`)
-        if (generation !== listGeneration) return
-        for (const result of cachedUsage.results ?? []) upstreamUsageById.set(Number(result.accountId), result)
-        render(data)
+        try {
+          const cachedUsage = await requestJson(`/api/upstreams/usage-cache?accountIds=${ids.join(',')}`)
+          if (generation !== listGeneration) return
+          for (const result of cachedUsage.results ?? []) upstreamUsageById.set(Number(result.accountId), result)
+          render(data)
+        } catch (error) {
+          if (generation !== listGeneration) return
+          setState('余额未更新', 'stale')
+          $('#upstream-query-state').textContent = '列表已加载，余额读取失败：' + error.message
+          return
+        }
       }
       setState('已更新', 'ready')
     } catch (error) {

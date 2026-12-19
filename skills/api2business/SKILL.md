@@ -395,7 +395,14 @@ bun skills/api2business/scripts/api2business-cli.ts --config config/api2business
 ## 验收
 
 - 验证 `/health`、Web 登录、主要数据页和至少一个异步作业。
-- 页面截图使用正式 CLI 取得临时 session，再交给受控 WebProbe：
+- 新增页面或修改就绪条件时，先维护 `config/api2business.example.yaml` 的
+  `webProbe.smokeProfiles`，用 `config web-profiles` 预览。
+  追加 `--confirm` 只补齐缺页并同步同路径选择器，不改变已有视口或登录配置。
+  再次预览应无变化。等待真实数据，禁止用加载框代替已渲染内容。
+- 全站变更覆盖主导航所有页面，并复核上游管理、登录、页内目录及窄屏表格。
+  性能对比在相同视口、相同时间点读取 WebProbe 报告的
+  `performance.pageAssets`。业务查询耗时和静态文件传输量分别记录。
+- 页面截图使用正式 CLI 取得临时 session，再交给受控 WebProbe。
 
   ```bash
   bun skills/api2business/scripts/api2business-cli.ts \

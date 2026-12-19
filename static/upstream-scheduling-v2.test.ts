@@ -156,7 +156,7 @@ test("V2 defaults to 30 seconds and continues after a failed refresh", async () 
   expect([...timers.values()].map((timer) => timer.ms)).toEqual([30000]);
   expect(nodes.get("#v2-refresh-countdown").textContent).toBe("下次刷新 00:30");
   await [...timers.values()][0].callback();
-  expect(headers).toEqual({ "x-api2business-refresh": "1" });
+  expect(headers).toEqual({}); // automatic tick reuses the server snapshot
   expect(state.snapshot).toBe(previous);
   expect(nodes.get("#v2-data-detail").textContent).toContain("保留上一份快照");
   expect(nodes.get("#v2-refresh").disabled).toBeFalse();

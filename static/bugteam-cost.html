@@ -19,8 +19,8 @@
       <div><p class="eyebrow">BUGTEAM / TEAM 1H</p><h1>实时成本监控</h1><p id="bugteam-sample-state" class="live-head-sample">正在读取持久化采样</p></div>
       <div class="bugteam-cost-actions">
         <div class="profile-tabs" role="group" aria-label="历史范围">
-          <button class="profile-tab is-active" type="button" data-history-hours="6">6 小时</button>
-          <button class="profile-tab" type="button" data-history-hours="24">24 小时</button>
+          <button class="profile-tab is-active" type="button" data-history-hours="6" aria-pressed="true">6 小时</button>
+          <button class="profile-tab" type="button" data-history-hours="24" aria-pressed="false">24 小时</button>
         </div>
         <span id="bugteam-state" class="state-badge" data-state="refreshing">读取中</span>
         <button id="bugteam-sample-now" class="query-command" type="button"><span class="query-spinner" aria-hidden="true"></span><span>立即采样</span></button>
@@ -51,7 +51,7 @@
       </form>
       <section class="import-console bugteam-purchase-console" aria-label="购买导入作业">
         <header><div><p class="eyebrow">JOB STREAM</p><h2>购买导入结果</h2></div><code id="bugteam-purchase-job-id">JOB —</code></header>
-        <div id="bugteam-purchase-summary" class="import-summary">等待提交购买作业</div>
+        <div id="bugteam-purchase-summary" class="import-summary">正在读取购买设置…</div><button hidden id="bugteam-options-retry" type="button" class="text-command">重新读取购买设置</button>
         <div class="import-log-heading"><span>作业日志</span><small>报价、下单、履约、导入与记账</small></div>
         <ol id="bugteam-purchase-logs" class="import-logs"><li class="empty">暂无日志</li></ol>
       </section>

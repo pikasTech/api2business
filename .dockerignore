@@ -7,3 +7,4 @@
 config/api2business.yaml
 node_modules
 *.log
+static/dist

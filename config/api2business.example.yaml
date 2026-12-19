@@ -78,7 +78,7 @@ webProbe:
       outputLimits: { failures: 12, network: 40, console: 12 }
     upstream-scheduling-v2:
       path: /upstream-scheduling-v2
-      readySelector: "#v2-data-state"
+      readySelector: '#v2-data-state[data-state=ready]'
       screenshotName: api2business-upstream-scheduling-v2-desktop.png
       mobileScreenshotName: api2business-upstream-scheduling-v2-mobile.png
       viewport: { width: 1920, height: 1080 }
@@ -89,7 +89,7 @@ webProbe:
       outputLimits: { failures: 12, network: 40, console: 12 }
     account-import:
       path: /account-import
-      readySelector: body
+      readySelector: '#import-groups input'
       screenshotName: api2business-account-import-desktop.png
       mobileScreenshotName: api2business-account-import-mobile.png
       viewport: { width: 1920, height: 1080 }
@@ -100,7 +100,7 @@ webProbe:
       outputLimits: { failures: 12, network: 40, console: 12 }
     bugteam-cost:
       path: /bugteam-cost
-      readySelector: "#bugteam-state"
+      readySelector: 'body[data-hours] #bugteam-state'
       screenshotName: api2business-bugteam-cost-desktop.png
       mobileScreenshotName: api2business-bugteam-cost-mobile.png
       viewport: { width: 1920, height: 1080 }
@@ -138,6 +138,78 @@ webProbe:
         failures: 12
         network: 40
         console: 12
+
+    quota-monitor:
+      path: /quota-monitor
+      readySelector: '#quota-monitor-state[data-state=ready]'
+      screenshotName: api2business-quota-monitor-desktop.png
+      mobileScreenshotName: api2business-quota-monitor-mobile.png
+      viewport: { width: 1920, height: 1080 }
+      mobileViewport: { width: 390, height: 844 }
+      navigationTimeoutMs: 30000
+      settleMs: 1500
+      commandTimeoutSeconds: 90
+      outputLimits: { failures: 12, network: 40, console: 12 }
+
+    operations:
+      path: /operations
+      readySelector: '#cash-page[data-ready=true]'
+      screenshotName: api2business-operations-desktop.png
+      mobileScreenshotName: api2business-operations-mobile.png
+      viewport: { width: 1920, height: 1080 }
+      mobileViewport: { width: 390, height: 844 }
+      navigationTimeoutMs: 30000
+      settleMs: 1500
+      commandTimeoutSeconds: 90
+      outputLimits: { failures: 12, network: 40, console: 12 }
+
+    oauth-cost:
+      path: /oauth-cost
+      readySelector: '#oauth-cost-state[data-state=ready]'
+      screenshotName: api2business-oauth-cost-desktop.png
+      mobileScreenshotName: api2business-oauth-cost-mobile.png
+      viewport: { width: 1920, height: 1080 }
+      mobileViewport: { width: 390, height: 844 }
+      navigationTimeoutMs: 30000
+      settleMs: 1500
+      commandTimeoutSeconds: 90
+      outputLimits: { failures: 12, network: 40, console: 12 }
+
+    upstreams:
+      path: /upstreams
+      readySelector: '#upstream-state[data-state=ready]'
+      screenshotName: api2business-upstreams-desktop.png
+      mobileScreenshotName: api2business-upstreams-mobile.png
+      viewport: { width: 1920, height: 1080 }
+      mobileViewport: { width: 390, height: 844 }
+      navigationTimeoutMs: 30000
+      settleMs: 1500
+      commandTimeoutSeconds: 90
+      outputLimits: { failures: 12, network: 40, console: 12 }
+
+    lottery:
+      path: /lottery
+      readySelector: '#lottery-mode[data-ready=true]'
+      screenshotName: api2business-lottery-desktop.png
+      mobileScreenshotName: api2business-lottery-mobile.png
+      viewport: { width: 1920, height: 1080 }
+      mobileViewport: { width: 390, height: 844 }
+      navigationTimeoutMs: 30000
+      settleMs: 1500
+      commandTimeoutSeconds: 90
+      outputLimits: { failures: 12, network: 40, console: 12 }
+
+    login:
+      path: /login
+      readySelector: '#login-form button[type=submit]'
+      screenshotName: api2business-login-desktop.png
+      mobileScreenshotName: api2business-login-mobile.png
+      viewport: { width: 1920, height: 1080 }
+      mobileViewport: { width: 390, height: 844 }
+      navigationTimeoutMs: 30000
+      settleMs: 1500
+      commandTimeoutSeconds: 90
+      outputLimits: { failures: 12, network: 40, console: 12 }
 
 sub2api:
   gatewayServicePolicy:

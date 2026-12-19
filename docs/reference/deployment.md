@@ -99,7 +99,11 @@ bun run deploy:verify -- --base-url https://<host> --snapshot-json <snapshot.jso
 
 - 首次发布还应验证登录、主要数据页、异步 worker 作业和持久化缓存。
 - 每次原生发布后必须运行 `deploy:verify`。
-  - 页面必须包含“探活缓存命中”摘要卡，且 `app.js`、页面模块和 HTML 使用同一个前端 revision。
+  - Web 镜像的 `web` 阶段使用 `scripts/web-build.ts` 编译所有 HTML 入口。
+    L1 在原监听地址提供构建产物并代理 API，页面禁止缓存。
+    只有构建生成的哈希资源允许浏览器私有缓存。
+  - 页面必须包含“探活缓存命中”摘要卡。沿 HTML 引用检查主脚本和调度模块，
+    分别核对哈希路径、内容类型和缓存头，确保没有加载开发客户端。
   - 提供的 snapshot 必须是 `cache.state=hit|stale|refreshed`、`cache.complete=true`，并包含 `data.probeHistory.cacheSummary`。
   - 发布校验失败时，先比对镜像、提交和前端 revision；不得用浏览器刷新或手改文案掩盖旧 bundle。
 - 验证失败时保留旧版本服务，先定位源码、镜像、配置、Secret 或网络中的首个断点。

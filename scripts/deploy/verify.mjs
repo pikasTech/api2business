@@ -53,22 +53,28 @@ check("page-http", page.response.ok && /text\/html/iu.test(page.response.headers
 check("probe-cache-summary", page.body.includes('id="v2-probe-cache-title"') && page.body.includes("probe-cache-overview"), "探活缓存命中摘要卡存在");
 check("probe-cache-triggers", page.body.includes('data-trigger="automatic"') && page.body.includes('data-trigger="manual"'), "自动与手动探活分组存在");
 
-const appMatch = page.body.match(/\/app\.js\?v=([0-9a-f]{16})/u);
-check("frontend-revision", Boolean(appMatch), appMatch?.[1] ?? "missing /app.js?v=<revision>");
+const appMatch = page.body.match(/src="(\/assets\/app-([\w-]+)\.js)"/u);
+check("frontend-revision", Boolean(appMatch), appMatch?.[2] ?? "missing hashed app entry");
+check("html-no-store", /no-store/iu.test(page.response.headers.get("cache-control") ?? ""), "HTML 不跨发布缓存");
+check("compiled-entry", !page.body.includes("/@vite/client"), "入口不加载开发客户端");
+async function asset(path, name) {
+  const file = await fetchText(baseUrl + path);
+  check(name + "-http", file.response.ok && /javascript/iu.test(file.response.headers.get("content-type") ?? ""), path);
+  const control = file.response.headers.get("cache-control") ?? "";
+  check(name + "-cache", /private/iu.test(control) && /immutable/iu.test(control), control);
+  return file;
+}
 let app = null;
 let module = null;
 let moduleRevision = null;
 if (appMatch) {
-  app = await fetchText(`${baseUrl}/app.js?v=${appMatch[1]}`);
-  check("app-http", app.response.ok, `HTTP ${app.response.status}`);
-  check("app-is-current", app.body.includes(`upstream-scheduling-v2.js?v=${appMatch[1]}`), `import revision ${appMatch[1]}`);
-  const moduleMatch = app.body.match(/\/upstream-scheduling-v2\.js\?v=([0-9a-f]{16})/u);
-  check("page-module-revision", Boolean(moduleMatch), moduleMatch?.[1] ?? "missing upstream-scheduling-v2.js revision");
+  app = await asset(appMatch[1], "app");
+  const moduleMatch = app.body.match(/\/(upstream-scheduling-v2-([\w-]+)\.js)\b/u);
+  check("page-module-revision", Boolean(moduleMatch), moduleMatch?.[2] ?? "missing scheduling import");
   if (moduleMatch) {
-    moduleRevision = moduleMatch[1];
-    module = await fetchText(`${baseUrl}/upstream-scheduling-v2.js?v=${moduleMatch[1]}`);
-    check("page-module-http", module.response.ok, `HTTP ${module.response.status}`);
-    check("page-module-cache-ui", module.body.includes("renderProbeCacheSummary") && module.body.includes("缓存命中") && module.body.includes("data-probe-detail-row"), "缓存摘要和逐账号明细渲染逻辑存在");
+    moduleRevision = moduleMatch[2];
+    module = await asset("/assets/" + moduleMatch[1], "page-module");
+    check("page-module-cache-ui", module.body.includes("v2-probe-") && module.body.includes("data-probe-detail-row"), "缓存摘要和逐账号明细渲染逻辑存在");
   }
 }
 
@@ -86,7 +92,7 @@ if (expectedSnapshot) {
 const result = {
   ok: failures.length === 0,
   baseUrl,
-  frontendRevision: appMatch?.[1] ?? null,
+  frontendRevision: appMatch?.[2] ?? null,
   pageModuleRevision: moduleRevision,
   assets: {
     page: { status: page.response.status, bytes: Buffer.byteLength(page.body), sha256: sha256(page.body) },

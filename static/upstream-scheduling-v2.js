@@ -2,7 +2,7 @@ import { decimal, fullTime } from './format.js'
 import { renderDonut, poolParticipationColors } from './score-visuals.js'
 import { buildSupplierQualityAssets } from './upstream-quality-assets.js?v=signed-balance-v1'
 import { balanceNumber } from './balance-format.js?v=signed-balance-v1'
-import { bindHistoryChartTooltip, historyChartMarkup } from './history-chart.js?v=signed-balance-v1'
+import { renderHistoryChart } from './history-chart.js?v=signed-balance-v1'
 import { sampleTimeDisplay } from './sample-time.js'
 import { bindTableSortHeaders, sortTableRows, updateTableSortHeaders } from './table-sort.js?v=table-sort-v1'
 
@@ -45,7 +45,7 @@ function updateScopeDeepLink(scope, navigation = 'replace') {
   const current = `${location.pathname}${location.search}${location.hash}`
   if (next !== current) history[`${navigation}State`]({ scope }, '', next)
 }
-function resetScopePaging() { state.accountPage = 1; state.errorPage = 1; state.historyPage = 1; state.probePage = 1; state.probeHistory = null; state.probeExpanded.clear() }
+function resetScopePaging() { probeRequest++; state.accountPage = 1; state.errorPage = 1; state.historyPage = 1; state.probePage = 1; state.probeHistory = null; state.probeExpanded.clear() }
 
 function renderRefreshCountdown() {
   const target = $('#v2-refresh-countdown')
@@ -85,7 +85,7 @@ function scheduleAutoRefresh() {
     if (document.hidden) return scheduleAutoRefresh()
     state.refreshDueAt = null
     renderRefreshCountdown()
-    await loadScope(true)
+    await loadScope()
   }, interval * 1000)
 }
 
@@ -122,7 +122,8 @@ async function requestJson(path, options = {}) {
     if (body) {
       try { data = JSON.parse(body) } catch { /* 非 JSON 正文在下方作为有界诊断保留。 */ }
     }
-    const bodyDetail = body.replace(/\s+/gu, ' ').slice(0, 300)
+    if (response.ok && data?.ok) return data
+    const bodyDetail = body.slice(0, 1000).replace(/\s+/gu, ' ').slice(0, 300)
     const detail = typeof data?.error === 'string' ? data.error : bodyDetail
     if (!response.ok) throw new Error(`HTTP ${response.status}${response.statusText ? ` ${response.statusText}` : ''}${detail ? `: ${detail}` : ''}`)
     if (!data) throw new Error(`response is not JSON${detail ? `: ${detail}` : ''}`)
@@ -144,8 +145,7 @@ function renderQuality(quality, scope) {
   $('#v2-quality-outcomes').textContent = `${number(quality?.rawSuccessRequests ?? quality?.successRequests)} / ${number(quality?.rawFailureRequests ?? quality?.failureRequests)}`; $('#v2-quality-failure-rate').textContent = `失败率 ${percent(quality?.failureRate)}`
   $('#v2-quality-failover').textContent = `${number(quality?.rawFailoverRecovered ?? quality?.failoverRecovered)} / ${number(quality?.rawFailoverRequests ?? quality?.failoverRequests)}`; $('#v2-quality-ttft').textContent = quality?.ttftP95Ms == null ? '暂无样本' : `${number(Math.round(Number(quality.ttftP95Ms)))} ms`; $('#v2-quality-ttft-samples').textContent = `首 token 样本 ${number(quality?.rawFirstTokenSamples ?? quality?.firstTokenSamples)}`
   const history = Array.isArray(quality?.history) ? quality.history : []
-  $('#v2-quality-chart').innerHTML = historyChartMarkup(history, { series: [{ key: 'score', className: 'chart-pool-quality', label: '当前采样' }, { key: 'rollingScore', className: 'chart-pool-quality-rolling', label: '100 点滚动' }], valueFormatter: (value) => number(value, 1), unit: '质量分 / 100', ariaLabel: `${label} 最近一百个采样点综合质量评分`, yMin: 0, yMax: 100 })
-  bindHistoryChartTooltip($('#v2-quality-chart'))
+  renderHistoryChart($('#v2-quality-chart'), history, { series: [{ key: 'score', className: 'chart-pool-quality', label: '当前采样' }, { key: 'rollingScore', className: 'chart-pool-quality-rolling', label: '100 点滚动' }], valueFormatter: (value) => number(value, 1), unit: '质量分 / 100', ariaLabel: `${label} 最近一百个采样点综合质量评分`, yMin: 0, yMax: 100 })
   const participation = Array.isArray(quality?.participation) ? quality.participation : []
   renderDonut({ ring: $('#v2-participation-ring'), detail: $('#v2-participation-detail'), items: participation, center: number(quality?.rawCallCount || quality?.participationAttempts || quality?.observedAttempts), centerLabel: '调用', emptyDetail: '暂无参与样本', itemLabel: (item) => item.accountName ?? `账号 #${item.accountId}`, itemDetail: (item) => `${percent(item.ratio)} · ${number(item.rawAttempts ?? item.attempts)} 次` })
   $('#v2-participation-legend').innerHTML = participation.length ? participation.map((item, index) => `<li><i style="--participation-color:${poolParticipationColors[index % poolParticipationColors.length]}"></i><span title="${escapeHtml(item.accountName ?? item.accountId)}"><b>${escapeHtml(item.accountName ?? `账号 #${item.accountId}`)}</b><em>${number(item.rawAttempts ?? item.attempts)} 次</em></span><strong>${percent(item.ratio)}</strong></li>`).join('') : '<li class="empty">暂无参与样本</li>'
@@ -178,9 +178,8 @@ function renderQuota(summary = {}, accounts = [], usage = []) {
   $('#v2-quota-quality-estimated-hours').textContent = availabilityDuration(quality.estimatedGoodAvailableHours)
   const debts = quality.items.filter((item) => item.remainingCny < 0)
   $('#v2-quota-quality-balance').textContent = `评分 >80 · 优质余额 ${cny(quality.goodBalanceCny)} · ${number(quality.scoredWallets)} 个已评分${debts.length ? ` · ${debts.length} 个欠费钱包 ${cny(debts.reduce((sum, item) => sum + item.remainingCny, 0))}` : ''}`
-  $('#v2-quota-balance-chart').innerHTML = historyChartMarkup(points, { series: [{ key: 'sampleApiAmountUsdPerHour', className: 'chart-sample-speed', label: '当前采样' }, { key: 'rollingApiAmountUsdPerHour', className: 'chart-rolling-speed', label: '一小时滚动' }], valueFormatter: (value) => usd(value), unit: 'API 美元 / 小时', ariaLabel: '作用域上游最近八小时消耗速率', yMin: 0 })
-  $('#v2-quota-cost-chart').innerHTML = historyChartMarkup(points, { series: [{ key: 'sampleRealtimeCostCnyPerApiUsd', className: 'chart-cost', label: '当前采样' }, { key: 'realtimeCostCnyPerApiUsd', className: 'chart-rolling-cost', label: '一小时滚动' }], valueFormatter: (value) => `¥${number(value, 4)}`, unit: '人民币 / API 美元', ariaLabel: '作用域上游实时成本' })
-  bindHistoryChartTooltip($('#v2-quota-balance-chart')); bindHistoryChartTooltip($('#v2-quota-cost-chart'))
+  renderHistoryChart($('#v2-quota-balance-chart'), points, { series: [{ key: 'sampleApiAmountUsdPerHour', className: 'chart-sample-speed', label: '当前采样' }, { key: 'rollingApiAmountUsdPerHour', className: 'chart-rolling-speed', label: '一小时滚动' }], valueFormatter: (value) => usd(value), unit: 'API 美元 / 小时', ariaLabel: '作用域上游最近八小时消耗速率', yMin: 0 })
+  renderHistoryChart($('#v2-quota-cost-chart'), points, { series: [{ key: 'sampleRealtimeCostCnyPerApiUsd', className: 'chart-cost', label: '当前采样' }, { key: 'realtimeCostCnyPerApiUsd', className: 'chart-rolling-cost', label: '一小时滚动' }], valueFormatter: (value) => `¥${number(value, 4)}`, unit: '人民币 / API 美元', ariaLabel: '作用域上游实时成本' })
 }
 
 function filteredAccounts() { const needle = state.filter.trim().toLowerCase(); return state.accounts.filter((row) => !needle || [row.accountName, row.accountId, row.currentStatus, row.status, row.groupName, ...(row.groupNames ?? [])].join(' ').toLowerCase().includes(needle)) }
@@ -344,7 +343,9 @@ function prepareProbeTable() {
   header.innerHTML = '<th data-sort-key="startedAt" aria-sort="descending" tabindex="0">开始时间</th><th data-sort-key="triggerType" aria-sort="none" tabindex="0">方式</th><th data-sort-key="status" aria-sort="none" tabindex="0">状态</th><th data-sort-key="cacheRate" aria-sort="none" tabindex="0">探活缓存命中</th><th data-sort-key="cacheReadTokens" aria-sort="none" tabindex="0">缓存读取 / 重新计费</th><th data-sort-key="plannedReady" aria-sort="none" tabindex="0">计划 / 就绪</th><th data-sort-key="outcomes" aria-sort="none" tabindex="0">成功 / 失败</th><th data-sort-key="unready" aria-sort="none" tabindex="0">未就绪</th><th data-sort-key="completedAt" aria-sort="none" tabindex="0">完成时间</th><th data-sort-key="durationMs" aria-sort="none" tabindex="0">耗时</th><th aria-sort="none">明细</th>'
 }
 
+const probeDetails = new Map()
 function renderProbeHistory(history = {}) {
+  probeDetails.clear()
   renderProbeCacheSummary(history.cacheSummary ?? {})
   const rows = Array.isArray(history.records) ? history.records : []
   const pagination = history.pagination ?? { page: 1, totalPages: 1, total: 0 }
@@ -372,16 +373,21 @@ function renderProbeHistory(history = {}) {
     const rateLabel = noRequests ? '无请求' : known > 0 ? percent(cache.hitRate, 0) : '未知'
     const detailId = `v2-probe-detail-${String(row.operationId ?? index).replace(/[^a-zA-Z0-9_-]/gu, '-')}`
     const expanded = state.probeExpanded.has(String(row.operationId ?? index))
-    const detailRows = Array.isArray(cache.accounts) ? cache.accounts : []
-    const detailMarkup = detailRows.length ? detailRows.map((detail) => {
-      const cacheLabel = detail.cacheState === 'hit' ? '命中' : detail.cacheState === 'miss' ? '未命中' : '未知'
-      const qualityLabel = detail.qualityOk === true ? '响应正确' : detail.qualityOk === false ? '响应异常' : '质量未知'
-      const accountName = detail.accountName || (detail.accountId == null ? '账号未知' : `账号 #${detail.accountId}`)
-      return `<tr class="probe-detail-data-row"><td data-label="账号"><span class="probe-account-name">${escapeHtml(accountName)}<small>#${escapeHtml(detail.accountId ?? '—')}</small></span></td><td data-label="模型">${escapeHtml(detail.model ?? '—')}</td><td data-label="探活缓存"><span class="probe-cache-rate" data-state="${escapeHtml(detail.cacheState ?? 'unknown')}">${cacheLabel}</span></td><td data-label="缓存读取 token" title="${escapeHtml(detail.cacheReadField ?? '上游未返回缓存字段')}">${detail.cacheReadTokens == null ? '未知' : number(detail.cacheReadTokens)}</td><td data-label="重新计费输入 token">${detail.rebilledInputTokens == null ? '未知' : number(detail.rebilledInputTokens)}</td><td data-label="HTTP / 质量">${detail.httpStatus == null ? 'HTTP 未知' : `HTTP ${escapeHtml(detail.httpStatus)}`} · ${qualityLabel}${detail.errorMarker ? `<small>${escapeHtml(detail.errorMarker)}</small>` : ''}</td><td data-label="耗时">${detail.durationMs == null ? '—' : `${number(Number(detail.durationMs) / 1000, 1)} 秒`}</td></tr>`
-    }).join('') : `<tr><td colspan="7" class="probe-detail-empty">${noRequests ? '本轮无探活请求，未触发账号探活。' : `本轮未保存逐账号缓存证据；${number(cache.unknownCount)} 条请求按未知处理。`}</td></tr>`
+    const key = String(row.operationId ?? index)
+    const details = () => {
+      const detailRows = Array.isArray(cache.accounts) ? cache.accounts : []
+      const detailMarkup = detailRows.length ? detailRows.map((detail) => {
+        const cacheLabel = detail.cacheState === 'hit' ? '命中' : detail.cacheState === 'miss' ? '未命中' : '未知'
+        const qualityLabel = detail.qualityOk === true ? '响应正确' : detail.qualityOk === false ? '响应异常' : '质量未知'
+        const accountName = detail.accountName || (detail.accountId == null ? '账号未知' : `账号 #${detail.accountId}`)
+        return `<tr class="probe-detail-data-row"><td data-label="账号"><span class="probe-account-name">${escapeHtml(accountName)}<small>#${escapeHtml(detail.accountId ?? '—')}</small></span></td><td data-label="模型">${escapeHtml(detail.model ?? '—')}</td><td data-label="探活缓存"><span class="probe-cache-rate" data-state="${escapeHtml(detail.cacheState ?? 'unknown')}">${cacheLabel}</span></td><td data-label="缓存读取 token" title="${escapeHtml(detail.cacheReadField ?? '上游未返回缓存字段')}">${detail.cacheReadTokens == null ? '未知' : number(detail.cacheReadTokens)}</td><td data-label="重新计费输入 token">${detail.rebilledInputTokens == null ? '未知' : number(detail.rebilledInputTokens)}</td><td data-label="HTTP / 质量">${detail.httpStatus == null ? 'HTTP 未知' : `HTTP ${escapeHtml(detail.httpStatus)}`} · ${qualityLabel}${detail.errorMarker ? `<small>${escapeHtml(detail.errorMarker)}</small>` : ''}</td><td data-label="耗时">${detail.durationMs == null ? '—' : `${number(Number(detail.durationMs) / 1000, 1)} 秒`}</td></tr>`
+      }).join('') : `<tr><td colspan="7" class="probe-detail-empty">${noRequests ? '本轮无探活请求，未触发账号探活。' : `本轮未保存逐账号缓存证据；${number(cache.unknownCount)} 条请求按未知处理。`}</td></tr>`
+      return `<td colspan="11"><div class="probe-detail-panel"><div class="probe-detail-head"><strong>本轮账号明细</strong><span>${noRequests ? '本轮无探活请求' : `已知 ${number(known)} 条 · 命中 ${number(cache.hitCount)} · 未命中 ${number(cache.missCount)} · 未知 ${number(cache.unknownCount)} · 命中率 ${known > 0 ? percent(cache.hitRate, 0) : '未知'}`}</span><small>${noRequests ? '未产生缓存读取或重新计费输入' : `缓存读取 ${cache.cacheReadTokens == null ? '未知' : number(cache.cacheReadTokens)} · 重新计费输入 ${cache.rebilledInputTokens == null ? '未知' : number(cache.rebilledInputTokens)}`}</small></div><div class="table-wrap"><table class="data-table probe-detail-table"><thead><tr><th>账号</th><th>模型</th><th>探活缓存</th><th>缓存读取 token</th><th>重新计费输入 token</th><th>HTTP / 质量</th><th>耗时</th></tr></thead><tbody>${detailMarkup}</tbody></table></div></div></td>`
+    }
+    probeDetails.set(key, details)
     const cacheCounts = noRequests ? '本轮无探活请求' : `命中 ${number(cache.hitCount)} · 未命中 ${number(cache.missCount)} · 未知 ${number(cache.unknownCount)} · 分母 ${number(known)}`
     const mainRow = `<tr class="probe-main-row"><td data-label="开始时间">${escapeHtml(time(row.startedAt))}</td><td data-label="方式">${row.triggerType === 'automatic' ? '自动' : '手动'}</td><td data-label="状态">${escapeHtml(probeStatusLabel(row.status))}</td><td data-label="探活缓存命中" class="probe-cache-cell"><span class="probe-cache-rate" data-state="${rateState}">${rateLabel}</span><small>${cacheCounts}</small></td><td data-label="缓存读取 / 重新计费" class="probe-token-cell">${noRequests ? '—' : cache.cacheReadTokens == null ? '未知' : number(cache.cacheReadTokens)}<small>${noRequests ? '未产生缓存读取' : `重新计费 ${cache.rebilledInputTokens == null ? '未知' : number(cache.rebilledInputTokens)}${Number(cache.unknownCount ?? 0) > 0 ? ` · ${number(cache.unknownCount)} 条未知` : ''}`}</small></td><td data-label="计划 / 就绪">${number(row.planned)} / ${number(row.ready)}</td><td data-label="成功 / 失败">${number(row.succeeded)} / ${number(row.failed)}</td><td data-label="未就绪">${number(row.unready)}</td><td data-label="完成时间">${escapeHtml(time(row.completedAt))}</td><td data-label="耗时">${number(Number(row.durationMs) / 1000, 1)} 秒</td><td data-label="明细"><button class="query-command probe-detail-toggle" type="button" data-probe-detail="${escapeHtml(row.operationId ?? index)}" aria-expanded="${expanded}" aria-controls="${escapeHtml(detailId)}">${expanded ? '收起' : '明细'}</button></td></tr>`
-    const detailRow = `<tr id="${escapeHtml(detailId)}" class="probe-detail-row" data-probe-detail-row="${escapeHtml(row.operationId ?? index)}"${expanded ? '' : ' hidden'}><td colspan="11"><div class="probe-detail-panel"><div class="probe-detail-head"><strong>本轮账号明细</strong><span>${noRequests ? '本轮无探活请求' : `已知 ${number(known)} 条 · 命中 ${number(cache.hitCount)} · 未命中 ${number(cache.missCount)} · 未知 ${number(cache.unknownCount)} · 命中率 ${known > 0 ? percent(cache.hitRate, 0) : '未知'}`}</span><small>${noRequests ? '未产生缓存读取或重新计费输入' : `缓存读取 ${cache.cacheReadTokens == null ? '未知' : number(cache.cacheReadTokens)} · 重新计费输入 ${cache.rebilledInputTokens == null ? '未知' : number(cache.rebilledInputTokens)}`}</small></div><div class="table-wrap"><table class="data-table probe-detail-table"><thead><tr><th>账号</th><th>模型</th><th>探活缓存</th><th>缓存读取 token</th><th>重新计费输入 token</th><th>HTTP / 质量</th><th>耗时</th></tr></thead><tbody>${detailMarkup}</tbody></table></div></div></td></tr>`
+    const detailRow = `<tr id="${escapeHtml(detailId)}" class="probe-detail-row" data-probe-detail-row="${escapeHtml(row.operationId ?? index)}"${expanded ? '' : ' hidden'}>${expanded ? details() : ''}</tr>`
     return [mainRow, detailRow]
   }).join('') : '<tr><td colspan="11" class="empty">当前作用域暂无探活记录</td></tr>'
   updateTableSortHeaders($('#v2-probe-table'), state.probeSort)
@@ -402,12 +408,16 @@ function renderModelSync(history = {}) {
   $('#v2-model-sync-state').textContent = `${scopeLabel(state.activeScope)} · 自动同步${history.automaticEnabled === true ? '已开启' : '关闭'} · 批次 ${number(history.batchSize ?? 10)} · 间隔 ${number(history.intervalSeconds ?? 600)} 秒`
 }
 
+let probeRequest = 0
 async function loadProbeHistory(page) {
   const scope = state.activeScope
-  const data = await requestJson(`/api/v2/upstream-scheduling/probe-history?scope=${encodeURIComponent(scope)}&page=${page}`)
-  if (scope === state.activeScope) {
-    state.probeHistory = data
-    renderProbeHistory(data)
+  const generation = ++probeRequest
+  const label = $('#v2-probe-page')
+  try {
+    const data = await requestJson(`/api/v2/upstream-scheduling/probe-history?scope=${encodeURIComponent(scope)}&page=${page}`)
+    if (generation === probeRequest && scope === state.activeScope) renderProbeHistory(data)
+  } catch (error) {
+    if (generation === probeRequest && scope === state.activeScope) label.textContent = `第 ${page} 页读取失败：${error.message}`
   }
 }
 
@@ -420,10 +430,10 @@ function renderSnapshot(data) {
   const missingCount = (quotaCoverage.missingAccountIds ?? []).length
   $('#v2-snapshot-time').textContent = time(data.data?.refreshedAt)
   $('#v2-snapshot-detail').textContent = `最近快照：${time(data.data?.refreshedAt)}`
-  $('#v2-data-state').textContent = data.data?.status ?? '不可用'
+  $('#v2-data-state').textContent = data.data?.status === 'ready' ? '已就绪' : data.data?.status ?? '不可用'
   $('#v2-data-state').dataset.state = data.data?.status === 'ready' ? 'ready' : 'unavailable'
   const cacheState = String(data.cache?.state ?? 'refreshed')
-  const cacheLabel = cacheState === 'hit' ? 'V2 读模型缓存命中' : cacheState === 'stale' ? 'V2 读模型陈旧 · 后台刷新' : 'V2 读模型刚完成刷新'
+  const cacheLabel = cacheState === 'hit' ? '缓存有效' : cacheState === 'stale' ? '显示上次快照 · 等待更新' : '已刷新'
   $('#v2-data-detail').textContent = `${number(state.accounts.length)} 个账号 · ${cacheLabel}`
   $('#v2-account-state-detail').textContent = `${number(state.accounts.length)} 个账号 · 最近样本 ${number(data.data?.recentCallLimit)} · 额度缓存 ${number(quotaCoverage.cachedAccountCount)} / ${number(quotaCoverage.accountCount)} · 数值 ${number(quotaCoverage.numericAccountCount)} · 不限额 ${number(quotaCoverage.unlimitedAccountCount)} · 不可用 ${number(unavailableCount)} · 缺失 ${number(missingCount)}${quotaCoverage.cacheRowsComplete ? ' · 缓存覆盖完整' : ''}`
   if (data.scope === 'codex') $('#v2-account-state-detail').textContent += ' · 探活题统计最近 5 次自动糖果题的答错次数 / 总次数，异常单列。扣分按最近 5 次有效作答计算。优先级越小越靠前，按调度周期更新。'
@@ -433,15 +443,22 @@ function renderSnapshot(data) {
   renderAccounts()
   renderErrors(data.data?.errors ?? {})
   renderHistory(data.data?.priorityHistory ?? [])
-  state.probeHistory = data.data?.probeHistory ?? null
-  renderProbeHistory(data.data?.probeHistory ?? {})
+  if (state.probePage === 1) renderProbeHistory(data.data?.probeHistory ?? {})
+  else void loadProbeHistory(state.probePage)
   renderModelSync(data.data?.modelSyncHistory ?? {})
   performance.mark(`upstream-scheduling-v2:${data.scope}:rendered`)
 }
 
 async function loadScope(forceRefresh = false) {
-  if (!state.activeScope) return
+  if (!state.activeScope) return loadScopes()
   clearAutoRefresh()
+  if (state.snapshot?.scope !== state.activeScope) {
+    document.body.dataset.scopePending = 'true'
+    $('#v2-data-detail').textContent = '正在读取 ' + scopeLabel(state.activeScope)
+    $('#v2-snapshot-time').textContent = '等待快照'
+    $('#v2-snapshot-detail').textContent = ''
+    $('#v2-write-state').textContent = ''
+  }
   const scope = state.activeScope
   const requestId = ++state.scopeRequestId
   const button = $('#v2-refresh')
@@ -452,6 +469,7 @@ async function loadScope(forceRefresh = false) {
     const data = await requestJson(`/api/v2/upstream-scheduling/snapshot?scope=${encodeURIComponent(scope)}`, { refresh: forceRefresh })
     if (requestId !== state.scopeRequestId || state.activeScope !== scope) return
     renderSnapshot(data)
+    delete document.body.dataset.scopePending
   } catch (error) {
     if (requestId !== state.scopeRequestId || state.activeScope !== scope) return
     const message = error instanceof Error ? error.message : String(error)
@@ -490,6 +508,7 @@ function bindControls() {
     const expanded = !state.probeExpanded.has(operationId)
     if (expanded) state.probeExpanded.add(operationId)
     else state.probeExpanded.delete(operationId)
+    if (expanded && !detail.childElementCount) detail.innerHTML = probeDetails.get(operationId)()
     detail.hidden = !expanded
     button.setAttribute('aria-expanded', String(expanded))
     button.textContent = expanded ? '收起' : '明细'
@@ -498,4 +517,39 @@ function bindControls() {
   bindTableSortHeaders($('#v2-model-sync-table'), () => state.modelSyncSort, (next) => { state.modelSyncSort = next; renderModelSync(state.snapshot?.data?.modelSyncHistory ?? {}) })
 }
 
-export async function upstreamSchedulingV2Page() { prepareProbeTable(); bindControls(); $('#v2-probe-prev').addEventListener('click', () => void loadProbeHistory(state.probePage - 1)); $('#v2-probe-next').addEventListener('click', () => void loadProbeHistory(state.probePage + 1)); window.addEventListener('popstate', () => { const fallback = state.scopes.find((scope) => scope.enabled)?.name ?? null; const next = scopeFromLocation(fallback); if (!next || next === state.activeScope) return; clearAutoRefresh(); state.activeScope = next; resetScopePaging(); renderScopeSwitch(); void loadScope() }); try { const data = await requestJson('/api/v2/upstream-scheduling/scopes'); state.scopes = Array.isArray(data.scopes) ? data.scopes : []; const fallback = typeof data.defaultScope === 'string' ? data.defaultScope : state.scopes.find((scope) => scope.enabled)?.name ?? null; state.activeScope = scopeFromLocation(fallback); updateScopeDeepLink(state.activeScope); renderScopeSwitch(); await loadScope() } catch (error) { $('#v2-data-state').textContent = '读取失败'; $('#v2-data-state').dataset.state = 'unavailable'; $('#v2-data-detail').textContent = error instanceof Error ? error.message : String(error) } }
+async function loadScopes() {
+  const button = $('#v2-refresh')
+  button.disabled = true
+  try {
+    const data = await requestJson('/api/v2/upstream-scheduling/scopes')
+    state.scopes = Array.isArray(data.scopes) ? data.scopes : []
+    const fallback = enabledScope(data.defaultScope) ?? state.scopes.find(scope => scope.enabled)?.name ?? null
+    state.activeScope = scopeFromLocation(fallback)
+    renderScopeSwitch()
+    if (!state.activeScope) throw new Error('暂无启用的平台')
+    updateScopeDeepLink(state.activeScope)
+    return loadScope()
+  } catch (error) {
+    $('#v2-data-state').textContent = '读取失败'
+    $('#v2-data-state').dataset.state = 'unavailable'
+    $('#v2-scope-switch').textContent = '无法加载平台，请刷新重试'
+    $('#v2-data-detail').textContent = error.message
+    button.disabled = false
+  }
+}
+
+export async function upstreamSchedulingV2Page() {
+  prepareProbeTable()
+  bindControls()
+  $('#v2-probe-prev').addEventListener('click', () => void loadProbeHistory(state.probePage - 1))
+  $('#v2-probe-next').addEventListener('click', () => void loadProbeHistory(state.probePage + 1))
+  window.addEventListener('popstate', () => {
+    const next = scopeFromLocation(state.scopes.find(scope => scope.enabled)?.name ?? null)
+    if (!next || next === state.activeScope) return
+    state.activeScope = next
+    resetScopePaging()
+    renderScopeSwitch()
+    void loadScope()
+  })
+  await loadScopes()
+}

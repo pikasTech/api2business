@@ -1,7 +1,7 @@
 import { decimal, time, escapeHtml } from './format.js'
 import { quotaAccountAvailable, quotaAvailabilityTotals } from './quota-availability.js?v=signed-balance-v1'
 import { balanceNumber } from './balance-format.js?v=signed-balance-v1'
-import { bindHistoryChartTooltip, finiteChartValue, historyChartMarkup } from './history-chart.js?v=signed-balance-v1'
+import { renderHistoryChart, finiteChartValue, historyChartMarkup } from './history-chart.js?v=signed-balance-v1'
 import { quotaGroup as classifyQuota, quotaMemberships as classifyMemberships } from './quota-grouping.js'
 import { bindTableSortHeaders, sortTableRows, updateTableSortHeaders } from './table-sort.js?v=table-sort-v1'
 
@@ -62,6 +62,10 @@ export async function requestJson(url, options = {}, timeoutMs = 20000) {
       if (controller.signal.aborted) throw error
       throw new Error(`HTTP ${response.status}，响应不是有效 JSON`, { cause: error })
     }
+    if (!refresh && (fetchOptions.method ?? 'GET') === 'GET' && response.headers.get('x-api2business-cache') === 'miss'
+        && !url.startsWith('/api/ranking') && response.ok && data?.ok === false) {
+      return requestJson(url, { ...options, refresh: true }, timeoutMs)
+    }
     if (!response.ok || !data?.ok) throw new Error(data?.error ?? `HTTP ${response.status}`)
     return data
   } catch (error) {
@@ -86,21 +90,73 @@ async function shell() {
     ['bugteam-cost', '/bugteam-cost', 'BugTeam 实时成本'],
     ['account-import', '/account-import', '账号导入'],
   ]
+  const allPages = [...links, ['upstreams', '/upstreams', '上游管理']]
+  const navLinks = entries => entries.map(([id, href, label]) =>
+    `<a href="${href}"${page === id ? ' aria-current="page"' : ''}>${label}</a>`).join('')
   mount.innerHTML = `<header class="topbar">
-    <a class="brand" href="/"><span class="brand-mark">AS</span><span><b>Api2Business</b><small>Sub2API Operations</small></span></a>
-    <nav class="primary-nav" aria-label="主导航">${links.map(([id, href, label]) => `<a href="${href}"${page === id ? ' aria-current="page"' : ''}>${label}</a>`).join('')}</nav>
-    <div class="topbar-actions"><button id="logout" class="text-command" type="button">退出</button></div>
-  </header>`
+    <a class="brand" href="/"><span class="brand-mark" aria-hidden="true"></span><b>Api2Business</b></a>
+    <nav class="primary-nav" aria-label="主导航">${navLinks(links)}</nav>
+    <div class="topbar-actions">
+      <button id="open-pages" type="button" aria-haspopup="dialog" aria-controls="page-directory" title="全部页面与本页目录 (Ctrl/⌘ K)">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true"><rect x="1" y="1" width="5" height="5" rx="1"/><rect x="10" y="1" width="5" height="5" rx="1"/><rect x="1" y="10" width="5" height="5" rx="1"/><rect x="10" y="10" width="5" height="5" rx="1"/></svg>目录
+      </button>
+      <button id="logout" class="text-command" type="button">退出</button>
+    </div>
+  </header>
+  <dialog id="page-directory" aria-labelledby="directory-title">
+    <header><h2 id="directory-title">全部页面</h2><form method="dialog"><button class="text-command" aria-label="关闭目录">关闭</button></form></header>
+    <nav aria-label="全部页面">${navLinks(allPages)}</nav>
+    <section hidden><h3>本页直达</h3><nav aria-label="本页直达"></nav></section>
+  </dialog>`
+  const directory = $('#page-directory')
+  const sections = directory.querySelector('section')
+  const targets = []
+  for (const section of document.querySelectorAll('main > section, main > details')) {
+    const title = section.getAttribute('aria-label') || section.querySelector('h2,summary')?.textContent.trim()
+    if (!title) continue
+    const button = document.createElement('button')
+    button.textContent = title
+    button.type = 'button'
+    button.onclick = () => {
+      directory.close()
+      if (section.tagName === 'DETAILS') section.open = true
+      section.tabIndex = -1
+      section.focus({ preventScroll: true })
+      section.scrollIntoView({ block: 'start' })
+    }
+    targets.push(button)
+  }
+  sections.querySelector('nav').append(...targets)
+  sections.hidden = !targets.length
+  $('#open-pages').onclick = () => directory.showModal()
+  document.addEventListener('keydown', event => {
+    if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'k' || event.altKey || event.shiftKey) return
+    if (document.querySelector('dialog[open]:not(#page-directory)')) return
+    event.preventDefault()
+    if (directory.open) directory.close()
+    else directory.showModal()
+  })
+  for (const wrap of document.querySelectorAll('main .table-wrap')) {
+    wrap.tabIndex = 0
+    const section = wrap.closest('section')
+    const label = section?.getAttribute('aria-label') || section?.querySelector('h2')?.textContent
+    if (label) {
+      wrap.setAttribute('role', 'region')
+      wrap.setAttribute('aria-label', label)
+    }
+  }
   const primaryNav = mount.querySelector('.primary-nav')
   const activeLink = primaryNav?.querySelector('a[aria-current="page"]')
   if (primaryNav && activeLink && primaryNav.scrollWidth > primaryNav.clientWidth) {
     requestAnimationFrame(() => activeLink.scrollIntoView({ block: 'nearest', inline: 'center' }))
   }
   $('#logout').addEventListener('click', async () => {
+    $('#logout').disabled = true
     try {
       await requestJson('/api/logout', { method: 'POST', body: '{}' })
       location.assign('/login')
     } catch (error) {
+      $('#logout').disabled = false
       $('#logout').textContent = '退出失败，重试'
       $('#logout').title = error instanceof Error ? error.message : String(error)
       console.error('退出失败', error)
@@ -110,9 +166,15 @@ async function shell() {
 
 async function loginPage() {
   const form = $('#login-form')
+  $('#toggle-password').onclick = () => {
+    const password = $('#password')
+    password.type = password.type === 'password' ? 'text' : 'password'
+    $('#toggle-password').textContent = password.type === 'password' ? '显示' : '隐藏'
+  }
   form.addEventListener('submit', async (event) => {
     event.preventDefault()
-    const button = form.querySelector('button')
+    const button = form.querySelector('button[type=submit]')
+    if (button.disabled) return
     const error = $('#login-error')
     button.disabled = true
     error.textContent = ''
@@ -226,10 +288,12 @@ const rankingRefreshStorageKey = 'api2business.rankingRefreshIntervalSeconds.v1'
 let rankingRefreshTimer = null
 let rankingRefreshCountdownTimer = null
 let rankingRefreshDueAt = null
+let rankingRequest = 0
 let rankingLoading = false
+const rankingPending = new Map()
 let rankingSnapshot = null
 let rankingTrendDays = new URLSearchParams(location.search).get('days') === '30' ? 30 : 7
-let rankingExcludeInternal = true
+let rankingExcludeInternal = new URLSearchParams(location.search).get('excludeInternal') !== 'false'
 let rankingPageNumber = Math.max(1, Math.trunc(Number(new URLSearchParams(location.search).get('page')) || 1))
 
 function marginMoney(value) { return Number.isFinite(value) ? cny(value) : '—' }
@@ -273,6 +337,8 @@ function renderRankingRows() {
   const url = new URL(location.href)
   if (rankingSnapshot.trend?.days === 30) url.searchParams.set('days', '30')
   else url.searchParams.delete('days')
+  if (rankingSnapshot.excludeInternal === false) url.searchParams.set('excludeInternal', 'false')
+  else url.searchParams.delete('excludeInternal')
   if (rankingPageNumber > 1) url.searchParams.set('page', String(rankingPageNumber))
   else url.searchParams.delete('page')
   history.replaceState(null, '', url)
@@ -288,7 +354,7 @@ function renderRanking(data) {
   if (rankingSnapshot && (rankingSnapshot.startDate !== ranking.startDate || rankingSnapshot.endDate !== ranking.endDate)) rankingPageNumber = 1
   rankingSnapshot = ranking
   renderMargin(ranking.economics, ranking.costError)
-  $('#ranking-range').textContent = `${ranking.startDate} 至 ${ranking.endDate}`
+  $('#ranking-range').textContent = ranking.startDate === ranking.endDate ? ranking.startDate : `${ranking.startDate} 至 ${ranking.endDate}`
   $('#ranking-active-users').textContent = number(ranking.activeUsers)
   $('#ranking-cost').innerHTML = usd(ranking.totals.actualCost)
   $('#ranking-balance').innerHTML = usd(ranking.totals.balanceUsd)
@@ -395,23 +461,26 @@ function syncRankingFilters() {
 }
 
 async function changeRankingFilters(days, excludeInternal) {
-  if (rankingLoading || (days === rankingTrendDays && excludeInternal === rankingExcludeInternal)) return
-  const previous = { days: rankingTrendDays, excludeInternal: rankingExcludeInternal }
+  if (days === rankingTrendDays && excludeInternal === rankingExcludeInternal) return
+  const previous = {
+    days: rankingSnapshot?.trend?.days ?? rankingTrendDays,
+    excludeInternal: rankingSnapshot?.excludeInternal ?? rankingExcludeInternal,
+  }
   rankingTrendDays = days
   rankingExcludeInternal = excludeInternal
+  syncRankingFilters()
   const state = $('#ranking-trend-state')
-  const previousState = state.textContent
   state.textContent = `正在加载最近 ${days} 天，暂时保留上次曲线…`
   try {
-    await loadRanking(false, false, true)
+    await loadRanking(false, false, excludeInternal !== previous.excludeInternal)
     syncRankingFilters()
   } catch (error) {
-    state.textContent = `切换失败，${error instanceof Error ? error.message : String(error)} · ${previousState}`
+    state.textContent = `切换失败：${error.message}。仍显示 ${previous.days} 天曲线`
     rankingTrendDays = previous.days
     rankingExcludeInternal = previous.excludeInternal
     syncRankingFilters()
   }
-  scheduleRankingRefresh()
+  if (!rankingLoading) scheduleRankingRefresh(true)
 }
 
 function renderRankingRefreshCountdown() {
@@ -432,18 +501,20 @@ function clearRankingRefresh() {
   rankingRefreshTimer = null; rankingRefreshCountdownTimer = null; rankingRefreshDueAt = null
 }
 
-function scheduleRankingRefresh() {
+function scheduleRankingRefresh(checkAge = false) {
   clearRankingRefresh()
   const interval = Number($('#ranking-refresh-interval')?.value)
   if (!rankingRefreshIntervals.has(interval) || interval <= 0) return renderRankingRefreshCountdown()
-  rankingRefreshDueAt = Date.now() + interval * 1000
+  const age = Date.now() - Date.parse(rankingSnapshot?.queryCompletedAt)
+  const delay = checkAge && age > interval * 1000 ? 1000 : interval * 1000
+  rankingRefreshDueAt = Date.now() + delay
   renderRankingRefreshCountdown()
   rankingRefreshCountdownTimer = setInterval(renderRankingRefreshCountdown, 1000)
   rankingRefreshTimer = setTimeout(async () => {
     if (document.hidden) return scheduleRankingRefresh()
-    try { await loadRanking(true, true) } catch { $('#ranking-refresh-countdown').textContent = '刷新失败，等待下次重试' }
+    try { await loadRanking(true, true) } catch (error) { console.error('用量自动刷新失败', error) }
     scheduleRankingRefresh()
-  }, interval * 1000)
+  }, delay)
 }
 
 async function rankingResponse(url, days, refresh, automatic) {
@@ -468,19 +539,25 @@ async function rankingResponse(url, days, refresh, automatic) {
 async function refreshRankingPage(refresh) {
   try { await loadRanking(false, refresh) }
   catch (error) { console.error('用户用量加载失败', error) }
-  finally { scheduleRankingRefresh() }
+  finally { if (!rankingLoading) scheduleRankingRefresh(!refresh) }
 }
 
 async function loadRanking(automatic = false, refresh = false, resetPage = false) {
-  if (rankingLoading) return
+  if (automatic && rankingLoading) return
+  const generation = ++rankingRequest
   rankingLoading = true
   const button = $('#ranking-refresh')
   button.disabled = true; button.classList.add('is-loading'); button.setAttribute('aria-busy', 'true')
-  for (const selector of ['#ranking-days-7', '#ranking-days-30', '#ranking-exclude-internal']) $(selector).disabled = true
   $('#ranking-state').textContent = automatic ? '自动刷新中，正在排队读取…' : refresh ? '正在刷新用户用量…' : '正在读取用户用量缓存…'
   try {
     const url = `/api/ranking?days=${rankingTrendDays}&excludeInternal=${rankingExcludeInternal}`
-    const data = await rankingResponse(url, rankingTrendDays, refresh, automatic)
+    const key = url + (refresh ? automatic ? ':auto' : ':manual' : ':cached')
+    if (!rankingPending.has(key)) {
+      rankingPending.set(key, rankingResponse(url, rankingTrendDays, refresh, automatic)
+        .finally(() => rankingPending.delete(key)))
+    }
+    const data = await rankingPending.get(key)
+    if (generation !== rankingRequest) return
     // A cached window can predate a newer sample on the other tab.
     const current = rankingSnapshot
     const next = data.ranking
@@ -495,10 +572,14 @@ async function loadRanking(automatic = false, refresh = false, resetPage = false
     if (resetPage) rankingPageNumber = 1
     renderRanking(data)
   }
-  catch (error) { $('#ranking-state').textContent = `刷新失败：${error instanceof Error ? error.message : String(error)}`; throw error }
+  catch (error) {
+    if (generation !== rankingRequest) return
+    $('#ranking-state').textContent = '刷新失败：' + error.message
+    throw error
+  }
   finally {
+    if (generation !== rankingRequest) return
     rankingLoading = false; button.disabled = false; button.classList.remove('is-loading'); button.removeAttribute('aria-busy')
-    for (const selector of ['#ranking-days-7', '#ranking-days-30', '#ranking-exclude-internal']) $(selector).disabled = false
   }
 }
 
@@ -522,6 +603,9 @@ async function rankingPage() {
   $('#ranking-exclude-internal').addEventListener('change', (event) => changeRankingFilters(rankingTrendDays, event.target.checked))
   $('#ranking-prev').addEventListener('click', () => changeRankingPage(-1))
   $('#ranking-next').addEventListener('click', () => changeRankingPage(1))
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && !rankingLoading) scheduleRankingRefresh(true)
+  })
   if (days === null || ['7', '30'].includes(days)) await refreshRankingPage(false)
 }
 
@@ -529,7 +613,9 @@ let quotaMonitorRows = []
 let quotaMonitorTotalRemaining = null
 let quotaMonitorSummary = { walletDistribution: [], groupHistory: [] }
 let quotaMonitorExcludedWallets = new Set()
+const quotaGroups = ['codex-mix', 'no-degrade', 'ultrafast', 'claude', 'claude-kiro', 'grok']
 let quotaMonitorFilter = 'all'
+let quotaReadAt = null
 const quotaRangeQuery = new URLSearchParams(location.search).get('range')
 let quotaMonitorRange = quotaRangeQuery === 'today' || quotaRangeQuery === '1h' ? quotaRangeQuery : '24h'
 let quotaMonitorPageNumber = 1
@@ -547,21 +633,6 @@ function quotaGroupNames(row) {
 function quotaWallet(value) {
   const normalized = String(value ?? '').replace(/\/v1\/?$/u, '').replace(/\/$/u, '')
   return normalized === 'https://direct.rapidapi.cc' ? 'https://rapidapi.cc' : normalized
-}
-
-function quotaUsageAmount(result) {
-  const usage = result?.usage ?? {}
-  for (const key of ['actualCostUsd', 'apiAmountUsd', 'totalCostUsd', 'costUsd']) {
-    const value = Number(usage[key] ?? result?.[key])
-    if (Number.isFinite(value)) return value
-  }
-  return 0
-}
-
-function quotaRemaining(result) {
-  const quota = result?.quota ?? {}
-  const value = Number(quota.remaining ?? result?.remaining)
-  return Number.isFinite(value) ? value : null
 }
 
 function quotaDisplay(value) { return value == null ? '—' : cny(value) }
@@ -623,36 +694,60 @@ function quotaPieMarkup(group, rows) {
   return `<article class="quota-group-card"><div class="quota-group-card-head"><div><p class="eyebrow">${labels[group]}</p><h3>${quotaDisplay(total)}</h3></div><span>${number(rows.length)} 个上游钱包</span></div><div class="quota-pie" style="--quota-pie:${ratio * 360}deg"><strong>${number(ratio * 100, 0)}%</strong><small>正余额中可用占比</small></div><dl><div><dt>可用额度</dt><dd>${quotaDisplay(available)}</dd></div><div><dt>不可用 / 欠费</dt><dd>${quotaDisplay(unavailable)}</dd></div></dl></article>`
 }
 
+function renderQuotaCards() {
+  const cards = $('#quota-group-cards')
+  const grouped = Object.fromEntries(quotaGroups.map(key => [key, []]))
+  for (const row of quotaMonitorRows) {
+    row.memberships = quotaMemberships(row)
+    for (const key of row.memberships) grouped[key].push(row)
+  }
+  cards.innerHTML = quotaGroups.map(key => quotaPieMarkup(key, grouped[key])).join('')
+}
+
 function renderQuotaMonitor() {
-  refreshQuotaConsumption()
-  const groups = ['codex-mix', 'no-degrade', 'ultrafast', 'claude', 'claude-kiro', 'grok']
-  const grouped = Object.fromEntries(groups.map((group) => [group, quotaMonitorRows.filter((row) => quotaMemberships(row).has(group))]))
-  const cards = $('#quota-group-cards'); if (cards) cards.innerHTML = groups.map((group) => quotaPieMarkup(group, grouped[group])).join('')
-  const filteredRows = quotaMonitorFilter === 'all' ? quotaMonitorRows : quotaMonitorRows.filter((row) => quotaMemberships(row).has(quotaMonitorFilter))
+  if (!quotaReadAt) return
+  const filteredRows = quotaMonitorFilter === 'all' ? quotaMonitorRows : quotaMonitorRows.filter(row => row.memberships.has(quotaMonitorFilter))
   const sorted = sortTableRows(filteredRows, quotaMonitorSort, (row, key) => key.startsWith('consumption.') ? row.consumption[key.slice('consumption.'.length)] : row[key], (a, b) => Number(a.accountId) - Number(b.accountId))
   const totalPages = Math.max(1, Math.ceil(sorted.length / quotaMonitorPageSize)); quotaMonitorPageNumber = Math.min(quotaMonitorPageNumber, totalPages)
   const pageRows = sorted.slice((quotaMonitorPageNumber - 1) * quotaMonitorPageSize, quotaMonitorPageNumber * quotaMonitorPageSize)
   const body = $('#quota-monitor-body'); if (body) body.innerHTML = pageRows.length ? pageRows.map((row) => `<tr><td>${upstreamWalletMarkup(row)}<small>${number(row.accountCount)} 个账号 · ${escapeHtml(row.wallet)}</small></td><td>${quotaDisplay(row.remaining)}</td><td>${quotaDisplay(row.consumed24h)}</td><td>${quotaDisplay(row.consumption['codex-mix'])}</td><td>${quotaDisplay(row.consumption['no-degrade'])}</td><td>${quotaDisplay(row.consumption.ultrafast)}<small>${number(row.ultraRequests)} 次</small></td><td>${quotaDisplay(row.consumption.claude)}</td><td>${quotaDisplay(row.consumption['claude-kiro'])}</td><td>${quotaDisplay(row.consumption.grok)}</td><td>${escapeHtml(row.groups.join('、') || '—')}</td></tr>`).join('') : '<tr><td colspan="10" class="empty">暂无额度缓存数据</td></tr>'
-  const state = $('#quota-monitor-state'); if (state) state.textContent = `上游总资产 ${quotaDisplay(quotaMonitorTotalRemaining)} · ${quotaRangeLabel(quotaMonitorRange)} · 已过滤 ${number(quotaMonitorExcludedWallets.size)} 个自有钱包 · 读取 ${number(quotaMonitorRows.length)} 个上游钱包 · 共 ${totalPages} 页 · ${new Date().toLocaleTimeString('zh-CN', { hour12: false })}`
+  const state = $('#quota-monitor-state'); if (state.dataset.state === 'ready') state.textContent = `上游总资产 ${quotaDisplay(quotaMonitorTotalRemaining)} · ${quotaRangeLabel(quotaMonitorRange)} · 已过滤 ${number(quotaMonitorExcludedWallets.size)} 个自有钱包 · 读取 ${number(quotaMonitorRows.length)} 个上游钱包 · 共 ${totalPages} 页 · ${quotaReadAt.toLocaleTimeString('zh-CN', { hour12: false })}`
   const consumptionLabel = $('#quota-monitor-consumption-label'); if (consumptionLabel) consumptionLabel.textContent = `${quotaRangeLabel(quotaMonitorRange)}消耗`
   const pageLabel = $('#quota-monitor-page'); if (pageLabel) pageLabel.textContent = `${quotaMonitorPageNumber} / ${totalPages} · ${number(sorted.length)} 条`
   $('#quota-monitor-prev')?.toggleAttribute('disabled', quotaMonitorPageNumber <= 1); $('#quota-monitor-next')?.toggleAttribute('disabled', quotaMonitorPageNumber >= totalPages)
   updateTableSortHeaders(document, quotaMonitorSort)
-  document.querySelectorAll('[data-quota-filter]').forEach((button) => button.classList.toggle('is-active', button.dataset.quotaFilter === quotaMonitorFilter))
+  document.querySelectorAll('[data-quota-filter]').forEach(button => {
+    const active = button.dataset.quotaFilter === quotaMonitorFilter
+    button.classList.toggle('is-active', active)
+    button.setAttribute('aria-pressed', String(active))
+  })
 }
 
 async function quotaMonitorAccountRead(path, accountIds) {
   const chunks = []
   for (let index = 0; index < accountIds.length; index += 100) chunks.push(accountIds.slice(index, index + 100))
-  const settled = await Promise.allSettled(chunks.map((chunk) => requestJson(`${path}?accountIds=${chunk.join(',')}`, { redirectOnUnauthorized: false })))
-  const results = settled.filter((item) => item.status === 'fulfilled').map((item) => item.value)
-  const failedRequests = settled.length - results.length
-  if (path.endsWith('/usage-cache')) return { results: results.flatMap((item) => item.results ?? []), failedRequests }
-  return { ...(results[0] ?? {}), rows: results.flatMap((item) => item.rows ?? []), failedRequests }
+  const results = await Promise.all(chunks.map(chunk => requestJson(`${path}?accountIds=${chunk.join(',')}`)))
+  return results.flatMap(item => item.rows ?? [])
+}
+
+async function readQuotaUsage() {
+  const first = await requestJson('/api/upstreams?page=1&pageSize=100')
+  const accounts = [...first.accounts]
+  // Keep the database queue bounded even for a directory larger than 2,000 accounts.
+  for (let page = 2; page <= first.totalPages; page += 4) {
+    const count = Math.min(4, first.totalPages - page + 1)
+    const pages = await Promise.all(Array.from({ length: count }, (_, i) =>
+      requestJson(`/api/upstreams?page=${page + i}&pageSize=100`)))
+    for (const next of pages) accounts.push(...next.accounts)
+  }
+  const ids = accounts.map(row => Number(row.id)).filter(Number.isSafeInteger)
+  const rows = await quotaMonitorAccountRead('/api/upstreams/quota-monitor-usage', ids)
+  return { accounts, rows }
 }
 
 let quotaGroupHistoryPoints = []
 let quotaHistoryResizeObserver = null
+let quotaHistoryWidth = 0
 
 function renderQuotaGroupHistory(points) {
   const chart = $('#quota-group-history-chart')
@@ -669,11 +764,14 @@ function renderQuotaGroupHistory(points) {
   chart.setAttribute('preserveAspectRatio', 'none')
   chart.style.setProperty('--quota-chart-height', `${chartHeight}px`)
   chart.style.height = `${chartHeight}px`
+  quotaHistoryWidth = chartWidth
   if (!quotaHistoryResizeObserver) {
-    quotaHistoryResizeObserver = new ResizeObserver(() => renderQuotaGroupHistory(quotaGroupHistoryPoints))
+    quotaHistoryResizeObserver = new ResizeObserver(() => {
+      if (Math.max(280, chartHost.clientWidth) !== quotaHistoryWidth) renderQuotaGroupHistory(quotaGroupHistoryPoints)
+    })
     quotaHistoryResizeObserver.observe(chartHost ?? chart)
   }
-  chart.innerHTML = historyChartMarkup(quotaGroupHistoryPoints, {
+  renderHistoryChart(chart, quotaGroupHistoryPoints, {
     series: [
       { key: 'codexMix', className: 'chart-quota-codex', label: 'Codex 混池' },
       { key: 'noDegrade', className: 'chart-quota-no-degrade', label: '不降智' },
@@ -690,7 +788,6 @@ function renderQuotaGroupHistory(points) {
     plotRight: chartWidth - 12,
     plotLeft: 0,
   })
-  bindHistoryChartTooltip(chart)
 }
 
 let quotaMonitorLoading = false
@@ -718,6 +815,7 @@ async function quotaMonitorPage() {
       if (quotaMonitorRange === '24h') url.searchParams.delete('range')
       else url.searchParams.set('range', quotaMonitorRange)
       history.replaceState({}, '', url)
+      refreshQuotaConsumption()
       quotaMonitorPageNumber = 1
       renderQuotaMonitor()
     })
@@ -736,8 +834,15 @@ async function quotaMonitorPage() {
     const runQuotaRefresh = async () => {
       if (quotaMonitorLoading) return
       setQuotaBusy(true, 'refresh')
-      try { if ($('#quota-monitor-state')) $('#quota-monitor-state').textContent = '正在读取最新额度缓存，旧数据保持可见…'; await quotaMonitorPage() }
-      catch (error) { if ($('#quota-monitor-state')) $('#quota-monitor-state').textContent = `刷新失败：${error instanceof Error ? error.message : String(error)}` }
+      const state = $('#quota-monitor-state')
+      state.textContent = quotaReadAt ? '正在刷新额度，保留上次数据…' : '正在读取额度…'
+      state.dataset.state = 'loading'
+      try { await readQuotaMonitor() }
+      catch (error) {
+        state.dataset.state = 'error'
+        state.textContent = `${quotaReadAt ? '保留上次数据 · ' : ''}读取失败：${error.message}，可点击刷新重试`
+        if (!quotaReadAt) $('#quota-group-cards').textContent = '额度数据暂不可用'
+      }
       finally { setQuotaBusy(false) }
     }
     const runQuotaSample = async () => {
@@ -747,95 +852,78 @@ async function quotaMonitorPage() {
         if ($('#quota-monitor-state')) $('#quota-monitor-state').textContent = '正在手动采样，完成后写入曲线并读取最新缓存…'
         const submitted = await requestJson('/api/upstreams/quota-monitor/sample', { method: 'POST', redirectOnUnauthorized: false }, 30000)
         if (submitted.workflowId) await waitUpstreamJob(submitted.workflowId, () => {}, 300000)
-        await quotaMonitorPage()
-      } catch (error) { if ($('#quota-monitor-state')) $('#quota-monitor-state').textContent = `采样失败：${error instanceof Error ? error.message : String(error)}` }
+        await readQuotaMonitor()
+      } catch (error) { $('#quota-monitor-state').dataset.state = 'error'; $('#quota-monitor-state').textContent = `采样或回读失败：${error instanceof Error ? error.message : String(error)}` }
       finally { setQuotaBusy(false) }
     }
     $('#quota-monitor-refresh')?.addEventListener('click', runQuotaRefresh)
     $('#quota-monitor-sample')?.addEventListener('click', runQuotaSample)
     const interval = $('#quota-monitor-refresh-interval')
     const scheduleAutoRefresh = () => { if (quotaMonitorAutoTimer) clearTimeout(quotaMonitorAutoTimer); const seconds = Math.max(10, Number(interval?.value ?? 30)); quotaMonitorAutoTimer = setTimeout(async () => { if (!document.hidden) await runQuotaRefresh(); scheduleAutoRefresh() }, seconds * 1000) }
-    interval?.addEventListener('change', scheduleAutoRefresh); scheduleAutoRefresh()
+    interval?.addEventListener('change', scheduleAutoRefresh)
+    await runQuotaRefresh()
+    scheduleAutoRefresh()
   }
-  const state = $('#quota-monitor-state'); if (state && !quotaMonitorLoading) state.textContent = '正在读取已有额度缓存…'
-  let firstPage
-  try {
-    // 额度监控只需要一次完整账号目录；独立 pageSize 避免把 100 个账号拆成
-    // 十多个串行数据库队列任务，其他上游管理页面仍保持原分页大小。
-    firstPage = await requestJson('/api/upstreams?page=1&pageSize=100')
-  } catch (_error) {
-    renderQuotaMonitor()
-    if (state) state.textContent = '额度缓存暂时读取失败，保留上一份数据并自动重试…'
-    return
-  }
-  const accounts = [...(firstPage.accounts ?? [])]
-  const totalPages = Number(firstPage.totalPages ?? 1)
-  let accountReadFailures = 0
-  if (totalPages > 1) {
-    const settledPages = await Promise.allSettled(Array.from({ length: Math.min(totalPages, 20) - 1 }, (_, index) => requestJson(`/api/upstreams?page=${index + 2}&pageSize=100`)))
-    accountReadFailures = settledPages.filter((item) => item.status === 'rejected').length
-    for (const item of settledPages) if (item.status === 'fulfilled') accounts.push(...(item.value.accounts ?? []))
-  }
-  const ids = accounts.map((row) => Number(row.id)).filter(Number.isSafeInteger)
-  const [cachedResult, usage24hResult, summaryResult] = await Promise.allSettled([
-    ids.length ? quotaMonitorAccountRead('/api/upstreams/usage-cache', ids) : Promise.resolve({ results: [] }),
-    ids.length ? quotaMonitorAccountRead('/api/upstreams/quota-monitor-usage', ids) : Promise.resolve({ rows: [] }),
-    requestJson('/api/upstreams/quota-summary', { redirectOnUnauthorized: false }),
+}
+
+async function readQuotaMonitor() {
+  const [{ accounts, rows }, summary] = await Promise.all([
+    readQuotaUsage(),
+    requestJson('/api/upstreams/quota-summary', { redirectOnUnauthorized: true }),
   ])
-  const cached = cachedResult.status === 'fulfilled' ? cachedResult.value : { results: [], failedRequests: 1 }
-  const usage24h = usage24hResult.status === 'fulfilled' ? usage24hResult.value : { rows: [], failedRequests: 1 }
-  const summary = summaryResult.status === 'fulfilled' ? summaryResult.value : quotaMonitorSummary
-  if (summaryResult.status === 'fulfilled') quotaMonitorSummary = summary
+  quotaMonitorSummary = summary
   quotaMonitorExcludedWallets = new Set((summary.excludedWalletKeys ?? []).map((wallet) => quotaWallet(wallet)).filter(Boolean))
-  const readFailures = accountReadFailures + Number(cached.failedRequests ?? 0) + Number(usage24h.failedRequests ?? 0) + (summaryResult.status === 'fulfilled' ? 0 : 1)
-  const sourceTotal = Number(summary.totalRemainingCny)
+  const sourceTotal = finiteChartValue(summary.totalRemainingCny)
   quotaMonitorTotalRemaining = Number.isFinite(sourceTotal) ? sourceTotal : null
-  const remainingByWallet = new Map((summary.walletDistribution ?? []).map((row) => [String(row.wallet), Number(row.remainingCny)]))
+  const remainingByWallet = new Map((summary.walletDistribution ?? []).map((row) => [String(row.wallet), finiteChartValue(row.remainingCny)]))
   const walletRateByWallet = new Map((summary.walletDistribution ?? []).map((row) => {
     const usd = Number(row.remainingUsd), cny = Number(row.remainingCny)
     return [String(row.wallet), Number.isFinite(usd) && usd !== 0 && Number.isFinite(cny) && cny / usd > 0 ? cny / usd : upstreamWalletCnyRate(row.wallet)]
   }))
   const usageById = new Map()
   renderQuotaGroupHistory(summary.groupHistory)
-  for (const item of usage24h.rows ?? []) {
+  for (const item of rows) {
     const id = Number(item.accountId); const current = usageById.get(id) ?? []
     current.push(item); usageById.set(id, current)
   }
-  const stateById = new Map((usage24h.rows ?? []).map((row) => [Number(row.accountId), row]))
+  const stateById = new Map(rows.map((row) => [Number(row.accountId), row]))
   const wallets = new Map()
   for (const account of accounts) {
     const wallet = quotaWallet(account.walletKey ?? account.baseUrl)
     if (!wallet) continue
     if (quotaMonitorExcludedWallets.has(wallet)) continue
-    const current = wallets.get(wallet) ?? { wallet, accounts: [], groupRows: [], usagePoints: [], consumed24h: 0, consumption: { 'codex-mix': 0, 'no-degrade': 0, ultrafast: 0, claude: 0, 'claude-kiro': 0, grok: 0 } }
+    const current = wallets.get(wallet) ?? { wallet, accounts: [], usagePoints: [] }
     current.accounts.push(account)
-    current.groupRows.push(account)
-    // 按请求实际所属组统计，账号挂多个组不会重复记账；每个账号先换算人民币再合并钱包。
     for (const usage of usageById.get(Number(account.id)) ?? []) {
       for (const point of usage.usageBuckets ?? []) current.usagePoints.push(point)
-      const amountUsd = Number(usage.apiAmountUsd)
-      if (!Number.isFinite(amountUsd)) continue
-      const amountCny = amountUsd * (walletRateByWallet.get(wallet) ?? 1)
-      current.consumed24h += amountCny
-      current.consumption[usage.groupName ? quotaGroup(usage) : quotaGroup(account)] += amountCny
     }
     wallets.set(wallet, current)
   }
   quotaMonitorRows = [...wallets.values()].map((walletRow, index) => {
     const representative = walletRow.accounts[0] ?? {}
     const group = quotaGroup({ ...representative, groupNames: walletRow.accounts.flatMap((account) => quotaGroupNames(account)) })
-    const availableGroups = [...new Set(walletRow.accounts.filter((account) => quotaAccountAvailable(stateById.get(Number(account.id))))
-      .flatMap((account) => [...quotaMemberships(account)]))]
     const remaining = remainingByWallet.get(walletRow.wallet) ?? null
-    const availableRemainingByGroup = Object.fromEntries(['codex-mix', 'no-degrade', 'ultrafast', 'claude', 'claude-kiro', 'grok'].map((key) => {
-      const scoped = walletRow.accounts.filter((account) => quotaMemberships(account).has(key))
-      const availableCount = scoped.filter((account) => quotaAccountAvailable(stateById.get(Number(account.id)))).length
-      return [key, remaining === null || scoped.length === 0 ? 0 : remaining * availableCount / scoped.length]
+    const counts = new Map()
+    for (const account of walletRow.accounts) {
+      const available = quotaAccountAvailable(stateById.get(Number(account.id)))
+      for (const key of quotaMemberships(account)) {
+        const count = counts.get(key) ?? { total: 0, available: 0 }
+        count.total++
+        if (available) count.available++
+        counts.set(key, count)
+      }
+    }
+    const availableRemainingByGroup = Object.fromEntries(quotaGroups.map(key => {
+      const count = counts.get(key)
+      return [key, !count || remaining === null ? 0 : remaining * count.available / count.total]
     }))
-    return { accountId: Number(representative.id) || index + 1, name: walletRow.wallet, wallet: walletRow.wallet, walletRate: walletRateByWallet.get(walletRow.wallet) ?? 1, usagePoints: walletRow.usagePoints, accountCount: walletRow.accounts.length, platform: representative.platform ?? '—', groups: [...new Set(walletRow.accounts.flatMap((account) => quotaGroupNames(account)))], group, availableGroups, availableRemainingByGroup, remaining, consumed24h: 0, consumption: { 'codex-mix': 0, 'no-degrade': 0, ultrafast: 0, claude: 0, 'claude-kiro': 0, grok: 0 } }
+    return { accountId: Number(representative.id) || index + 1, name: walletRow.wallet, wallet: walletRow.wallet, walletRate: walletRateByWallet.get(walletRow.wallet) ?? 1, usagePoints: walletRow.usagePoints, accountCount: walletRow.accounts.length, platform: representative.platform ?? '—', groups: [...new Set(walletRow.accounts.flatMap((account) => quotaGroupNames(account)))], group, availableRemainingByGroup, remaining, consumed24h: 0, consumption: { 'codex-mix': 0, 'no-degrade': 0, ultrafast: 0, claude: 0, 'claude-kiro': 0, grok: 0 } }
   })
+  quotaReadAt = new Date()
+  $('#quota-monitor-state').dataset.state = 'ready'
+  refreshQuotaConsumption()
+  renderQuotaCards()
   renderQuotaMonitor()
-  if (readFailures && state) state.textContent = `${state.textContent} · 部分缓存读取失败，保留上一份数据`
 }
 
 function creditLabel(status) {
@@ -850,15 +938,26 @@ function renderLottery(data) {
   $('#lottery-mode').textContent = data.automaticCredit?.enabled ? creditLabel(data.automaticCredit.mode) : '自动充值关闭'
   $('#draw-button').disabled = Number(data.remainingDraws) < 1 || Number(data.eligibleUserCount) < 1
   $('#draw-status').textContent = Number(data.remainingDraws) < 1 ? '今天的机会已用完' : `${data.eligibleUserCount} 名候选用户已就绪`
-  $('#record-list').innerHTML = data.records?.length ? data.records.map((record) => `<li><time>${time(record.drawnAt)}</time><b>${escapeHtml(record.winnerDisplayName)}</b><span>$${number(record.prizeAmountUsd, 0)} · ${creditLabel(record.creditStatus)}</span></li>`).join('') : '<li class="empty">暂无开奖记录</li>'
+  $('#record-list').innerHTML = data.records?.length ? data.records.map((record) => `<li><time>${time(record.drawnAt)}</time><b>${escapeHtml(record.winnerDisplayName)}</b><span>$${number(record.prizeAmountUsd, 0)} · ${escapeHtml(creditLabel(record.creditStatus))}</span></li>`).join('') : '<li class="empty">暂无开奖记录</li>'
 }
 
 async function lotteryPage() {
-  let state = await requestJson('/api/lottery')
-  renderLottery(state)
+  const refresh = $('#lottery-refresh')
+  const button = $('#draw-button')
+  const update = async (result = '') => {
+    refresh.disabled = button.disabled = true
+    try {
+      renderLottery(await requestJson('/api/lottery', { refresh: true }))
+      $('#lottery-mode').dataset.ready = 'true'
+    } catch (error) {
+      $('#lottery-mode').textContent = '待刷新'
+      $('#lottery-mode').dataset.ready = 'false'
+      $('#draw-status').textContent = `${result}状态读取失败：${error.message}，请刷新记录`
+    } finally { refresh.disabled = false }
+  }
+  refresh.onclick = () => update()
   $('#draw-button').addEventListener('click', async () => {
-    const button = $('#draw-button')
-    button.disabled = true
+    refresh.disabled = button.disabled = true
     $('#draw-status').textContent = '正在抽取活跃用户...'
     try {
       const data = await requestJson('/api/lottery/draw', { method: 'POST', body: '{}' })
@@ -866,14 +965,14 @@ async function lotteryPage() {
       $('#winner-prize').textContent = number(data.record.prizeAmountUsd, 0)
       $('#winner-meta').textContent = `${data.record.eligibleCount} 人等概率 · ${creditLabel(data.record.creditStatus)}`
       $('#winner-dialog').showModal()
-      state = await requestJson('/api/lottery', { refresh: true })
-      renderLottery(state)
+      await update('已抽奖，')
     } catch (error) {
-      $('#draw-status').textContent = error instanceof Error ? error.message : String(error)
-      button.disabled = false
+      $('#draw-status').textContent = `抽奖结果待核对：${error.message}。请先刷新记录`
+      refresh.disabled = false
     }
   })
   $('#winner-close').addEventListener('click', () => $('#winner-dialog').close())
+  await update()
 }
 
 export function cny(value) {
@@ -884,7 +983,6 @@ export function operatingDay() {
   return new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai' }).format(new Date())
 }
 
-const operationsSnapshotKey = 'api2business.operations.snapshot.v1'
 let cashPage = 1
 let auditPage = 1
 let procurementPage = 1
@@ -904,11 +1002,6 @@ function signed(value) {
   return numeric > 0 ? `+${numeric}` : String(numeric)
 }
 
-function renderOperations(ledger, audits) {
-  renderCash(ledger)
-  renderAudits(audits)
-}
-
 function renderCash(ledger) {
   $('#ops-income').textContent = cny(ledger.summary.incomeCny)
   $('#ops-expense').textContent = cny(ledger.summary.expenseCny)
@@ -925,14 +1018,7 @@ function renderCash(ledger) {
     <td>${row.readOnly || row.voided_at ? '—' : `<button class="text-command cash-void" data-id="${escapeHtml(row.id)}" type="button">作废</button>`}</td>
   </tr>`).join('') : '<tr><td colspan="8" class="empty">暂无经营记录</td></tr>'
   renderPager('cash', ledger.pagination)
-  document.querySelectorAll('.cash-void').forEach((button) => button.addEventListener('click', async () => {
-    const reason = window.prompt('请输入作废原因')
-    if (!reason?.trim()) return
-    await requestJson(`/api/operations/cash/${encodeURIComponent(button.dataset.id)}/void`, {
-      method: 'POST', body: JSON.stringify({ reason: reason.trim() }),
-    })
-    await loadOperations({ refresh: true })
-  }))
+
 }
 
 function renderAudits(audits) {
@@ -944,37 +1030,44 @@ function renderAudits(audits) {
   renderPager('audit', audits.pagination)
 }
 
-function readOperationsSnapshot() {
+const operationReads = { cash: 0, audit: 0 }
+function operationsStatus(message, failed = false) {
+  const state = $('#operations-state')
+  state.dataset.state = failed ? 'error' : 'ready'
+  state.textContent = message
+}
+
+async function readOperationPage(kind, page) {
+  const generation = ++operationReads[kind]
+  const cash = kind === 'cash'
+  const route = cash ? 'ledger' : 'audits'
+  const label = $(`#${kind}-page`)
+  label.setAttribute('aria-busy', 'true')
   try {
-    const snapshot = JSON.parse(localStorage.getItem(operationsSnapshotKey) ?? 'null')
-    return snapshot?.ledger?.summary && Array.isArray(snapshot?.audits?.records) ? snapshot : null
-  } catch {
-    return null
+    const data = await requestJson(`/api/operations/${route}?page=${page}`, { refresh: true })
+    if (generation !== operationReads[kind]) return
+    if (cash) { cashPage = data.pagination?.page ?? page; renderCash(data) }
+    else { auditPage = data.pagination?.page ?? page; renderAudits(data) }
+    label.dataset.ready = 'true'
+    return data
+  } catch (error) {
+    if (generation !== operationReads[kind]) return
+    label.dataset.ready = 'false'
+    label.textContent = `${cash ? '收支' : '操作记录'}读取失败：${error.message}`
+    throw error
+  } finally {
+    if (generation === operationReads[kind]) label.removeAttribute('aria-busy')
   }
 }
 
-function writeOperationsSnapshot(ledger, audits) {
-  if (cashPage !== 1 || auditPage !== 1) return
-  try {
-    localStorage.setItem(operationsSnapshotKey, JSON.stringify({ ledger, audits, refreshedAt: new Date().toISOString() }))
-  } catch {
-    // 隐私模式可能禁用存储，不影响实时数据渲染。
+async function loadOperations(message = '') {
+  const [cash, audit] = await Promise.allSettled([readOperationPage('cash', cashPage), readOperationPage('audit', auditPage)])
+  if (cash.status === 'rejected' || audit.status === 'rejected') {
+    operationsStatus(message + '部分数据未更新，请刷新核对', true)
+    return
   }
+  operationsStatus(message + '已更新')
 }
-
-async function loadOperations({ showCached = false, refresh = false } = {}) {
-  if (showCached && cashPage === 1 && auditPage === 1) {
-    const cached = readOperationsSnapshot()
-    if (cached) renderOperations(cached.ledger, cached.audits)
-  }
-  const [ledger, audits] = await Promise.all([
-    requestJson(`/api/operations/ledger?page=${cashPage}`, { refresh }),
-    requestJson(`/api/operations/audits?page=${auditPage}`, { refresh }),
-  ])
-  renderOperations(ledger, audits)
-  writeOperationsSnapshot(ledger, audits)
-}
-
 
 export function usdText(value, digits = 2) {
   const numeric = Number(value)
@@ -982,44 +1075,72 @@ export function usdText(value, digits = 2) {
 }
 
 async function operationsPage() {
+  const form = $('#cash-form')
+  const refresh = $('#operations-refresh')
+  // The ledger and its audit records belong to the authenticated session only.
+  try { localStorage.removeItem('api2business.operations.snapshot.v1') }
+  catch (error) { console.warn('无法清理旧版收支缓存', error) }
   $('#cash-date').value = operatingDay()
+  refresh.onclick = async () => {
+    refresh.disabled = true
+    try { await loadOperations() } finally { refresh.disabled = false }
+  }
   for (const kind of ['cash', 'audit']) {
-    const cash = kind === 'cash'
-    let generation = 0
     for (const [button, delta] of [['prev', -1], ['next', 1]]) {
-      $('#' + kind + '-' + button).addEventListener('click', async () => {
-        const current = ++generation
-        const page = (cash ? cashPage : auditPage) + delta
-        const data = await requestJson(`/api/operations/${cash ? 'ledger' : 'audits'}?page=${page}`, { refresh: true })
-        if (current !== generation) return
-        if (cash) { cashPage = page; renderCash(data) }
-        else { auditPage = page; renderAudits(data) }
-      })
+      $('#' + kind + '-' + button).onclick = async () => {
+        if ($(`#${kind}-page`).hasAttribute('aria-busy')) return
+        const page = (kind === 'cash' ? cashPage : auditPage) + delta
+        try { await readOperationPage(kind, page) }
+        catch (error) { operationsStatus(error.message, true) }
+      }
     }
   }
-  $('#cash-form').addEventListener('submit', async (event) => {
-    event.preventDefault()
-    await requestJson('/api/operations/cash', { method: 'POST', body: JSON.stringify({
-      occurredOn: $('#cash-date').value, direction: $('#cash-direction').value,
-      category: $('#cash-category').value, amountCny: Number($('#cash-amount').value),
-      description: $('#cash-description').value,
-    }) })
-    event.currentTarget.reset()
-    $('#cash-date').value = operatingDay()
-    await loadOperations({ refresh: true })
+  let writing = false
+  async function saveCash(url, input, success, afterSave) {
+    if (writing) return
+    writing = true
+    const submit = form.querySelector('button')
+    refresh.disabled = submit.disabled = true
+    operationsStatus('正在保存…')
+    try {
+      await requestJson(url, { method: 'POST', body: JSON.stringify(input) })
+      afterSave?.()
+      await loadOperations(success + ' · ')
+    } catch (error) {
+      operationsStatus(`请先核对收支记录：${error.message}`, true)
+    } finally { writing = refresh.disabled = submit.disabled = false }
+  }
+  $('#cash-body').onclick = event => {
+    const button = event.target.closest('.cash-void')
+    if (!button || writing) return
+    const reason = window.prompt('请输入作废原因')
+    if (reason?.trim()) void saveCash(`/api/operations/cash/${encodeURIComponent(button.dataset.id)}/void`, { reason: reason.trim() }, '记录已作废')
+  }
+  const cashInput = () => ({
+    occurredOn: $('#cash-date').value, direction: $('#cash-direction').value,
+    category: $('#cash-category').value, amountCny: Number($('#cash-amount').value),
+    description: $('#cash-description').value,
   })
-  $('#procurement-form').addEventListener('submit', async (event) => {
+  form.onsubmit = event => {
     event.preventDefault()
-    procurementBudget = Number($('#procurement-budget').value)
-    procurementPage = 1
-    await loadProcurement()
-    await loadOperations({ refresh: true })
-  })
-  $('#procurement-prev').addEventListener('click', async () => { procurementPage -= 1; await loadProcurement() })
-  $('#procurement-next').addEventListener('click', async () => { procurementPage += 1; await loadProcurement() })
-  await Promise.all([loadOperations({ showCached: true }), loadProcurement()])
+    const input = cashInput()
+    void saveCash('/api/operations/cash', input, '记录已保存', () => {
+      // A slow write must not erase the next record already being edited.
+      if (JSON.stringify(input) === JSON.stringify(cashInput())) {
+        form.reset()
+        $('#cash-date').value = operatingDay()
+      }
+      cashPage = auditPage = 1
+    })
+  }
+  $('#procurement-form').onsubmit = event => {
+    event.preventDefault()
+    void loadProcurement(1, Number($('#procurement-budget').value))
+  }
+  $('#procurement-prev').onclick = () => loadProcurement(procurementPage - 1)
+  $('#procurement-next').onclick = () => loadProcurement(procurementPage + 1)
+  await refresh.onclick()
 }
-
 
 function renderProcurement(result) {
   const rows = result.allocations ?? []
@@ -1029,14 +1150,21 @@ function renderProcurement(result) {
   renderPager('procurement', result.pagination)
 }
 
-async function loadProcurement() {
-  if (procurementBudget == null) return
-  const result = await requestJson('/api/operations/procurement', {
-    method: 'POST', body: JSON.stringify({ budgetCny: procurementBudget, page: procurementPage }),
-  }, 90000)
-  renderProcurement(result)
+async function loadProcurement(page, budgetCny = procurementBudget) {
+  const button = $('#procurement-form button')
+  if (budgetCny == null || button.disabled) return
+  button.disabled = true
+  try {
+    const result = await requestJson('/api/operations/procurement', {
+      method: 'POST', body: JSON.stringify({ budgetCny, page }),
+    }, 90000)
+    procurementBudget = budgetCny
+    procurementPage = page
+    renderProcurement(result)
+    await readOperationPage('audit', auditPage)
+  } catch (error) { operationsStatus(error.message, true) }
+  finally { button.disabled = false }
 }
-
 
 let upstreamValuationPolicy = { defaultCnyPerApiUsd: 1, walletCnyPerApiUsd: {} }
 
@@ -1200,5 +1328,5 @@ async function boot() {
 
 boot().catch((error) => {
   const target = $('.workspace') ?? $('main')
-  if (target) target.insertAdjacentHTML('afterbegin', `<div class="fatal-state">${escapeHtml(error instanceof Error ? error.message : String(error))}</div>`)
+  if (target) target.insertAdjacentHTML('afterbegin', `<div class="fatal-state" role="alert">${escapeHtml(error instanceof Error ? error.message : String(error))} <a href="${escapeHtml(location.href)}">重新加载</a></div>`)
 })

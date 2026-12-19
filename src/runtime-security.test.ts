@@ -14,7 +14,8 @@ test("HTTPS session cookies carry Secure, HttpOnly and SameSite=Strict", () => {
 test("compose web does not override the loopback Vite listener", () => {
   const compose = parse(readFileSync(new URL("../compose.yaml", import.meta.url), "utf8"));
   const command = compose.services.web.command as string[];
-  expect(command).toEqual(["bunx", "vite", "--config", "vite.config.ts"]);
+  expect(command).toEqual(["bunx", "vite", "preview", "--config", "vite.config.ts"]);
+  expect(compose.services.web.build.target).toBe("web");
   expect(command).not.toContain("0.0.0.0");
 });
 

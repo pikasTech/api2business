@@ -12,16 +12,16 @@ test("navigation exposes V2 as the only scheduling entry", async () => {
   expect(http).toContain('return redirect(session ? schedulingHome : "/login")');
 });
 
-test("quota monitor keeps reading persistent usage cache", async () => {
+test("quota monitor reads usage and summary without downloading unused per-account cache", async () => {
   const app = await read("./app.js");
   const html = await read("./quota-monitor.html");
-  expect(app).toContain("quotaMonitorAccountRead('/api/upstreams/usage-cache', ids)");
+  expect(app).not.toContain("/api/upstreams/usage-cache");
   expect(app).toContain("quotaMonitorAccountRead('/api/upstreams/quota-monitor-usage', ids)");
   expect(app).toContain("requestJson('/api/upstreams/quota-summary',");
   expect(app).toContain("quotaMonitorExcludedWallets");
   expect(app).toContain("已过滤");
   expect(app).toContain("/api/upstreams?page=1&pageSize=100");
-  expect(app).toContain("Promise.allSettled");
+  expect(app).toContain("const [{ accounts, rows }, summary] = await Promise.all(");
   expect((await read("../src/http.ts"))).toContain("pageSize must be from 1 to 100");
   expect(html).toContain('id="quota-monitor-refresh-interval"');
   expect(html).toContain('id="quota-monitor-range"');

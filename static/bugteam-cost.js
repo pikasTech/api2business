@@ -1,5 +1,6 @@
+import { requestJson } from './app.js?v=balance-cache-v1'
 import { decimal, time } from './format.js'
-import { bindHistoryChartTooltip, historyChartMarkup } from './history-chart.js'
+import { renderHistoryChart } from './history-chart.js'
 
 const $ = (selector) => document.querySelector(selector)
 let selectedHours = 6
@@ -20,19 +21,8 @@ function escapeHtml(value) {
   return String(value).replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char])
 }
 
-async function requestJson(path, init = {}, timeout = 20000) {
-  const response = await fetch(path, { ...init, headers: { accept: 'application/json', 'content-type': 'application/json', ...(init.headers ?? {}) }, signal: AbortSignal.timeout(timeout) })
-  const data = await response.json().catch(() => null)
-  if (response.status === 401) {
-    location.assign('/login')
-    throw new Error('登录状态已失效')
-  }
-  if (!response.ok || !data?.ok) throw new Error(data?.error ?? `HTTP ${response.status}`)
-  return data
-}
-
 function durationRange(minimum, maximum) {
-  if (!Number.isFinite(Number(minimum)) || !Number.isFinite(Number(maximum))) return '—'
+  if (minimum == null || maximum == null || !Number.isFinite(Number(minimum)) || !Number.isFinite(Number(maximum))) return '—'
   const format = (seconds) => {
     const minutes = Math.max(0, Number(seconds)) / 60
     return minutes >= 60 ? `${number(minutes / 60, 1)}h` : `${number(minutes, 0)}m`
@@ -105,13 +95,12 @@ function updatePurchaseQuote() {
   $('#bugteam-purchase-quote').textContent = currentUnitPrice === null ? '—' : `¥${number(currentUnitPrice * quantity, 2)}`
   $('#bugteam-purchase-stock').textContent = currentAvailable > 0 ? `${currentAvailable} 个可售 · 下单时刷新报价` : '当前无库存'
   $('#bugteam-purchase-quantity').max = Math.max(1, currentAvailable)
-  $('#bugteam-purchase-submit').disabled = purchaseRunning || currentAvailable < quantity
+  $('#bugteam-purchase-submit').disabled = !purchaseOptions || purchaseRunning || currentAvailable < quantity
 }
 
 function drawChart(selector, points, options) {
   const svg = $(selector)
-  svg.innerHTML = historyChartMarkup(points, options)
-  bindHistoryChartTooltip(svg)
+  renderHistoryChart(svg, points, options)
 }
 
 function render(data) {
@@ -129,6 +118,9 @@ function render(data) {
   if (!latest) {
     currentAvailable = 0
     currentUnitPrice = null
+    for (const id of ['available', 'unit-price', 'cost-range', 'fill-rate', 'remaining', 'sampled-at']) {
+      $('#bugteam-' + id).textContent = '—'
+    }
     state.dataset.state = data.lastError ? 'unavailable' : 'stale'
     state.textContent = data.lastError ? '采样失败' : '等待样本'
     $('#bugteam-sample-state').textContent = data.lastError?.message ?? '尚无成功采样'
@@ -235,29 +227,58 @@ function autoLoad() {
   else void load()
 }
 
+let loadGeneration = 0
 async function load() {
+  const generation = ++loadGeneration
+  clearTimeout(refreshTimer)
   const button = $('#bugteam-refresh')
   button.classList.add('is-loading')
+  button.disabled = true
+  $('#bugteam-state').textContent = '正在读取 ' + selectedHours + ' 小时数据…'
+  $('#bugteam-state').dataset.state = 'refreshing'
   try {
-    render(await requestSummary())
+    const data = await requestSummary()
+    if (generation !== loadGeneration) return
+    render(data)
+    document.body.dataset.hours = String(selectedHours)
   } catch (error) {
+    if (generation !== loadGeneration) return
     $('#bugteam-state').dataset.state = 'unavailable'
     $('#bugteam-state').textContent = '不可用'
     $('#bugteam-sample-state').textContent = error instanceof Error ? error.message : String(error)
   } finally {
-    button.classList.remove('is-loading')
-    clearTimeout(refreshTimer)
-    refreshTimer = setTimeout(autoLoad, 60000)
+    if (generation === loadGeneration) {
+      button.disabled = false
+      button.classList.remove('is-loading')
+      refreshTimer = setTimeout(autoLoad, 60000)
+    }
   }
 }
 
 document.querySelectorAll('[data-history-hours]').forEach((button) => button.addEventListener('click', () => {
+  if (selectedHours === Number(button.dataset.historyHours)) return
   selectedHours = Number(button.dataset.historyHours)
-  document.querySelectorAll('[data-history-hours]').forEach((item) => item.classList.toggle('is-active', item === button))
+  document.querySelectorAll('[data-history-hours]').forEach(item => {
+    item.classList.toggle('is-active', item === button)
+    item.setAttribute('aria-pressed', String(item === button))
+  })
   void load()
 }))
 $('#bugteam-refresh').addEventListener('click', () => void load())
 $('#bugteam-sample-now').addEventListener('click', () => void sampleNow())
 $('#bugteam-purchase-quantity').addEventListener('input', updatePurchaseQuote)
 $('#bugteam-purchase-form').addEventListener('submit', (event) => void submitPurchase(event))
-void Promise.all([loadPurchaseOptions(), load()])
+async function preparePurchase() {
+  const retry = $('#bugteam-options-retry')
+  retry.hidden = true
+  try {
+    await loadPurchaseOptions()
+    $('#bugteam-purchase-summary').textContent = '等待提交购买作业'
+  } catch (error) {
+    $('#bugteam-purchase-summary').textContent = '购买设置加载失败：' + error.message
+    retry.hidden = false
+  }
+}
+$('#bugteam-options-retry').onclick = preparePurchase
+void preparePurchase()
+void load()
