@@ -9,13 +9,20 @@ function record(value: unknown): Record<string, unknown> | null {
   return typeof value === "object" && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : null;
 }
 
+export function viewportList(desktop: string, mobile: string, extra: unknown = []): string {
+  if (!Array.isArray(extra) || extra.some(size => typeof size !== 'string' || !/^[1-9]\d{1,3}x[1-9]\d{1,3}$/u.test(size))) {
+    throw new Error("invalid webProbe additionalViewports");
+  }
+  return [...new Set([desktop, ...extra, mobile])].join(",");
+}
+
 export function webScreenshotHelp(): Record<string, unknown> {
   return {
     command: "web screenshot",
     usage: "bun skills/api2business/scripts/api2business-cli.ts --config config/api2business.yaml --over-api <absolute-http(s)-URL> web screenshot [options]",
     options: {
       "--days": "ranking 专用，7 或 30。直达对应趋势，等待该窗口渲染并自动采集完整页面，按天数分开保留。",
-      "--profile": "owning YAML 的截图 profile；省略时使用 defaultSmokeProfile",
+      "--profile": "使用 YAML 配置的桌面、紧凑桌面与手机视口。省略时使用 defaultSmokeProfile",
       "--id": "巡检页读取冻结报告 ID；用于复验同一窗口",
       "--account": "巡检页筛选包含此账号的钱包",
       "--scope": "owning YAML 中已启用的作用域（含自定义 scope）",
@@ -89,6 +96,7 @@ export async function runWebScreenshot(
   }
   const viewportValue = `${Number(viewport.width)}x${Number(viewport.height)}`;
   const mobileViewportValue = `${Number(mobileViewport.width)}x${Number(mobileViewport.height)}`;
+  const viewports = viewportList(viewportValue, mobileViewportValue, profile.additionalViewports);
   const url = new URL(path, originBaseUrl);
   if (url.pathname === "/observability") {
     if (parsed.id) url.searchParams.set("report",parsed.id);
@@ -138,7 +146,7 @@ export async function runWebScreenshot(
     "--provided-session-cookie-source", "env:API2BUSINESS_WEB_PROBE_SESSION_COOKIE",
     "--provided-session-cookie-name", config.webAuth.cookieName,
     ...(burstCount > 1 ? ["--viewport", viewportValue, "--burst-count", String(burstCount), "--burst-interval", burstInterval]
-      : ["--viewports", `${viewportValue},${mobileViewportValue}`]),
+      : ["--viewports", viewports]),
     ...(parsed.manifest ? ["--manifest", parsed.manifest] : []),
     ...webProbeElementArgs(parsed.clickSelector, parsed.selector),
     ...(parsed.fullPage || days !== null ? ["--full-page"] : []),

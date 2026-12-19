@@ -71,6 +71,7 @@ webProbe:
       screenshotName: api2business-ranking-desktop.png
       mobileScreenshotName: api2business-ranking-mobile.png
       viewport: { width: 1440, height: 1000 }
+      additionalViewports: ["1920x1080", "960x600"]
       mobileViewport: { width: 390, height: 844 }
       navigationTimeoutMs: 30000
       settleMs: 3000
@@ -82,6 +83,7 @@ webProbe:
       screenshotName: api2business-upstream-scheduling-v2-desktop.png
       mobileScreenshotName: api2business-upstream-scheduling-v2-mobile.png
       viewport: { width: 1920, height: 1080 }
+      additionalViewports: ["960x600"]
       mobileViewport: { width: 390, height: 844 }
       navigationTimeoutMs: 30000
       settleMs: 5000
@@ -93,6 +95,7 @@ webProbe:
       screenshotName: api2business-account-import-desktop.png
       mobileScreenshotName: api2business-account-import-mobile.png
       viewport: { width: 1920, height: 1080 }
+      additionalViewports: ["960x600"]
       mobileViewport: { width: 390, height: 844 }
       navigationTimeoutMs: 30000
       settleMs: 3000
@@ -104,6 +107,7 @@ webProbe:
       screenshotName: api2business-bugteam-cost-desktop.png
       mobileScreenshotName: api2business-bugteam-cost-mobile.png
       viewport: { width: 1920, height: 1080 }
+      additionalViewports: ["960x600"]
       mobileViewport: { width: 390, height: 844 }
       navigationTimeoutMs: 30000
       settleMs: 3000
@@ -128,6 +132,7 @@ webProbe:
       viewport:
         width: 1920
         height: 1080
+      additionalViewports: ["960x600"]
       mobileViewport:
         width: 390
         height: 844
@@ -145,6 +150,7 @@ webProbe:
       screenshotName: api2business-quota-monitor-desktop.png
       mobileScreenshotName: api2business-quota-monitor-mobile.png
       viewport: { width: 1920, height: 1080 }
+      additionalViewports: ["960x600"]
       mobileViewport: { width: 390, height: 844 }
       navigationTimeoutMs: 30000
       settleMs: 1500
@@ -157,6 +163,7 @@ webProbe:
       screenshotName: api2business-operations-desktop.png
       mobileScreenshotName: api2business-operations-mobile.png
       viewport: { width: 1920, height: 1080 }
+      additionalViewports: ["960x600"]
       mobileViewport: { width: 390, height: 844 }
       navigationTimeoutMs: 30000
       settleMs: 1500
@@ -169,6 +176,7 @@ webProbe:
       screenshotName: api2business-oauth-cost-desktop.png
       mobileScreenshotName: api2business-oauth-cost-mobile.png
       viewport: { width: 1920, height: 1080 }
+      additionalViewports: ["960x600"]
       mobileViewport: { width: 390, height: 844 }
       navigationTimeoutMs: 30000
       settleMs: 1500
@@ -181,6 +189,7 @@ webProbe:
       screenshotName: api2business-upstreams-desktop.png
       mobileScreenshotName: api2business-upstreams-mobile.png
       viewport: { width: 1920, height: 1080 }
+      additionalViewports: ["960x600"]
       mobileViewport: { width: 390, height: 844 }
       navigationTimeoutMs: 30000
       settleMs: 1500
@@ -193,6 +202,7 @@ webProbe:
       screenshotName: api2business-lottery-desktop.png
       mobileScreenshotName: api2business-lottery-mobile.png
       viewport: { width: 1920, height: 1080 }
+      additionalViewports: ["960x600"]
       mobileViewport: { width: 390, height: 844 }
       navigationTimeoutMs: 30000
       settleMs: 1500
@@ -205,6 +215,7 @@ webProbe:
       screenshotName: api2business-login-desktop.png
       mobileScreenshotName: api2business-login-mobile.png
       viewport: { width: 1920, height: 1080 }
+      additionalViewports: ["960x600"]
       mobileViewport: { width: 390, height: 844 }
       navigationTimeoutMs: 30000
       settleMs: 1500
