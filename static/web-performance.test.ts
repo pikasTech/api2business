@@ -77,7 +77,7 @@ function journey(page='ranking',visible=true, extras:Record<string,unknown>={}) 
   }
   Object.assign(context,extras)
   runInNewContext(rum.replace('export ',''),context)
-  return {view:context.__a2bView, frames, marks, reports, events, href}
+  return {view:context.__a2bView, frames, marks, reports, events, href, context}
 }
 
 test('first business paint is separate from shell, reports request and server time without exposing a URL or billing values',()=>{
@@ -203,7 +203,59 @@ test('in-document summary never invents a second browser request or an API durat
   expect(reports[0].metrics.apiMs).toBeUndefined()
   view.detail('probeCosts')
   events.pagehide()
-  expect(reports[1].metrics.probeCostsMs).toBe(204)
+  expect(reports[1].metrics.probeCostsMs).toBeUndefined()
+})
+
+test('slow probe-cost data is sent separately on the same visit, never replacing the primary read',()=>{
+  const header = (time:number)=>new Response('',{headers:{'server-timing':'app;dur='+time+', ops_max;dur=42.5, broker_query_max;dur=81, broker_queue_max;dur=2'}})
+  const {view,frames,reports,events,href}=journey('observability')
+  view.read(href, header(21))
+  view.finish()
+  frames.shift()!(); frames.shift()!()
+  expect(reports).toHaveLength(1)
+  view.read('/api/observability/probe-costs?days=7', header(112))
+  view.detail('probeCosts')
+  view.detail('probeCosts', true)
+  expect(reports).toHaveLength(2)
+  expect(reports[1]).toMatchObject({id:reports[0].id, final:false, metrics:{firstViewMs:204,probeCostsMs:204,
+    serverMs:21,probeServerMs:112,probeQueryMaxMs:81,probeOperationsMaxMs:42.5,probeQueueMaxMs:2}})
+  expect(reports[1].metrics.probeErrorMs).toBeUndefined()
+  events.pagehide()
+  expect(reports).toHaveLength(3)
+  expect(reports[2].final).toBeTrue()
+  const immediate=journey('observability')
+  immediate.view.read('/api/observability/probe-costs?days=7',header(33))
+  immediate.view.failure(null, new TypeError('local'),'','/api/observability/probe-costs?days=7')
+  immediate.view.detail('probeCosts',true)
+  immediate.view.finish()
+  immediate.frames.shift()!(); immediate.frames.shift()!()
+  expect(immediate.reports).toHaveLength(1)
+  const data=immediate.reports[0].metrics
+  expect(data).toMatchObject({probeErrorMs:204,probeServerMs:33})
+  expect(data.networkErrors).toBeUndefined()
+  expect(data.serverMs).toBeUndefined()
+})
+
+test('late element timestamps supplement once and initial script sizes count distinct files without URLs',()=>{
+  const entry = {name:'https://test.demo/assets/ranking-abc.js', transferSize:1100,decodedBodySize:3100,responseEnd:181}
+  const when=journey('ranking',true,{
+    __a2bElementObserver: {disconnect(){}, takeRecords(){return []}},
+    performance:{mark(){},now:()=>204,getEntriesByName:()=>[],getEntriesByType:(key:string)=>key==='navigation'?
+      [{responseEnd:110,transferSize:4100,decodedBodySize:9300}]:[entry,entry,
+      {...entry,name:'https://separate.demo/assets/not-this.js'},
+      {...entry,name:'https://test.demo/assets/late.js',responseEnd:280},
+      {...entry,name:'https://test.demo/assets/cached.js',transferSize:0,responseEnd:195}]},
+  })
+  when.view.finish()
+  when.frames.shift()!(); when.frames.shift()!()
+  expect(when.reports[0].metrics).toMatchObject({documentTransferBytes:4100,documentDecodedBytes:9300,scriptTransferBytes:1100,
+    scriptDecodedBytes:6200,scriptCount:2,lastScriptEndMs:195,moduleStartWaitMs:9})
+  expect(JSON.stringify(when.reports[0])).not.toContain('ranking-abc')
+  when.context.__a2bElementPaint=86
+  when.view.detail('cardPaint')
+  when.view.detail('cardPaint')
+  expect(when.reports).toHaveLength(2)
+  expect(when.reports[1]).toMatchObject({id:when.reports[0].id, final:false, metrics:{summaryPaintMs:86}})
 })
 
 test('the performance deep link reads only its own metrics and never creates a business report', async () => {
@@ -238,4 +290,51 @@ test('actual Element Timing is distinct from the estimated summary, ignores othe
   frames.shift()!(); frames.shift()!()
   expect(reports[0].metrics).toMatchObject({summaryPaintMs:66,summaryMs:176,networkErrors:1,readTimeouts:1,httpErrors:1,responseErrors:1})
   expect(JSON.stringify(reports)).not.toContain('secret')
+})
+
+test('performance list distinguishes single visits and renders only the requested breakdown, once', async()=>{
+  const text = await Bun.file(new URL('observability.js',import.meta.url)).text()
+  const src = text.slice(text.indexOf('const pageNames ='), text.indexOf('async function loadPerformance'))
+  const measurement = (count:number,p50:number,p95=p50)=>({count,p50,p95})
+  const base = {source:'browser',viewport:'mobile',revision:'aaaaaaaa',ready:1,visits:1,errors:0,abandoned:0}
+  const rows = [
+    {...base,page:'ranking',timings:{firstViewMs:measurement(1,930),summaryPaintMs:measurement(1,360),scriptTransferBytes:measurement(1,8192)}},
+    {...base,page:'operations',visits:4,ready:4,timings:{firstViewMs:measurement(4,800,1950)}},
+    {...base,page:'account-import',source:'probe',timings:{firstViewMs:measurement(1,9999)}},
+  ]
+  const metric = { value:'firstViewMs' }
+  const state:any={}
+  const panels:any[]=[]
+  const list:any={
+    querySelectorAll(selector:string){ return selector==='details'?panels:[] },
+    set innerHTML(html:string){
+      this.html=html
+      panels.length=0
+      for(const row of html.matchAll(/<details class="perf-row"/gu))panels.push({
+        open:false, childElementCount:1, content:'',
+        addEventListener(event:string,fn:Function){this[event]=fn},
+        insertAdjacentHTML(where:string,body:string){this.content+=body; this.childElementCount++},
+      })
+    },
+  }
+  const render = runInNewContext(src+'\nrenderPerformance',{
+    perfData:{rows,window:{end:'now'}},perfSource:'browser', escape:String,time:String,number:String,
+    selectBox:(id:string)=>id==='perf-metric'?metric:{value:''}, $:(id:string)=>id==='perf-state'?state:list,
+  })
+  render()
+  expect(panels).toHaveLength(2)
+  expect(list.html.indexOf('经营管理')).toBeLessThan(list.html.indexOf('用户用量'))
+  expect(list.html).toContain('单次样本')
+  expect(list.html).not.toContain('账号导入')
+  expect(list.html).not.toContain('<table>')
+  metric.value='summaryPaintMs'
+  render()
+  expect(panels).toHaveLength(1)
+  expect(list.html).toContain('360 ms')
+  expect(list.html).not.toContain('P95')
+  panels[0].open=true
+  panels[0].toggle()
+  panels[0].toggle()
+  expect(panels[0].content.match(/<table>/gu)).toHaveLength(1)
+  expect(panels[0].content).toContain('8 KiB')
 })

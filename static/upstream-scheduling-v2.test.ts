@@ -63,7 +63,7 @@ test("V2 exposes bounded non-JSON response diagnostics", async () => {
 test("upstream scheduling V2 is a Codex-first read-only page", async () => {
   const html = await Bun.file(new URL("./upstream-scheduling-v2.html", import.meta.url)).text();
   const script = await Bun.file(new URL("./upstream-scheduling-v2.js", import.meta.url)).text();
-  const app = await Bun.file(new URL("./app.js", import.meta.url)).text();
+  const app = await Bun.file(new URL("./scheduling.js", import.meta.url)).text();
   expect(html).toContain("上游调度 V2");
   expect(html).toContain('data-page="upstream-scheduling-v2"');
   expect(html).toContain('id="v2-scope-switch"');

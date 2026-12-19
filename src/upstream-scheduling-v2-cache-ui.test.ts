@@ -53,16 +53,16 @@ describe("upstream scheduling v2 probe cache UI", () => {
     expect(css).toContain(".table-pagination .section-state { min-width: 0; white-space: normal;");
   });
 
-  test("busts the frontend module cache with the new page revision", async () => {
-    const [html, app] = await Promise.all([
+  test("loads the scheduling entry directly without pulling a different business page", async () => {
+    const [html, entry] = await Promise.all([
       read("../static/upstream-scheduling-v2.html"),
-      read("../static/app.js"),
+      read("../static/scheduling.js"),
     ]);
-
     const styleRevision = /\/styles\.css\?v=([^"]+)/u.exec(html)?.[1];
-    const appRevision = /\/app\.js\?v=([^"]+)/u.exec(html)?.[1];
-    if (!styleRevision || !appRevision) throw new Error("page revision is missing from the V2 HTML");
-    expect(app).toContain(`upstream-scheduling-v2.js?v=${appRevision}`);
+    if (!styleRevision) throw Error('missing stylesheet revision');
+    expect(html).toMatch(/src="\/scheduling\.js\?v=/u);
+    expect(entry).toContain("from './upstream-scheduling-v2.js'");
+    expect(entry).toContain("boot(upstreamSchedulingV2Page)");
 
     const pageNames = readdirSync(new URL("../static/", import.meta.url)).filter((name) => name.endsWith(".html"));
     const pages = await Promise.all(pageNames.map((name) => read(`../static/${name}`)));

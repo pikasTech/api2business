@@ -7,8 +7,12 @@ import { quotaAccountAvailable, quotaAvailabilityTotals } from './quota-availabi
 import { finiteChartValue } from './history-chart.js'
 import { sortTableRows } from './table-sort.js'
 
-const app = await Bun.file(new URL('app.js',import.meta.url)).text()
-const selection = (from:string,to:string) => app.slice(app.indexOf(from),app.indexOf(to)).replaceAll('export ', '')
+async function pageCode(name:string, from:string, to='\nboot(') {
+  const script = await Bun.file(new URL(name+'.js', import.meta.url)).text()
+  const start = script.indexOf(from), end = script.indexOf(to,start)
+  if (start < 0 || end <= start) throw Error('missing initializer for '+name)
+  return script.slice(start,end).replaceAll('export ', '')
+}
 const noop = () => {}
 function harness() {
   const elements = new Map<string,any>()
@@ -29,7 +33,7 @@ test('quota retrieval overlaps independent reads, skips raw billing cache and do
   const urls:string[] = []
   let fail = false
   let cards = 0
-  const read = runInNewContext(selection('let quotaMonitorRows', 'function creditLabel') + `
+  const read = runInNewContext(await pageCode('quota-monitor','let quotaMonitorRows') + `
     renderQuotaGroupHistory = () => {}
     readQuotaMonitor`, {
     ...env, classifyQuota:quotaGroup, classifyMemberships:quotaMemberships,
@@ -59,7 +63,7 @@ test('quota retrieval overlaps independent reads, skips raw billing cache and do
 test('draw acknowledgement survives a failed follow-up read and retry never redraws', async () => {
   const env = harness()
   let draws = 0, reads = 0
-  const open = runInNewContext(selection('function creditLabel', 'export function operatingDay')+'\nlotteryPage',{
+  const open = runInNewContext(await pageCode('lottery','function creditLabel')+'\nlotteryPage',{
     ...env,requestJson:async (url:string) => {
       if (url.endsWith('draw')) { draws++;return {record:{winnerDisplayName:'winner'}} }
       if (++reads===2) throw new Error('offline')
@@ -80,7 +84,7 @@ test('an older 30-day result cannot replace a subsequent 7-day selection', async
   const env = harness()
   const pending = new Map<number, (v:any)=>void>()
   const displayed:number[] = []
-  const select = runInNewContext(selection('const rankingRefreshIntervals','let quotaMonitorRows') + `
+  const select = runInNewContext(await pageCode('ranking','const rankingRefreshStorageKey') + `
     rankingResponse = read
     renderRanking = render
     scheduleRankingRefresh = () => {}
@@ -125,7 +129,7 @@ test('submitting login disables only submit, allows visibility toggle and safely
   const submit = env.$('button[type=submit]')
   form.querySelector = env.$
   let attempts = 0
-  const login = runInNewContext(selection('async function loginPage', 'let externalCutoffRows')+'\nloginPage', {
+  const login = runInNewContext(await pageCode('login','async function loginPage')+'\nloginPage', {
     ...env, Error, requestJson:async () => { attempts++;throw Error('校验失败') },
   })
   await login()
@@ -149,8 +153,8 @@ test('a late cash save retains the next edited entry, updates both lists and blo
   form.reset = () => { reset++ }
   let finish!: () => void
   const pending = new Promise<void>(resolve => { finish=resolve })
-  const load = runInNewContext(selection('let cashPage =', 'function renderProcurement')+'\noperationsPage',{
-    ...env, localStorage:{removeItem:noop}, operatingDay:()=> '2026-12-19',
+  const load = runInNewContext(await pageCode('operations','let cashPage =', 'function renderProcurement')+'\noperationsPage',{
+    ...env, renderPager:noop, localStorage:{removeItem:noop}, operatingDay:()=> '2026-12-19',
     requestJson:async (url:string, options:any) => {
       if (options.method === 'POST') { writes++; return pending }
       reads++
@@ -209,7 +213,7 @@ async function editingView(amount: string) {
   $('#upstream-edit-rate').value = '0.1'
   $('#upstream-edit-suffix').value = 'first'
   $('#upstream-edit-recharge').value = amount
-  const source = await Bun.file(new URL('ledger-pages.js', import.meta.url)).text()
+  const source = await Bun.file(new URL('upstreams.js', import.meta.url)).text()
   const jobs = source.slice(source.indexOf('  const jobView ='), source.indexOf('  await Promise.all([load(), initialSummary'))
   const writes: any[] = []
   let finish!: () => void
@@ -264,7 +268,7 @@ test('an amount entered after the save stays in the dialog and does not trigger 
 test('new edits during creation stay visible alongside the completed job in the same dialog', async () => {
   const env = harness()
   const $ = env.$
-  const source = await Bun.file(new URL('ledger-pages.js', import.meta.url)).text()
+  const source = await Bun.file(new URL('upstreams.js', import.meta.url)).text()
   const jobs = source.slice(source.indexOf('  const jobView ='), source.indexOf('  await Promise.all([load(), initialSummary'))
   const state = {
     ...env, createDialog:{open:true,close:()=>{throw new Error('draft closed')}}, createChanges:0, createOperationId:'first',

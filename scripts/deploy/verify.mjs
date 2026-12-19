@@ -58,7 +58,7 @@ check("page-http", page.response.ok && /text\/html/iu.test(page.response.headers
 check("probe-cache-summary", page.body.includes('id="v2-probe-cache-title"') && page.body.includes("probe-cache-overview"), "探活缓存命中摘要卡存在");
 check("probe-cache-triggers", page.body.includes('data-trigger="automatic"') && page.body.includes('data-trigger="manual"'), "自动与手动探活分组存在");
 
-const appMatch = page.body.match(/src="(\/assets\/app-([\w-]+)\.js)"/u);
+const appMatch = page.body.match(/href="(\/assets\/app-([\w-]+)\.js)"/u);
 check("frontend-revision", Boolean(appMatch), appMatch?.[2] ?? "missing hashed app entry");
 check("html-no-store", /no-store/iu.test(page.response.headers.get("cache-control") ?? ""), "HTML 不跨发布缓存");
 check("first-data-request", page.body.includes('data-page="upstream-scheduling-v2"') &&
@@ -87,7 +87,11 @@ if (appMatch) {
   app = await asset(appMatch[1], "app");
   check("first-view-timing", app.body.includes("first-view") && app.body.includes("/api/observability/web-performance"),
     "首屏业务数据标记与性能上报入口存在");
-  const moduleMatch = app.body.match(/\/(upstream-scheduling-v2-([\w-]+)\.js)\b/u);
+  const moduleMatch = page.body.match(/src="\/assets\/(upstream-scheduling-v2-([\w-]+)\.js)"/u);
+  check("independent-page-entries", /src="\/assets\/ranking-[\w-]+\.js"/u.test(ranking.body)
+    && !ranking.body.includes('href="/assets/upstream-scheduling-v2-')
+    && !app.body.includes("/api/operations/ledger") && !app.body.includes("/api/ranking"),
+    "页面入口相互独立，共用脚本不包含账本或排名查询");
   check("page-module-revision", Boolean(moduleMatch), moduleMatch?.[2] ?? "missing scheduling import");
   if (moduleMatch) {
     moduleRevision = moduleMatch[2];

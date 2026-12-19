@@ -37,7 +37,7 @@ const frontendRevision = createHash("sha256")
 const frontendRevisionPlugin = {
   name: "api2business-frontend-revision",
   transformIndexHtml(html: string) {
-    return html.replace(/((?:\/|\.\/)(?:app|styles|history-chart|ledger-pages|upstream-quality-assets|bugteam-cost)\.js|(?:\/|\.\/)styles\.css)\?v=[^"'&\s]+/gu, `$1?v=${frontendRevision}`);
+    return html.replace(/((?:\/|\.\/)[\w-]+\.js|(?:\/|\.\/)styles\.css)\?v=[^"'&\s]+/gu, `$1?v=${frontendRevision}`);
   },
   transform(code: string, id: string) {
     if (!id.split("?", 1)[0].endsWith(".js")) return null;

@@ -1,16 +1,15 @@
 import { scopeLabel, scopeButtons, renderQualitySummary, renderProbeCacheSummary } from './scheduling-summary.js'
 import { decimal, fullTime } from './format.js'
 import { renderDonut, poolParticipationColors } from './score-visuals.js'
-import { buildSupplierQualityAssets } from './upstream-quality-assets.js?v=signed-balance-v1'
-import { balanceNumber } from './balance-format.js?v=signed-balance-v1'
-import { renderHistoryChart } from './history-chart.js?v=signed-balance-v1'
+import { buildSupplierQualityAssets } from './upstream-quality-assets.js'
+import { balanceNumber } from './balance-format.js'
+import { renderHistoryChart } from './history-chart.js'
 import { sampleTimeDisplay } from './sample-time.js'
-import { bindTableSortHeaders, sortTableRows, updateTableSortHeaders } from './table-sort.js?v=table-sort-v1'
+import { bindTableSortHeaders, sortTableRows, updateTableSortHeaders } from './table-sort.js'
 
 const $ = (selector) => document.querySelector(selector)
 const state = { scopes: [], activeScope: null, snapshot: null, accounts: [], accountPage: 1, errorPage: 1, historyPage: 1, probePage: 1, probeHistory: null, probeExpanded: new Set(), filter: '', scopeRequestId: 0, refreshTimer: null, refreshCountdownTimer: null, refreshDueAt: null, accountSort: { key: 'score', direction: 'desc' }, errorSort: { key: 'createdAt', direction: 'desc' }, historySort: { key: 'started_at', direction: 'desc' }, probeSort: { key: 'startedAt', direction: 'desc' }, modelSyncSort: { key: 'startedAt', direction: 'desc' } }
 const accountPageSize = 10
-const errorPageSize = 20
 const historyPageSize = 10
 const refreshIntervals = new Set([0, 30, 60, 120, 300])
 const refreshStorageKey = 'api2business.operations.upstream-scheduling-v2-refresh-interval.v1'
@@ -518,7 +517,7 @@ async function loadScopes() {
     // Only display the response after checking the enabled directory and the current URL.
     const requested = new URLSearchParams(location.search).get('scope')
     const initialRead = requestJson('/api/v2/upstream-scheduling/snapshot?view=dashboard' +
-      (requested ? '&scope=' + encodeURIComponent(requested) : '')).then(data => ({ data }), error => ({ error }))
+      (requested ? '&scope=' + encodeURIComponent(requested) : '')).then(data => ({ data, error: null }), error => ({ data: null, error }))
     // Successful reads already carry the matching directory. Even if an old
     // link points to a disabled scope, keep the other platforms reachable.
     const result = await initialRead

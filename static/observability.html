@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="icon" href="/api2business-icon.svg" type="image/svg+xml"><link rel="stylesheet" href="/styles.css?v=ranking-self-v1"><script src="/app.js?v=observability-v1" type="module"></script><script src="/observability.js" type="module"></script><title>巡检与 SLO | Api2Business</title>
+<html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="icon" href="/api2business-icon.svg" type="image/svg+xml"><link rel="stylesheet" href="/styles.css?v=ranking-self-v1"><script src="/observability.js" type="module"></script><title>巡检与 SLO | Api2Business</title>
 <style>#ob-wallets small{display:block;margin-top:6px;color:#aab7ad} .slo-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin:24px 0}.slo-card{padding:24px;border:1px solid #303a34;border-radius:14px;background:#171e19}.slo-card h2{margin:0 0 18px;font-size:20px}.slo-value{font-size:30px;font-weight:650;margin:10px 0}.slo-meta{color:#b9c4ba;line-height:1.8;font-size:13px;overflow-wrap:anywhere}.slo-line{display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid #303a34}.slo-good{color:#9eddad}.slo-warn{color:#f2bf79}.slo-muted{color:#b9c4ba}.slo-note{padding:16px;border-left:3px solid #8fae99;background:#171e19;line-height:1.7}.slo-toolbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.slo-detail{margin-top:24px}.slo-detail summary{cursor:pointer;padding:16px}.slo-detail pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;padding:16px}#observability-state{overflow-wrap:anywhere}.probe-summary{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:18px 0}.probe-summary article{padding:14px;border:1px solid #303a34;border-radius:12px;background:#171e19}.probe-summary span{display:block;color:#b9c4ba;font-size:12px}.probe-summary strong{display:block;margin-top:6px;font-size:20px;overflow-wrap:anywhere}.probe-distribution{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-top:18px}.probe-card{padding:18px;border:1px solid #303a34;border-radius:14px;background:#171e19}.probe-card h3{margin:0 0 12px;font-size:17px}.probe-card ol{margin:0;padding-left:20px}.probe-card li{padding:7px 0;border-bottom:1px solid #303a34;line-height:1.55;overflow-wrap:anywhere}.probe-card li:last-child{border-bottom:0}.probe-meta{color:#b9c4ba;font-size:12px}.probe-recommendations{margin:16px 0 0;padding-left:20px}.probe-recommendations li{padding:7px 0;line-height:1.6}@media(max-width:850px){.page-head{flex-direction:column;gap:14px;padding-bottom:16px}.page-head>div{min-width:0}.page-actions{flex-shrink:0}#ob-refresh{white-space:nowrap}.slo-grid,.probe-summary,.probe-distribution{grid-template-columns:1fr}.slo-value{font-size:25px}.probe-summary strong{font-size:18px}}
 html[data-performance-only] main > :not(.page-head,#web-performance),html[data-performance-only] :is(#perf-direct,#perf-open){display:none!important}
 html[data-performance-only] #web-performance { padding-top: 12px; }
@@ -15,6 +15,21 @@ html[data-performance-only] #ob-refresh { width: 100%; } }
       <button type="button" class="profile-tab is-active" aria-pressed="true" id="perf-browser">实际访问</button>
       <button type="button" class="profile-tab" aria-pressed="false" id="perf-probe">验收探测</button>
     </div>
+    <label class="select-field perf-metric"><span>指标</span>
+      <select id="perf-metric">
+        <option value="firstViewMs">首屏数据</option>
+        <option value="summaryPaintMs">关键数字绘制</option>
+        <option value="fcpMs">首次内容绘制</option>
+        <option value="lcpMs">最大内容绘制</option>
+        <option value="inpMs">交互延迟</option>
+        <option value="cls">布局偏移</option>
+        <option value="blockingMs">主线程阻塞</option>
+        <option value="scriptTransferBytes">首批脚本传输量</option>
+        <option value="apiMs">最后完成的请求</option>
+        <option value="serverMs">服务端处理</option>
+        <option value="probeCostsMs">探活成本就绪</option>
+      </select>
+    </label>
     <label class="select-field">屏幕
       <select id="perf-width"><option value="">全部尺寸</option><option value="mobile">手机</option><option value="compact">窄窗口</option><option value="desktop">桌面</option></select>
     </label>
@@ -24,7 +39,7 @@ html[data-performance-only] #ob-refresh { width: 100%; } }
   </div>
   <p id="perf-state" class="section-state" role="status">展开后读取浏览器样本</p>
   <div id="perf-rows"></div>
-  <p class="slo-note">首屏按主要数据或登录表单呈现计时。P50 为中位数，P95 表示 95% 的成功访问在该时长内完成。空白表示未采到该项。展开每行查看明细。</p>
+  <p class="slo-note">首屏按主要数据或登录表单呈现计时。P50 为中位数，P95 为第 95 百分位。单次样本只显示本次值。样本少时结果易波动。展开查看明细。</p>
 </details>
 <section class="slo-grid" id="ob-cards" aria-label="系统 SLO 与成本覆盖">
 <article class="slo-card slo-pending" aria-hidden="true"><h2>Sub2API · 用户请求</h2></article>

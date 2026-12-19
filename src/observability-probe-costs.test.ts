@@ -25,7 +25,7 @@ const report=(facts:Record<string,unknown>,cache:Record<string,unknown>[]=[])=>p
 test('probe and user cost predicates are inverse and stay separate',()=>{
   expect(probeCostSql).toContain("LOWER(COALESCE(k.name,'')) LIKE 'api2business-probe-%'");
   expect(probeCostSql).toContain("LOWER(COALESCE(g.name,'')) LIKE 'api2business-probe-%'");
-  expect(probeCostSql).toContain("AND (p.id IS NOT NULL OR LOWER(COALESCE(g.name,'')) LIKE 'api2business-probe-%')");
+  expect(probeCostSql).toContain("AND (u.api_key_id IN (SELECT id FROM probe_keys) OR u.group_id IN (SELECT id FROM probe_groups))");
   expect(dailyCostSql).toContain("AND p.id IS NULL AND LOWER(COALESCE(g.name,'')) NOT LIKE 'api2business-probe-%'");
 });
 

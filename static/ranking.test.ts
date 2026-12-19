@@ -4,7 +4,7 @@ import { expect, test } from "bun:test";
 import { runInNewContext } from "node:vm";
 
 async function renderer(page = 1) {
-  const source = await Bun.file(new URL("./app.js", import.meta.url)).text();
+  const source = await Bun.file(new URL("./ranking.js", import.meta.url)).text();
   const nodes = new Map<string, { textContent: string; innerHTML: string; disabled: boolean; parentElement: { clientWidth: number }; setAttribute: (name: string, value: string) => void }>();
   const node = (selector: string) => {
     if (!nodes.has(selector)) nodes.set(selector, { textContent: "", innerHTML: "", disabled: false, parentElement: { clientWidth: 360 }, setAttribute: () => {} });
@@ -20,8 +20,9 @@ async function renderer(page = 1) {
   };
   const summary = await Bun.file(new URL("./ranking-summary.js", import.meta.url)).text()
   const helpers = summary.slice(summary.indexOf("export function marginMoney")).replaceAll("export ", "")
-  const ranking = source.slice(source.indexOf("const rankingRefreshIntervals"), source.indexOf("let quotaMonitorRows"));
-  const pager = source.slice(source.indexOf("export function renderPager"), source.indexOf("\nfunction signed"));
+  const ranking = source.slice(source.indexOf("const rankingRefreshStorageKey"), source.indexOf("\nboot("));
+  const paging = await Bun.file(new URL("./pager.js",import.meta.url)).text();
+  const pager = paging.slice(paging.indexOf("export function renderPager"));
   runInNewContext(`${helpers}\n${ranking}\n${pager.replace('export function', 'function')}\nthis.view = { renderRanking, changeRankingPage, redraw: () => renderRankingTrend(rankingSnapshot) };`, context);
   return { node, ...context.view };
 }
@@ -125,7 +126,7 @@ test("ranking distinguishes losses from unknown margins and refreshes all amount
 });
 
 test("ranking refreshes an obsolete window once, accepts missing profit, and surfaces malformed refresh", async () => {
-  const source = await Bun.file(new URL("./app.js", import.meta.url)).text();
+  const source = await Bun.file(new URL("./ranking.js", import.meta.url)).text();
   const fn = source.slice(source.indexOf("async function rankingResponse"), source.indexOf("async function refreshRankingPage"));
   const calls: boolean[] = [];
   const snapshot = (days:number) => ({ranking:{activeUsers:0,rows:[],trend:{days,points:Array.from({length:days},()=>({profitCny:null,selfCostCny:null}))}}});
@@ -186,7 +187,7 @@ test("coverage never rounds missing cost evidence up to a complete sample", () =
 });
 
 test('a same-day month supplies the shorter window without mixing filters, changing the source or suppressing manual refresh', async () => {
-  const source = await Bun.file(new URL('app.js', import.meta.url)).text()
+  const source = await Bun.file(new URL('ranking.js', import.meta.url)).text()
   const fn = source.slice(source.indexOf('async function rankingResponse'), source.indexOf('async function refreshRankingPage'))
   const url = '/api/ranking?days=7&excludeInternal=true'
   const now = new Date()

@@ -1,3 +1,4 @@
+import { readRateChanges, saveRateDays } from "./observed-rates";
 import { webPerformanceSql, type WebSample } from "./web-performance";
 import { recordPhase } from "./request-timing";
 import { SQL } from "bun";
@@ -606,14 +607,26 @@ export class OperationsStore {
   }
 
   async observeWeb(sample: WebSample) {
-    // At most one visit per document. A pagehide delivery may arrive first.
+    // Out-of-order delivery still counts once. A late detail can only fill
+    // missing values. A final beacon wins, even if it is received first.
     await this.persistQuery(() => this.sql`
       INSERT INTO api2business_web_observations AS previous
         (sample_id,page,viewport,source,revision,outcome,cache,final,metrics)
       VALUES (${sample.id}::uuid,${sample.page},${sample.viewport},${sample.source},${sample.revision},
         ${sample.outcome},${sample.cache},${sample.final},${JSON.stringify(sample.metrics)}::text::jsonb)
-      ON CONFLICT(sample_id) DO UPDATE SET metrics=previous.metrics || EXCLUDED.metrics, final=true
-      WHERE NOT previous.final AND EXCLUDED.final
+      ON CONFLICT(sample_id) DO UPDATE SET
+        metrics=CASE WHEN EXCLUDED.final THEN previous.metrics || EXCLUDED.metrics
+          ELSE EXCLUDED.metrics || previous.metrics END,
+        final=EXCLUDED.final
+      WHERE NOT previous.final AND (
+          EXCLUDED.final OR
+          (previous.page='observability' AND EXCLUDED.metrics ?| ARRAY['probeCostsMs','probeErrorMs']
+            AND NOT (previous.metrics ?| ARRAY['probeCostsMs','probeErrorMs'])) OR
+          (EXCLUDED.metrics ? 'summaryPaintMs' AND NOT (previous.metrics ? 'summaryPaintMs')) OR
+          (EXCLUDED.metrics ? 'lcpMs' AND NOT (previous.metrics ? 'lcpMs')) OR
+          (EXCLUDED.metrics ? 'inpMs' AND NOT (previous.metrics ? 'inpMs'))
+        )
+        AND previous.cache=EXCLUDED.cache
         AND previous.page=EXCLUDED.page AND previous.source=EXCLUDED.source
         AND previous.revision=EXCLUDED.revision AND previous.viewport=EXCLUDED.viewport
         AND previous.outcome=EXCLUDED.outcome`);
@@ -633,88 +646,21 @@ export class OperationsStore {
   }
 
   async observedCostRates(start: string, end: string) {
-    return await this.readQuery(() => this.sql`
-      WITH RECURSIVE anchors AS (
-        -- The wallet/time index can jump to the next wallet after each anchor.
-        (SELECT wallet_key, sampled_at FROM api2business_upstream_quota_samples
-         WHERE sampled_at<${start} AND sampled_at>=${start}::timestamptz - interval '30 days'
-         ORDER BY wallet_key, sampled_at DESC LIMIT 1)
-        UNION ALL
-        SELECT candidate.wallet_key,candidate.sampled_at FROM anchors previous
-        CROSS JOIN LATERAL (
-          SELECT wallet_key,sampled_at FROM api2business_upstream_quota_samples
-          WHERE wallet_key > previous.wallet_key
-            AND sampled_at<${start} AND sampled_at>=${start}::timestamptz - interval '30 days'
-          ORDER BY wallet_key, sampled_at DESC LIMIT 1
-        ) candidate
-      ), selected_rounds AS MATERIALIZED (
-        SELECT DISTINCT sampled_at FROM anchors
-        WHERE sampled_at<${start}::timestamptz - interval '4 days'
-      ), evidence AS (
-        -- New rounds can be read directly. Older anchors must retain all
-        -- wallets at the same timestamp, even if only one wallet picked it.
-        SELECT sampled_at,cny_per_usd,account_cost_inputs FROM api2business_upstream_quota_samples
-        WHERE sampled_at<${end} AND sampled_at>=${start}::timestamptz - interval '4 days'
-        UNION ALL
-        SELECT s.sampled_at,s.cny_per_usd,s.account_cost_inputs FROM api2business_upstream_quota_samples s
-        JOIN selected_rounds USING (sampled_at)
-      ), per_sample AS (
-        SELECT (i->>'accountId')::bigint AS account_id, s.sampled_at AS at,
-          MAX(CASE WHEN (i->>'costRateCnyPerApiUsd')::numeric>0
-            THEN (i->>'costRateCnyPerApiUsd')::double precision END) AS rate_cny,
-          MAX(CASE WHEN s.cny_per_usd>0 THEN s.cny_per_usd::double precision END) AS wallet_rate_cny
-        FROM evidence s CROSS JOIN LATERAL jsonb_array_elements(s.account_cost_inputs) i
-        GROUP BY 1,2
-      ), compared AS (
-        SELECT *, LAG(rate_cny) OVER w AS prior_rate, LAG(wallet_rate_cny) OVER w AS prior_wallet,
-          LAG(at) OVER w AS prior_at
-        FROM per_sample WINDOW w AS (PARTITION BY account_id ORDER BY at)
-      ), differences AS MATERIALIZED (
-        -- Keep the first row even if it is unpriced: the wallet-only fallback
-        -- applies to an absent account, never an observed but unpriced one.
-        SELECT account_id,at,rate_cny,wallet_rate_cny FROM compared
-        WHERE prior_at IS NULL
-           OR (rate_cny IS NOT NULL AND rate_cny IS DISTINCT FROM prior_rate)
-           OR (wallet_rate_cny IS NOT NULL AND wallet_rate_cny IS DISTINCT FROM prior_wallet)
-      ), raw_accounts AS MATERIALIZED (
-        SELECT DISTINCT account_id FROM differences
-      ), candidates AS (
-        SELECT account_id,at,rate_cny,wallet_rate_cny FROM differences
-        UNION ALL
-        SELECT c.account_id,w.at,NULL::double precision,w.cny_per_usd::double precision
-        FROM api2business_upstream_usage_cache c
-        JOIN LATERAL (
-          SELECT s.sampled_at AS at,s.cny_per_usd FROM api2business_upstream_quota_samples s
-          WHERE s.wallet_key=COALESCE(c.result->>'walletKey','') AND s.cny_per_usd>0
-          ORDER BY s.sampled_at LIMIT 1
-        ) w ON true
-        LEFT JOIN raw_accounts r USING (account_id)
-        WHERE r.account_id IS NULL
-      ), filled AS (
-        SELECT account_id,at,rate_cny,wallet_rate_cny,
-          COUNT(rate_cny) OVER w AS rate_group,COUNT(wallet_rate_cny) OVER w AS wallet_group
-        FROM candidates WINDOW w AS (PARTITION BY account_id ORDER BY at)
-      ), carried AS (
-        SELECT account_id,at,
-          MAX(rate_cny) OVER (PARTITION BY account_id,rate_group) AS rate_cny,
-          MAX(wallet_rate_cny) OVER (PARTITION BY account_id,wallet_group) AS wallet_rate_cny
-        FROM filled
-      ), changes AS (
-        SELECT *,LAG(rate_cny) OVER w AS previous_rate,LAG(wallet_rate_cny) OVER w AS previous_wallet_rate
-        FROM carried WINDOW w AS (PARTITION BY account_id ORDER BY at)
-      ), events AS MATERIALIZED (
-        SELECT account_id,at,rate_cny,wallet_rate_cny FROM changes
-        WHERE previous_rate IS DISTINCT FROM rate_cny OR previous_wallet_rate IS DISTINCT FROM wallet_rate_cny
-      ), carried_before_window AS (
-        -- Emit the last known rate at the window edge so consumers can carry
-        -- it across the boundary without needing the full prior history.
-        SELECT DISTINCT ON (account_id) account_id,${start}::timestamptz AS at,rate_cny,wallet_rate_cny
-        FROM events WHERE at<${start}
-        ORDER BY account_id,at DESC
-      ) SELECT * FROM carried_before_window
-        UNION ALL SELECT * FROM events WHERE at>=${start}
-      ORDER BY account_id,at
-    `);
+    const rows = await this.readQuery(() => readRateChanges(this.sql,start,end));
+    const updates = rows.at(-1)?.updates;
+    if (updates) {
+      rows.pop();
+      try {
+        await this.persistQuery(() => saveRateDays(this.sql,updates));
+      } catch (error) {
+        // Pricing evidence is already complete. Never discard it just because
+        // acceleration of the next read is unavailable.
+        console.warn(JSON.stringify({component:"cost-rate-day-cache",ok:false,
+          errorType:error instanceof Error ? error.name : "unknown",valuesPrinted:false}));
+      }
+    }
+    for (const rate of rows) delete rate.updates;
+    return rows;
   }
 
   async httpObservationFacts(start: string, end: string) {

@@ -1,0 +1,39 @@
+import { decimal, escapeHtml } from './format.js'
+import { balanceNumber } from './balance-format.js'
+
+export function number(value, digits = 0) {
+  if (value === null || value === undefined || Number.isNaN(Number(value))) return '—'
+  return decimal(digits).format(Number(value))
+}
+
+export function usd(value, digits = 3) {
+  const numeric = Number(value)
+  if (value === null || value === undefined || !Number.isFinite(numeric)) return '<span class="usd-value is-empty">—</span>'
+  const formatted = decimal(digits).format(numeric)
+  const [whole, fraction = ''] = formatted.split('.')
+  const point = '.'
+  const label = '$' + formatted
+  return `<span class="usd-value" aria-label="${escapeHtml(label)}"><span class="usd-symbol" aria-hidden="true">$</span><span class="usd-whole" aria-hidden="true">${escapeHtml(whole)}</span><span class="usd-point" aria-hidden="true">${escapeHtml(point)}</span><span class="usd-fraction" aria-hidden="true">${escapeHtml(fraction)}</span></span>`
+}
+
+let compactFormat
+export function compact(value) {
+  if (value === null || value === undefined) return '—'
+  compactFormat ??= new Intl.NumberFormat('zh-CN', { notation: 'compact', maximumFractionDigits: 2 })
+  return compactFormat.format(Number(value))
+}
+
+export function cny(value) {
+  return `¥${balanceNumber(value, 2)}`
+}
+
+export function duration(value) { return Number.isFinite(Number(value)) ? `${number(Number(value) / 1000, 1)}s` : '—' }
+
+export function percent(value) {
+  return value === null || value === undefined ? '—' : `${number(Number(value) * 100, 1)}%`
+}
+
+export function usdText(value, digits = 2) {
+  const numeric = Number(value)
+  return Number.isFinite(numeric) ? `$${decimal(digits).format(numeric)}` : '—'
+}

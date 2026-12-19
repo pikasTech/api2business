@@ -246,3 +246,38 @@ test('concurrent probe cost views share reads and a failed read releases the win
   await service.probeCosts(7,at,true);
   expect(requests).toBe(3);
 });
+
+test('probe reads start on the local calendar boundary with a seven-day baseline and search back only if no evaluation day exists', async () => {
+  const calls:string[] = [];
+  let noRecentData=false;
+  const store={observedCostRates:async()=>[],getUpstreamUsageCache:async()=>[]};
+  const reads={query:async(input:{parameters:unknown[]})=>{
+    const start=String(input.parameters[0]);
+    calls.push(start);
+    const old=start<'2026-09-29T16:00:00.000Z';
+    const day=old && noRecentData?'2026-09-27':'2026-10-06';
+    const base=Date.parse(day+'T00:00:00+08:00');
+    return {rows:[{facts:{
+      days:[{day,start_at:new Date(base),end_at:new Date(base+86400000)}],
+      probeCosts:!old && noRecentData?[]:[{day,account_id:9,model:'fixture',records:2,historical_records:2,historical_cost_cny:0.2}],
+    }}]};
+  }};
+  const service=new OperationalObservability({...config,monitor:{timezone:'Asia/Shanghai'}} as AppConfig,
+    store as unknown as ConstructorParameters<typeof OperationalObservability>[1],
+    reads as unknown as ConstructorParameters<typeof OperationalObservability>[2]);
+  const normal=await service.probeCosts(7,at);
+  expect(normal.budget.evaluationDay).toBe('2026-10-06');
+  expect(calls).toEqual(['2026-09-29T16:00:00.000Z']);
+  noRecentData=true;
+  const older=await service.probeCosts(7,at,true);
+  expect(calls.slice(1)).toEqual(['2026-09-29T16:00:00.000Z','2026-09-21T04:00:00.000Z']);
+  expect(older.budget.evaluationDay).toBe('2026-09-27');
+  noRecentData=false;
+  await service.probeCosts(7,'2026-10-06T16:00:00.000Z');
+  expect(calls.at(-1)).toBe('2026-09-28T16:00:00.000Z');
+  const eastern=new OperationalObservability({...config,monitor:{timezone:'America/New_York'}} as AppConfig,
+    store as unknown as ConstructorParameters<typeof OperationalObservability>[1],
+    reads as unknown as ConstructorParameters<typeof OperationalObservability>[2]);
+  await eastern.probeCosts(14,'2026-11-04T20:00:00.000Z');
+  expect(calls.at(-1)).toBe('2026-10-22T04:00:00.000Z');
+});

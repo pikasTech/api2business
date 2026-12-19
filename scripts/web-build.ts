@@ -50,22 +50,21 @@ await build({
         return header.replace('<section class="ranking-trend"', tag => '<script>' + summary + '</script>' + tag)
       },
     },
-  }, {
-    name: 'preload-page-code',
-    transformIndexHtml: {
-      order: 'post',
-      handler(html, { path, bundle }) {
-        const module = path === '/upstream-scheduling-v2.html' ? 'upstream-scheduling-v2.js'
-          : ['/oauth-cost.html', '/upstreams.html', '/account-import.html'].includes(path) ? 'ledger-pages.js' : null
-        if (!module) return
-        const chunk = Object.values(bundle ?? {}).find(item =>
-          item.type === 'chunk' && item.facadeModuleId === resolve(root, module))
-        if (chunk) return [{ tag: 'link', attrs: { rel: 'modulepreload', crossorigin: true, href: '/' + chunk.fileName } }]
-      },
-    },
   }],
   build: {
-    rollupOptions: { input: entries },
+    rolldownOptions: {
+      input: entries,
+      // Share the small shell and formatters instead of requesting a separate
+      // sub-kilobyte file for each. Chart/table code never enters a form page.
+      output: {
+        codeSplitting: {
+          groups: [
+            { name: 'app', test: /\/static\/(?:app|web-performance|navigation|format|display-values|balance-format|pager)\.js$|modulepreload-polyfill|preload-helper/u },
+            { name: 'charts', test: /\/static\/(?:history-chart|score-visuals|table-sort)\.js$/u },
+          ],
+        },
+      },
+    },
     assetsInlineLimit: 0,
     emptyOutDir: true,
   },
