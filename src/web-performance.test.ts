@@ -72,7 +72,7 @@ test("first view remains authenticated and the refresh only publishes what the d
     getApiCache:async()=>{reads++;return row;},
     setApiCache:async()=>{writes++;return {...row,body:'{"ok":true,"ranking":{"v":2}}'};},
   };
-  const observability={observe:()=>{},observeWeb:async()=>{reports++;},webPerformance:async()=>({ok:true, rows:[]})};
+  const observability={observe:()=>{},observeWeb:async()=>{reports++;},webPerformance:async(_a:unknown,_b:unknown,source:unknown)=>({ok:true, rows:source?[source]:[]})};
   const handler = createHandler({dispatch:async()=>({v:3})} as never, {observability:{},webAuth:{cookieName:"session"}} as never,
     {password:"test",apiKey:"example",sessionSecret:"test"}, "legacy",false,operations as never,{} as never,
     {} as never,{} as never,{} as never,{} as never,{} as never,undefined,undefined,observability as never);
@@ -92,6 +92,13 @@ test("first view remains authenticated and the refresh only publishes what the d
   const perf = "https://demo.test/api/observability/web-performance";
   expect((await handler(new Request(perf+"?profile=cpu"))).status).toBe(401);
   expect((await handler(new Request(perf+"?profile=other", {headers:{authorization:"Bearer example"}}))).status).toBe(400);
+  const get = (query:string) => handler(new Request(perf+"?"+query,{headers:{authorization:"Bearer example"}}));
+  for (const invalid of ["source=other","source=","source=browser&source=probe","profile=cpu&source=browser"]) {
+    expect((await get(invalid)).status).toBe(400);
+  }
+  for (const source of ["browser","probe"]) {
+    expect(await (await get("source="+source)).json()).toEqual({ok:true,rows:[source]});
+  }
   const post = (body:object, token="example") => handler(new Request(perf,{method:"POST",
     headers:{authorization:"Bearer "+token},body:JSON.stringify(body)}));
   expect((await handler(new Request(perf))).status).toBe(401);
@@ -129,7 +136,12 @@ test.skipIf(!process.env.TEST_OPERATIONS_POOL)("PostgreSQL preserves late vital 
       await store.observeWeb({...visit,id:crypto.randomUUID(),outcome:"left",metrics:{leftMs:311,fcpMs:100}});
       await store.observeWeb({...visit,id:crypto.randomUUID(),outcome:"error",metrics:{errorMs:3000,networkErrors:2,readTimeouts:1,fcpMs:70,assetRetryMs:200}});
       await store.observeWeb({...visit,id:crypto.randomUUID(),viewport:"desktop",outcome:"left",metrics:{}});
-      const rows = (await store.webPerformance(start, new Date(Date.now()+2000).toISOString()) as any[]).filter(row => row.revision === visit.revision);
+      const end = new Date(Date.now()+2000).toISOString();
+      const rows = (await store.webPerformance(start, end) as any[]).filter(row => row.revision === visit.revision);
+      for (const source of ["browser","probe"] as const) {
+        const part = (await store.webPerformance(start,end,source) as any[]).filter(row => row.revision === visit.revision);
+        expect(part).toEqual(rows.filter(row => row.source === source));
+      }
       expect(rows).toHaveLength(3);
       const visits = rows.find(row=>row.source==="browser" && row.viewport==="mobile");
       expect(visits).toMatchObject({visits:4,ready:2,abandoned:1,errors:1,httpErrors:0,networkErrors:1,readTimeouts:1,responseErrors:0});

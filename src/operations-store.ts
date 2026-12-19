@@ -1,8 +1,9 @@
 import { observationSchema, persistSample } from "./observation-write";
 import { readRateChanges, saveRateDays } from "./observed-rates";
-import { webPerformanceSql, type WebSample } from "./web-performance";
+import { webPerformanceSql, type WebSample, type WebSource } from "./web-performance";
 import { recordPhase } from "./request-timing";
-import { SQL } from "bun";
+import type { SQL } from "bun";
+import { OperationsPools, type OperationsSqlFactory, type ReadPool } from "./operations-pools";
 import { isRecoverableDatabaseConnectionError } from "./database-connection";
 import { usageBalanceSourceAt } from "./upstream-wallet";
 
@@ -14,8 +15,6 @@ export interface PriorityOptimizationQueueLease {
   acquiredAt: string;
   waitMs: number;
 }
-
-type OperationsSqlFactory = (databaseUrl: string, max: number, prepare: boolean) => SQL;
 
 export function authoritativeUsageBalance(result: Record<string, unknown>): boolean {
   if (result.ok !== true) return false;
@@ -46,25 +45,23 @@ export function parsePlanJsonField(planId: string, field: string, value: unknown
 }
 
 export class OperationsStore {
-  private sql: SQL;
-  private priorityOptimizationQueueSql: SQL;
-  private connectionGeneration = 0;
-  private recyclePromise: Promise<void> | null = null;
-  private closed = false;
+  private readonly pools: OperationsPools;
+  private readonly priorityOptimizationQueueSql: SQL;
   private readTimeouts = 0;
   private activeOperations = 0;
-  private connectionRecycles = 0;
-  private retirementFailures = 0;
 
   constructor(
-    private readonly databaseUrl: string,
-    private readonly sqlFactory?: OperationsSqlFactory,
-    private readonly prepareStatements = false,
+    databaseUrl: string,
+    sqlFactory?: OperationsSqlFactory,
+    prepareStatements = false,
     private readonly readTimeoutMs = 15_000,
   ) {
-    this.sql = this.createSql("main");
-    this.priorityOptimizationQueueSql = this.createSql("priority");
+    this.pools = new OperationsPools(databaseUrl, sqlFactory, prepareStatements, readTimeoutMs);
+    this.pools.get("main");
+    this.priorityOptimizationQueueSql = this.pools.get("priority");
   }
+
+  private get sql() { return this.pools.get("main"); }
 
   async migrate(): Promise<void> {
     await this.sql.unsafe(`
@@ -410,9 +407,7 @@ export class OperationsStore {
   }
 
   async close(): Promise<void> {
-    this.closed = true;
-    if (this.recyclePromise) await this.recyclePromise;
-    await Promise.all([this.sql.close(), this.priorityOptimizationQueueSql.close()]);
+    await this.pools.close();
   }
 
   async health(): Promise<void> {
@@ -449,21 +444,8 @@ export class OperationsStore {
     });
   }
 
-  private createSql(role: "main" | "priority"): SQL {
-    const max = role === "main" ? 4 : 1;
-    if (this.sqlFactory) return this.sqlFactory(this.databaseUrl, max, this.prepareStatements);
-    return new SQL(this.databaseUrl, {
-      max, prepare: this.prepareStatements,
-      connection: { application_name: `api2business-operations-${role}` },
-      // A reserved session can be idle while its advisory lock is in use.
-      ...(role === "main" ? { idleTimeout: Math.ceil(this.readTimeoutMs / 1000) } : {}),
-    });
-  }
-
   connectionStatus() {
-    return { generation: this.connectionGeneration, connectionRecycles: this.connectionRecycles,
-      retirementFailures: this.retirementFailures,
-      readTimeouts: this.readTimeouts, readTimeoutMs: this.readTimeoutMs, recovering: this.recyclePromise !== null };
+    return { ...this.pools.status(), readTimeouts: this.readTimeouts, readTimeoutMs: this.readTimeoutMs };
   }
 
   async readWithConnectionRecovery<T>(operation: () => Promise<T>): Promise<T> {
@@ -473,13 +455,13 @@ export class OperationsStore {
   private async readQuery<T>(
     query: () => PromiseLike<T> & { cancel?: () => void },
     timeoutMs = this.readTimeoutMs,
-    phase?: "rates_max",
+    role: ReadPool = "main",
   ): Promise<T> {
     const atCall = new Error();
     return await this.withConnectionRecovery(async () => {
       const startedAt = performance.now();
       try {
-        return await this.readDeadline(query(), timeoutMs);
+        return await this.readDeadline(query(), timeoutMs, role);
       } catch (error) {
         const caller = atCall.stack?.split("\n")[2]?.trim() ?? "unknown";
         console.error(JSON.stringify({ ok: false, component: "operations-database-read",
@@ -489,27 +471,27 @@ export class OperationsStore {
       } finally {
         const elapsed = performance.now() - startedAt;
         recordPhase("ops_max", elapsed);
-        if (phase) recordPhase(phase, elapsed);
+        if (role === "rates") recordPhase("rates_max", elapsed);
       }
-    }, timeoutMs < this.readTimeoutMs);
+    }, timeoutMs < this.readTimeoutMs, role);
   }
 
   private async persistQuery<T>(query: () => PromiseLike<T> & { cancel?: () => void }): Promise<T> {
-    const generation = this.connectionGeneration;
+    const generation = this.pools.generation.main;
     try {
       return await this.readDeadline(query(), this.readTimeoutMs);
     } catch (error) {
       if (isRecoverableDatabaseConnectionError(error) || (error instanceof Error && error.name === "operations_read_timeout")) {
-        await this.recycleConnections(generation);
+        await this.pools.recycle("main", generation, this.readTimeouts);
       }
       // A lost write acknowledgement is not permission to replay a business mutation.
       throw error;
     }
   }
 
-  private async readDeadline<T>(query: PromiseLike<T> & { cancel?: () => void }, timeoutMs: number): Promise<T> {
+  private async readDeadline<T>(query: PromiseLike<T> & { cancel?: () => void }, timeoutMs: number, role: ReadPool = "main"): Promise<T> {
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const businessRead = timeoutMs === this.readTimeoutMs;
+    const businessRead = role === "main" && timeoutMs === this.readTimeoutMs;
     if (businessRead) this.activeOperations++;
     try {
       return await Promise.race([
@@ -529,7 +511,7 @@ export class OperationsStore {
     }
   }
 
-  private async withConnectionRecovery<T>(operation: () => Promise<T>, shortProbe = false): Promise<T> {
+  private async withConnectionRecovery<T>(operation: () => Promise<T>, shortProbe = false, role: ReadPool = "main"): Promise<T> {
     // A readiness SELECT can time out in the queue before the data queries
     // have reached their own deadline. Never disconnect those queries just
     // because of the shorter probe. Genuine connection errors still recycle.
@@ -537,56 +519,20 @@ export class OperationsStore {
       const timeout = error instanceof Error && error.name === "operations_read_timeout";
       if (!timeout && !isRecoverableDatabaseConnectionError(error)) throw error;
       if (shortProbe && timeout && this.activeOperations > 0) return;
-      await this.recycleConnections(generation);
+      await this.pools.recycle(role, generation, this.readTimeouts);
     };
-    const observedGeneration = this.connectionGeneration;
+    const observedGeneration = this.pools.generation[role];
     try {
       return await operation();
     } catch (error) {
       await recover(error, observedGeneration);
-      const retryGeneration = this.connectionGeneration;
+      const retryGeneration = this.pools.generation[role];
       try {
         return await operation();
       } catch (retryError) {
         await recover(retryError, retryGeneration);
         throw retryError;
       }
-    }
-  }
-
-  private async recycleConnections(observedGeneration: number): Promise<void> {
-    while (this.recyclePromise) await this.recyclePromise;
-    if (this.closed || observedGeneration !== this.connectionGeneration) return;
-    const recycle = (async () => {
-      const expiredSql = this.sql;
-      // Main reads must not release the independent priority-operation advisory lock.
-      this.sql = this.createSql("main");
-      this.connectionGeneration += 1;
-      this.connectionRecycles += 1;
-      // Bun 1.3.13 treats zero as an unbounded drain when work is pending.
-      // The driver deadline closes sockets. The outer timer only bounds our wait.
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      let retirement = "closed";
-      try {
-        retirement = await Promise.race([
-          expiredSql.close({ timeout: 1 }).then(() => "closed"),
-          new Promise<string>(resolve => { timer = setTimeout(() => resolve("unconfirmed"), 1500); }),
-        ]);
-      } catch {
-        retirement = "failed";
-      } finally {
-        if (timer) clearTimeout(timer);
-      }
-      if (retirement !== "closed") this.retirementFailures++;
-      console.error(JSON.stringify({ ok: retirement === "closed", component: "operations-database-recovery",
-        generation: this.connectionGeneration, readTimeouts: this.readTimeouts,
-        retirement, retirementFailures: this.retirementFailures, valuesPrinted: false }));
-    })();
-    this.recyclePromise = recycle;
-    try {
-      await recycle;
-    } finally {
-      if (this.recyclePromise === recycle) this.recyclePromise = null;
     }
   }
 
@@ -624,8 +570,8 @@ export class OperationsStore {
         AND previous.outcome=EXCLUDED.outcome`));
   }
 
-  async webPerformance(start: string, end: string) {
-    return Array.from(await this.readQuery(() => this.sql.unsafe(webPerformanceSql, [start,end])));
+  async webPerformance(start: string, end: string, source: WebSource | null = null) {
+    return Array.from(await this.readQuery(() => this.sql.unsafe(webPerformanceSql, [start,end,source])));
   }
 
   async observeInstance(instanceId: string, startedAt: string, failedWrites: number, retentionDays: number, failedWriteTimes: string[] | null = null) {
@@ -641,10 +587,10 @@ export class OperationsStore {
     // JSON expansion and generated day ranges inflate the estimated cost by
     // orders of magnitude. LLVM compilation can take longer than the read
     // itself. Apply this hint only to the single, retryable read transaction.
-    const rows = await this.readQuery(() => this.sql.begin("READ ONLY", async tx => {
+    const rows = await this.readQuery(() => this.pools.get("rates").begin("READ ONLY", async tx => {
       await tx.unsafe("SET LOCAL jit = off");
       return await readRateChanges(tx,start,end);
-    }), this.readTimeoutMs, "rates_max");
+    }), this.readTimeoutMs, "rates");
     const updates = rows.at(-1)?.updates;
     if (updates) {
       rows.pop();
@@ -771,7 +717,7 @@ export class OperationsStore {
   }
 
   async setUpstreamUsageCache(results: Array<Record<string, unknown>>, samples: import("./upstream-quota-monitor").UpstreamQuotaSample[] = [], apiAmountUsdTotal: number | null = null) {
-    await this.sql.begin(async (tx) => {
+    await this.pools.get("mutations").begin(async (tx) => {
       for (const result of results) {
         const accountId = Number(result.accountId);
         if (!Number.isSafeInteger(accountId) || accountId <= 0) continue;
@@ -878,7 +824,7 @@ export class OperationsStore {
   }
 
   async addOAuthRuntimeSamples(samples: import("./oauth-runtime-monitor").OAuthRuntimeSample[]) {
-    await this.sql.begin(async (tx) => {
+    await this.pools.get("mutations").begin(async (tx) => {
       for (const sample of samples) {
         await tx`
           INSERT INTO api2business_oauth_runtime_samples (
@@ -1151,7 +1097,7 @@ export class OperationsStore {
     cursorBefore: number | null;
   }) {
     const id = crypto.randomUUID();
-    await this.sql.begin(async (tx) => {
+    await this.pools.get("mutations").begin(async (tx) => {
       await tx`
         INSERT INTO api2business_upstream_model_sync_rounds
           (id, operation_id, scope, platform, trigger_type, started_at, status, batch_size,
@@ -1532,7 +1478,7 @@ export class OperationsStore {
     result: unknown,
     jitterPercent: number,
   ) {
-    return await this.sql.begin(async (tx) => {
+    return await this.pools.get("mutations").begin(async (tx) => {
       const [plan] = await tx`
         UPDATE api2business_priority_plans
         SET status=${status}, applied_at=now(), completed_at=now(),

@@ -45,6 +45,7 @@ export function webSample(input: Record<string, unknown>) {
   return { id, page, viewport, source, revision, outcome, final, cache, metrics: values };
 }
 export type WebSample = NonNullable<ReturnType<typeof webSample>>;
+export type WebSource = "browser" | "probe";
 
 // Percentiles are computed per page, build, viewport and source. A visit with
 // no interaction contributes no INP value. Failed or abandoned visits stay
@@ -54,6 +55,7 @@ WITH views AS MATERIALIZED (
   SELECT received_at, page, viewport, source, revision, outcome, cache, metrics
   FROM api2business_web_observations
   WHERE received_at >= $1::timestamptz AND received_at < $2::timestamptz
+    AND ($3::text IS NULL OR source=$3::text)
 ), counted AS (
   SELECT page, viewport, source, revision, COUNT(*)::int AS visits,
     COUNT(*) FILTER (WHERE outcome='ready')::int AS ready,

@@ -268,10 +268,28 @@ test('the performance deep link reads only its own metrics and never creates a b
     context.document.currentScript.dataset.page = 'observability'
     if (frozen) context.location.search = '?report=123'
     runInNewContext(warm,context)
-    const expected=frozen?'/api/observability/reports/123':'/api/observability/web-performance'
+    const expected=frozen?'/api/observability/reports/123':'/api/observability/web-performance?source=browser'
     await request(expected)
     expect(calls.map(r=>r.url)).toEqual([expected])
     expect(Boolean(context.__a2bPerformanceOnly)).toBe(!frozen)
+  }
+})
+
+test('a late report script can reuse the cost read, without duplicate or speculative requests', async () => {
+  const report = '/api/observability/report'
+  const costs = '/api/observability/probe-costs?days=7'
+  const early = start('observability')
+  await Bun.sleep(0)
+  expect(early.calls.map(r=>r.url)).toEqual([report,costs])
+  await Promise.all([early.request(report),early.request(costs)])
+  expect(early.calls).toHaveLength(2)
+  const fast = start('observability')
+  await Promise.all([fast.request(report),fast.request(costs)])
+  expect(fast.calls.map(r=>r.url)).toEqual([report,costs])
+  for (const [q,code] of [['?end=custom',200],['?probeDays=2',200],['',401],['',502]] as const) {
+    const other = start('observability',q,code)
+    await Bun.sleep(0)
+    expect(other.calls.map(r=>r.url)).toEqual([report])
   }
 })
 

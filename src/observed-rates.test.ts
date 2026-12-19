@@ -68,6 +68,9 @@ test.skipIf(!process.env.TEST_OPERATIONS_POOL)("closed rate days replace full sc
       for (let pass=0; pass<2; pass++) {
         expect((await load()).filter(row=>row[0]===9)).toEqual([[9,1.5,3],[9,0.2,3],[9,0.2,1],[9,0.3,1]]);
       }
+      // Other suites migrate public tables in this disposable database.
+      // The missing-temp-table test must not fall through to a real table.
+      await tx.unsafe("SET search_path = pg_temp");
       await tx.unsafe("ALTER TABLE api2business_upstream_usage_cache RENAME TO missing_cache");
       await expect(load()).rejects.toThrow("api2business_upstream_usage_cache");
       expect(await setting()).toBe("on");

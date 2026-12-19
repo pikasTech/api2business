@@ -212,10 +212,18 @@ test.skipIf(!process.env.TEST_OPERATIONS_POOL)("PostgreSQL drops retired session
         if (!attempts++) throw new Error("connection reset");
         await store.health();
       });
-      const [result] = await lock`
+      // TCP close is local. PostgreSQL may still be scheduling its backend
+      // exit. Observe that exit on the SAME lock connection without releasing
+      // the reservation ourselves or masking a leak with a second close.
+      const retired = async () => (await lock`
         SELECT pg_backend_pid() AS pid,
-               EXISTS (SELECT FROM pg_stat_activity WHERE pid=${old.pid}) AS leaked`;
-      if (result.leaked) held.release();
+               EXISTS (SELECT FROM pg_stat_activity WHERE pid=${old.pid}) AS leaked`)[0];
+      let result = await retired();
+      const until = performance.now() + 1000;
+      while (result.leaked && performance.now() < until) {
+        await Bun.sleep(20);
+        result = await retired();
+      }
       expect(result).toMatchObject({ pid: owner.pid, leaked: false });
     }
     expect(store.connectionStatus()).toMatchObject({ connectionRecycles: 3, retirementFailures: 0 });
@@ -278,14 +286,22 @@ test("历史费率只展开窗口轮次与有界锚点轮次，不展开 30 天�
 
 test("历史费率读取挂起后重建连接并重试，不阻断观测报告", async () => {
   let pools = 0;
-  const store = new OperationsStore("postgres://fixture", (_url, max) => {
-    if (max === 1) return sqlClient(async () => []);
+  const store = new OperationsStore("postgres://fixture", (_url, _max, _prepare, role) => {
+    if (role !== "rates") return sqlClient(async () => []);
     const generation = ++pools;
     return sqlClient(() => generation === 1 ? new Promise(() => {}) : Promise.resolve([{ account_id: 1495, rate_cny: 0.2 }]));
   }, false, 5);
+  const main = store["sql"];
+  const priority = store["priorityOptimizationQueueSql"];
+  const mutations = store["pools"].get("mutations");
   try {
     expect(await store.observedCostRates("2026-10-16T08:44:00Z", "2026-10-16T10:44:00Z")).toEqual([{ account_id: 1495, rate_cny: 0.2 }]);
-    expect(store.connectionStatus()).toMatchObject({ readTimeouts: 1, connectionRecycles: 1 });
+    expect(store.connectionStatus()).toMatchObject({ generation: 0, rateGeneration: 1, readTimeouts: 1, connectionRecycles: 1 });
+    expect(pools).toBe(2);
+    expect(store["sql"]).toBe(main);
+    expect(store["priorityOptimizationQueueSql"]).toBe(priority);
+    expect(store["pools"].get("mutations")).toBe(mutations);
+    await store.health();
   } finally { await store.close(); }
 });
 

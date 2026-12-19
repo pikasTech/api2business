@@ -92,10 +92,18 @@
     if (!report && location.hash === '#web-performance') {
       globalThis.__a2bPerformanceOnly = true
       document.documentElement.dataset.performanceOnly = 'true'
-      start('/api/observability/web-performance')
+      start('/api/observability/web-performance?source=browser')
       return
     }
-    start(report ? '/api/observability/reports/' + encodeURIComponent(report) : '/api/observability/report', false, 90000)
+    const url = report ? '/api/observability/reports/' + encodeURIComponent(report) : '/api/observability/report'
+    start(url, false, 90000)
+    // Let the more important report start first. If scripts have not yet
+    // consumed it by the time headers arrive, use that gap to read costs.
+    if (!report && !query.has('probeDays') && !query.has('end')) {
+      pending.get(url).result.then(({ response }) => {
+        if (response?.ok && pending.has(url)) start('/api/observability/probe-costs?days=7', false, 90000)
+      })
+    }
   } else if (page === 'account-import') {
     start('/api/account-import/options')
   } else if (page === 'bugteam-cost') {
