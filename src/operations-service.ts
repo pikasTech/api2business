@@ -736,6 +736,10 @@ export class OperationsService {
     await this.store.completeSnapshot(key, schemaVersion, payload, capturedAt);
   }
 
+  getUpstreamBillingRates(accountIds: number[]) {
+    return this.store.getUpstreamBillingRates(accountIds);
+  }
+
   async getUpstreamUsageCache(accountIds: number[]) {
     return await this.store.getUpstreamUsageCache(accountIds);
   }
@@ -828,14 +832,14 @@ export class OperationsService {
       const memory = this.quotaSummaryCache;
       if (memory && matchesQuotaMonitorConfig(memory.payload) && Date.now() - Date.parse(memory.capturedAt) <= ttlMs) return { ...memory.payload, cache: { state: "hit", capturedAt: memory.capturedAt, ageMs: Date.now() - Date.parse(memory.capturedAt), ttlSeconds: ttlMs / 1000, valuesPrinted: false } };
       if (this.quotaSummaryInFlight) return await this.quotaSummaryInFlight;
-      const persisted = await this.getReadModelSnapshot("quota-monitor-summary-v1");
-      if (persisted?.schema_version === "quota-monitor-summary-v1" && persisted.captured_at && persisted.payload) {
-        const cachedAt = String(persisted.captured_at);
-        const payload = object(persisted.payload);
-        this.quotaSummaryCache = { payload, capturedAt: cachedAt };
-        if (matchesQuotaMonitorConfig(payload) && Date.now() - Date.parse(cachedAt) <= ttlMs) return { ...payload, cache: { state: "hit", capturedAt: cachedAt, ageMs: Date.now() - Date.parse(cachedAt), ttlSeconds: ttlMs / 1000, valuesPrinted: false } };
-      }
       const build = (async () => {
+        const persisted = await this.getReadModelSnapshot("quota-monitor-summary-v1");
+        if (persisted?.schema_version === "quota-monitor-summary-v1" && persisted.captured_at && persisted.payload) {
+          const cachedAt = String(persisted.captured_at);
+          const payload = object(persisted.payload);
+          this.quotaSummaryCache = { payload, capturedAt: cachedAt };
+          if (matchesQuotaMonitorConfig(payload) && Date.now() - Date.parse(cachedAt) <= ttlMs) return { ...payload, cache: { state: "hit", capturedAt: cachedAt, ageMs: Date.now() - Date.parse(cachedAt), ttlSeconds: ttlMs / 1000, valuesPrinted: false } };
+        }
         const payload = await this.upstreamQuotaSummary(accountIds, true);
         const capturedAt = new Date().toISOString();
         this.quotaSummaryCache = { payload, capturedAt };
@@ -1207,19 +1211,26 @@ export class OperationsService {
         accountId: entry.accountId,
         readOnly: true,
       }));
-    const alipay = await this.alipay(period);
+    // One completed-order summary precedes the configured entries. Page
+    // boundaries are known before the remote payment total is available.
+    const configured = 1 + yaml.revenues.length + yaml.costs.length + upstreamRecharges.length;
+    const offset = (page - 1) * pageSize;
+    const manualLimit = pageSize - Math.min(pageSize, Math.max(0, configured - offset));
+    const manualOffset = Math.max(0, offset - configured);
+    const [alipay, summary, rows] = await Promise.all([
+      this.alipay(period),
+      this.store.cashSummary(period),
+      manualLimit > 0 ? this.store.listCashPage(manualLimit, manualOffset) : [],
+    ]);
+    const manualSummary = summary as Record<string, unknown>;
+    const manualPage = records(rows);
     const staticRows = [
       { source: "alipay", period, direction: "income", kind: "alipay-completed", amountCny: alipay.revenueCny, description: `${alipay.completedOrders} 笔已完成订单（已排除管理员测试）`, readOnly: true },
       ...yaml.revenues.map((row) => ({ ...row, direction: "income" })),
       ...yaml.costs.map((row) => ({ ...row, direction: "expense" })),
       ...upstreamRecharges,
     ];
-    const offset = (page - 1) * pageSize;
     const staticPage = staticRows.slice(offset, offset + pageSize);
-    const manualLimit = pageSize - staticPage.length;
-    const manualOffset = Math.max(0, offset - staticRows.length);
-    const manualPage = manualLimit > 0 ? records(await this.store.listCashPage(manualLimit, manualOffset)) : [];
-    const manualSummary = await this.store.cashSummary(period) as Record<string, unknown>;
     const manualTotal = Number(manualSummary.total_count ?? 0);
     const incomeCny = yaml.revenues.filter((row) => row.period === period).reduce((sum, row) => sum + money(row.amountCny), 0)
       + money(manualSummary.income_cny);

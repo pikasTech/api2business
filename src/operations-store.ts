@@ -626,14 +626,11 @@ export class OperationsStore {
         metrics=CASE WHEN EXCLUDED.final THEN previous.metrics || EXCLUDED.metrics
           ELSE EXCLUDED.metrics || previous.metrics END,
         final=EXCLUDED.final
-      WHERE NOT previous.final AND (
-          EXCLUDED.final OR
-          (previous.page='observability' AND EXCLUDED.metrics ?| ARRAY['probeCostsMs','probeErrorMs']
-            AND NOT (previous.metrics ?| ARRAY['probeCostsMs','probeErrorMs'])) OR
-          (EXCLUDED.metrics ? 'summaryPaintMs' AND NOT (previous.metrics ? 'summaryPaintMs')) OR
-          (EXCLUDED.metrics ? 'lcpMs' AND NOT (previous.metrics ? 'lcpMs')) OR
-          (EXCLUDED.metrics ? 'inpMs' AND NOT (previous.metrics ? 'inpMs'))
-        )
+      -- A document may remain open for hours. Accept any new approved
+      -- metric immediately, even if LCP has already arrived or pagehide
+      -- never does. Existing keys can only be overwritten by the final beacon.
+      WHERE NOT previous.final
+        AND (EXCLUDED.final OR (EXCLUDED.metrics || previous.metrics) IS DISTINCT FROM previous.metrics)
         AND previous.cache=EXCLUDED.cache
         AND previous.page=EXCLUDED.page AND previous.source=EXCLUDED.source
         AND previous.revision=EXCLUDED.revision AND previous.viewport=EXCLUDED.viewport
@@ -749,6 +746,28 @@ export class OperationsStore {
         last_error=EXCLUDED.last_error,
         updated_at=now()
     `;
+  }
+
+  // The quota page needs the rate, not two complete provider payloads.
+  // Choose the successful result as a whole; a missing field in it must
+  // never be filled from a different, failed attempt.
+  async getUpstreamBillingRates(accountIds: number[]) {
+    const ids = accountIds.length ? postgresBigintArrayLiteral(accountIds) : null;
+    const rows = await this.readQuery(() => this.sql`
+      SELECT account_id,
+        COALESCE(NULLIF(last_success_result, 'null'::jsonb),result) #> '{billingMultiplier,value}' AS rate
+      FROM api2business_upstream_usage_cache
+      WHERE ${ids}::bigint[] IS NULL OR account_id = ANY(${ids}::bigint[])
+    `);
+    const rates = new Map<number, number | null>(accountIds.map(id => [id, null]));
+    for (const row of rows) {
+      const accountId = Number(row.account_id);
+      const rate = Number(row.rate);
+      if (Number.isSafeInteger(accountId) && accountId > 0) {
+        rates.set(accountId, Number.isFinite(rate) && rate > 0 ? rate : null);
+      }
+    }
+    return rates;
   }
 
   async getUpstreamUsageCache(accountIds: number[]) {
@@ -1571,8 +1590,9 @@ export class OperationsStore {
   async audits(limit: number, offset: number) {
     return await this.readQuery(() => this.sql`
       SELECT id, action, status, operator, input_summary, result_summary, created_at,
-        COUNT(*) OVER()::int AS total_count
-      FROM api2business_operation_audit ORDER BY created_at DESC LIMIT ${limit} OFFSET ${offset}
+        (SELECT COUNT(*)::int FROM api2business_operation_audit) AS total_count
+      FROM api2business_operation_audit
+      ORDER BY created_at DESC, id DESC LIMIT ${limit} OFFSET ${offset}
     `);
   }
 

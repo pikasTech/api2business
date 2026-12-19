@@ -1536,6 +1536,16 @@ body[data-page=observability] .slo-detail pre { max-height: 55vh; overflow: auto
   content: ""; display: block; width: 132px; aspect-ratio: 1; background: transparent;
   border: 12px solid var(--surface-raised); border-radius: 50%; box-sizing: border-box; margin: 52px auto 0;
 }
+/* Leave the probe summary and daily table in place while the independent
+   read is pending. Releasing this space on error keeps other sections usable. */
+body[data-page=observability] .probe-summary > article { min-height: 106px; }
+body[data-page=observability] .probe-summary > .slo-pending::before {
+  top: 46px; height: 17px; width: 26%; box-shadow: 0 28px var(--surface-raised);
+}
+#ob-probe:has(.probe-summary > .slo-pending) > .table-wrap {
+  min-height: 346px;
+  background: repeating-linear-gradient(to bottom,transparent 0 46px,var(--line) 46px 47px);
+}
 body[data-page=observability] .slo-grid { margin: 14px 0 6px; gap: 12px; }
 body[data-page=observability] .slo-card { padding: 18px 20px 10px; min-height: 258px; }
 body[data-page=observability] .slo-card h2 { font-size: 17px; margin: 0 0 10px; }

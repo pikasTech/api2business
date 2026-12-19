@@ -1053,9 +1053,13 @@ export class UpstreamManagementService {
     };
   }
 
-  async quotaMonitorUsage(accountIds: number[], providerRateByAccount = new Map<number, number | null>()): Promise<Record<string, unknown>> {
+  async quotaMonitorUsage(
+    accountIds: number[],
+    rates: Map<number, number | null> | Promise<Map<number, number | null>> = new Map(),
+  ): Promise<Record<string, unknown>> {
     const ids = [...new Set(accountIds.filter((id) => Number.isSafeInteger(id) && id > 0))];
-    const query = await this.reads.query<Row>({
+    // Independent databases. Only the price conversion depends on both.
+    const [query, providerRateByAccount] = await Promise.all([this.reads.query<Row>({
       key: `upstreams.quota-monitor-usage:${ids.join(",") || "all"}`,
       kind: "upstreams.quota-monitor-usage",
       priority: "manual",
@@ -1088,7 +1092,7 @@ export class UpstreamManagementService {
         ), grouped AS (
           SELECT account_id, group_name, SUM(actual_div_sale_usd) AS actual_div_sale_usd,
             SUM(sale_rate_missing_count)::int AS sale_rate_missing_count, SUM(request_count)::int AS request_count,
-            jsonb_agg(jsonb_build_object('sampledAt', bucket_at, 'groupName', COALESCE(group_name,''),
+            json_agg(json_build_object('sampledAt', bucket_at, 'groupName', COALESCE(group_name,''),
               'apiAmountUsd', actual_div_sale_usd, 'requestCount', request_count) ORDER BY bucket_at) AS usage_buckets
           FROM buckets GROUP BY account_id, group_name
         )
@@ -1100,7 +1104,7 @@ export class UpstreamManagementService {
         LEFT JOIN memberships m ON m.account_id=a.id
         ORDER BY a.id, g.group_name`,
       parameters: ids.length ? [ids.join(",")] : [],
-    });
+    }), rates]);
     type UsageRow = {
       accountId: number;
       status: string;

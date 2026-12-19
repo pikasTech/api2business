@@ -459,18 +459,7 @@ export function createHandler(
       if (request.method === "GET" && url.pathname === "/api/upstreams/quota-monitor-usage") {
         const selector = url.searchParams.get("accountIds");
         const accountIds = selector ? normalizeAccountIds(selector.split(",")) : [];
-        const cachedRows = await operations.getUpstreamUsageCache(accountIds) as Array<Record<string, unknown>>;
-        const providerRateByAccount = new Map<number, number | null>(accountIds.map((accountId) => [accountId, null]));
-        for (const row of cachedRows) {
-          const accountId = Number(row.account_id);
-          if (Number.isSafeInteger(accountId) && accountId > 0 && !providerRateByAccount.has(accountId)) providerRateByAccount.set(accountId, null);
-          const result = (row.last_success_result ?? row.result) as Record<string, unknown> | null;
-          const billing = result && typeof result.billingMultiplier === "object" && result.billingMultiplier !== null ? result.billingMultiplier as Record<string, unknown> : {};
-          const rate = Number(billing.value);
-          const amount = Number.isFinite(rate) && rate > 0 ? rate : null;
-          if (Number.isSafeInteger(accountId) && accountId > 0 && amount !== null) providerRateByAccount.set(accountId, amount);
-        }
-        const usage = await upstreams.quotaMonitorUsage(accountIds, providerRateByAccount);
+        const usage = await upstreams.quotaMonitorUsage(accountIds, operations.getUpstreamBillingRates(accountIds));
         return json(!accountIds.length && url.searchParams.get("view") === "dashboard" ? quotaDashboard(usage) : usage);
       }
       if (request.method === "GET" && url.pathname === "/api/upstreams/wallet-flow") {

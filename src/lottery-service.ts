@@ -161,8 +161,13 @@ export class LotteryService {
           rates.push({account_id, at, rate_cny, wallet_rate_cny: null});
         }
       }
-      const query = await collectUserRanking(this.reads, start, end, todayStart, "manual", rates, this.config.ranking.relayApiKeyIds);
-      const sourceRows = query.rows.map((row) => ({
+      const combine = trendDays !== undefined && this.config.ranking.windowDays === 1;
+      const since = combine ? local.minus({days:trendDays-1}).startOf("day").toUTC().toISO()! : start;
+      const query = await collectUserRanking(this.reads, since, end, todayStart, "manual", rates,
+        this.config.ranking.relayApiKeyIds, combine ? this.config.ranking.timezone : undefined);
+      const leaderboard = combine ? query.rows.filter(row =>
+        row.date === endDate && String(row.role ?? "").toLowerCase() !== "admin") : query.rows;
+      const sourceRows = leaderboard.map((row) => ({
         amounts: usageAmounts(row),
         user: {
           id: Number(row.user_id), username: String(row.username ?? ""), email: String(row.email ?? ""),
@@ -181,6 +186,7 @@ export class LotteryService {
       }));
       const trend = trendDays === undefined ? undefined : await collectUserUsageTrend(
         this.reads, now, this.config.ranking.timezone, trendDays, excluded, rates, unit, isSelf, this.config.ranking.relayApiKeyIds,
+        combine ? query : undefined,
       );
       if (trend && history.length) {
         trend.days += history.length;
@@ -195,7 +201,7 @@ export class LotteryService {
         totals.rechargeCny += row.rechargeCny;
         return totals;
       }, { actualCost: 0, requests: 0, tokens: 0, balanceUsd: 0, rechargeCny: 0 });
-      // New requests can arrive between the ranking and trend queries.
+      // Use the same order of summation for the sales total and the last chart point.
       const today = trend?.points.at(-1);
       if (today && this.config.ranking.windowDays === 1 && today.date === endDate) {
         const actualCost = sales.reduce((sum,row) => sum + row.actualCost, 0);

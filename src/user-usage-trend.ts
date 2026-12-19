@@ -16,12 +16,13 @@ export async function collectUserUsageTrend(
   unit?: number,
   isSelf: (user: Sub2ApiUser) => boolean = () => false,
   relayIds: number[] = [],
+  sharedDayRows?: {rows: Record<string, unknown>[]; queryCompletedAt: string},
 ) {
   const local = DateTime.fromJSDate(now, { zone: timezone }).startOf("day");
   const start = local.minus({ days: days - 1 });
-  const parameters = [start.toUTC().toISO(), local.plus({ days: 1 }).toUTC().toISO(), JSON.stringify(rates), timezone, JSON.stringify(relayIds)];
-  const result = await reads.query<Record<string, unknown>>({
-    key: JSON.stringify(["users.usage-trend", parameters[0], parameters[1], timezone]),
+  const since = start.toUTC().toISO(), until = local.plus({ days: 1 }).toUTC().toISO();
+  const result = sharedDayRows ?? await reads.query<Record<string, unknown>>({
+    key: JSON.stringify(["users.usage-trend", since, until, timezone]),
     kind: "users.usage-trend",
     sql: `${pricedUsageSql}
       SELECT to_char((l.created_at AT TIME ZONE $4)::date, 'YYYY-MM-DD') AS date,
@@ -31,7 +32,8 @@ export async function collectUserUsageTrend(
         AND u.email <> 'monitor-user@sub2api.platform-infra.local'
         AND u.email NOT LIKE 'api2business-probe-%@sub2api.platform-infra.local'
       GROUP BY (l.created_at AT TIME ZONE $4)::date, u.id`,
-    parameters,
+    parameters: [since, until, JSON.stringify(rates), timezone, JSON.stringify(relayIds)],
+    setupStatements: ["SET LOCAL jit = off", "SET LOCAL random_page_cost = 1"],
     priority: "manual",
     cacheMode: "bypass-cache",
   });
@@ -43,7 +45,7 @@ export async function collectUserUsageTrend(
   const byDate = new Map(points.map((point) => [point.date, point]));
   for (const row of result.rows) {
     const user: Sub2ApiUser = {
-      id: Number(row.id), username: String(row.username ?? ""), email: String(row.email ?? ""),
+      id: Number(row.user_id ?? row.id), username: String(row.username ?? ""), email: String(row.email ?? ""),
       role: String(row.role ?? ""), status: String(row.status ?? ""), balance: 0,
     };
     if (isSelf(user)) {
@@ -65,7 +67,7 @@ export async function collectUserUsageTrend(
       return { ...point, selfCostCny:self.costCny, selfRecords:self.records, selfMissingRecords:self.missingRecords,
         revenueCny, profitCny, margin, missingRecords, records };
     }),
-    queryCompletedAt: result.queryCompletedAt, databaseQueries: result.cached ? 0 : 1 };
+    queryCompletedAt: result.queryCompletedAt, databaseQueries: sharedDayRows || ("cached" in result && result.cached) ? 0 : 1 };
 }
 
 export type UsageTrend = Awaited<ReturnType<typeof collectUserUsageTrend>>;

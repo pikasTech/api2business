@@ -17,7 +17,7 @@ export function watchFirstView(page) {
   let canReport = page !== 'login'
   let hidden = document.visibilityState === 'hidden'
   let cache = 'none'
-  let longTasks = 0
+  let longTasks = 0, sendNumber = 0
   let observer, elementObserver
   const warn = () => console.warn('未能采集网页性能数据')
   const mark = name => performance.mark('a2b:' + name)
@@ -32,7 +32,25 @@ export function watchFirstView(page) {
     observer.observe({ type: 'longtask', buffered: true })
   }
   elementObserver = globalThis.__a2bElementObserver
+  // Classify the first visible layout movement by a fixed page region.
+  // Never send a selector, DOM text, URL, stack, or error description.
+  function shiftRegion(entry) {
+    const node = entry.sources?.[0]?.node
+    if (node?.closest?.('header,nav,.topbar,.page-head')) return 'shiftHeader'
+    if (node?.closest?.('table,.table-wrap,.table-toolbar,.table-footer')) return 'shiftTable'
+    if (node?.closest?.('svg,.history-chart,.ranking-trend')) return 'shiftChart'
+    if (node?.closest?.('article,.slo-grid,.metric-strip,.quota-group-cards,.probe-summary')) return 'shiftCards'
+    if (node?.closest?.('form,button,select,input')) return 'shiftForm'
+    return 'shiftOther'
+  }
   const metricsFor = (metric, key) => {
+    if (key === 'cls' && metrics.shiftStartMs == null) {
+      const first = metric.entries?.find(entry => entry.value > 0 && !entry.hadRecentInput)
+      if (first) {
+        metrics.shiftStartMs = first.startTime
+        metrics[shiftRegion(first)] = 1
+      }
+    }
     const firstLateVital = (key === 'lcpMs' || key === 'inpMs') && firstSent && metrics[key] == null
     metrics[key] = metric.value
     // First display can precede the buffered vital observers. Send one update
@@ -47,7 +65,11 @@ export function watchFirstView(page) {
     onLCP(m => metricsFor(m, 'lcpMs'), changes)
     onCLS(m => metricsFor(m, 'cls'), changes)
     onINP(m => metricsFor(m, 'inpMs'), changes)
-  }).catch(warn)
+  }).catch(() => {
+    metrics.vitalsErrors = 1
+    warn()
+    if (firstSent && !ended) publish(false, true)
+  })
   if (document.readyState === 'complete') void collectVitals()
   else addEventListener('load', collectVitals, { once: true })
 
@@ -150,6 +172,25 @@ export function watchFirstView(page) {
     }
   }
 
+  // Retrying is specific to this idempotent upsert. Any newer sample
+  // includes all older fields, and supersedes a pending retry.
+  function send(payload) {
+    const sequence = ++sendNumber
+    const failed = transient => {
+      if (sequence !== sendNumber) return
+      if (transient && !ended && !metrics.beaconRetries && navigator.onLine !== false) {
+        setTimeout(safe(() => {
+          if (sequence !== sendNumber || ended || document.visibilityState === 'hidden') return
+          metrics.beaconRetries = 1
+          send(payload)
+        }), 400)
+      } else warn()
+    }
+    void fetch(endpoint, { method: 'POST', keepalive: true, cache: 'no-store', referrerPolicy: 'no-referrer',
+      headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) })
+      .then(response => { if (!response.ok && response.status !== 401) failed([502,503,504].includes(response.status)) })
+      .catch(error => failed(error?.name === 'TypeError'))
+  }
   function publish(final, supplement = false) {
     if (hidden || ended || !canReport || (!final && firstSent && !supplement)) return
     if (!outcome && !final) return
@@ -166,9 +207,7 @@ export function watchFirstView(page) {
     if (final) ended = true
     firstSent = true
     const payload = { id, page, viewport, source, revision, cache, final, outcome: outcome ?? 'left', metrics }
-    void fetch(endpoint, { method: 'POST', keepalive: true, cache: 'no-store', referrerPolicy: 'no-referrer',
-      headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) })
-      .then(response => { if (!response.ok && response.status !== 401) warn() }).catch(warn)
+    send(payload)
   }
   const finish = safe((status = 'ready') => {
     if (framePending || outcome) return
@@ -189,8 +228,17 @@ export function watchFirstView(page) {
     if (document.visibilityState === 'hidden') queueMicrotask(safe(() => publish(true)))
   })
   addEventListener('pagehide', safe(() => publish(true)), { once: true })
-  addEventListener('error', () => { metrics.jsErrors = (metrics.jsErrors ?? 0) + 1 })
-  addEventListener('unhandledrejection', () => { metrics.jsErrors = (metrics.jsErrors ?? 0) + 1 })
+  function fault(key) {
+    if (ended) return
+    if (key !== 'resizeWarnings') {
+      metrics.jsErrors = (metrics.jsErrors ?? 0) + 1
+      metrics.firstScriptErrorMs ??= performance.now()
+    }
+    metrics[key] = (metrics[key] ?? 0) + 1
+    if (firstSent && metrics[key] === 1) queueMicrotask(safe(() => publish(false, true)))
+  }
+  addEventListener('error', event => fault(/^ResizeObserver loop/u.test(/** @type {ErrorEvent} */ (event).message ?? '') ? 'resizeWarnings' : 'runtimeErrors'))
+  addEventListener('unhandledrejection', () => fault('rejections'))
   return {
     finish,
     // One foreground measurement per action and outcome. Superseded

@@ -90,7 +90,7 @@ test("a failed older rate segment preserves the recent margin and today's snapsh
   const reads = {query: async ({parameters,kind}: {parameters:unknown[],kind:string}) => {
     expect(JSON.parse(String(parameters[2]))).toHaveLength(1);
     return {rows:kind === "users.daily-ranking" ? [{
-      user_id:1,username:"regular",email:"regular@example.test",role:"user",status:"active",
+      date:"2026-10-18",user_id:1,username:"regular",email:"regular@example.test",role:"user",status:"active",
       actual_cost:4,matched_billed:4,known_cost:0.4,usage_records:1,matched_records:1,
     }] : []};
   }};
@@ -144,7 +144,7 @@ test("relay estimates replace wallet rates once across the ranking and the entir
     }};
     const service = new LotteryService(config, {} as LotteryStore, {} as Sub2ApiClient, reads as never, rates as never);
     await service.ranking(new Date("2026-12-18T12:21:00Z"), {trendDays});
-    expect(seen).toEqual(["users.daily-ranking","users.usage-trend"]);
+    expect(seen).toEqual(["users.daily-ranking"]);
   }
 });
 
@@ -156,7 +156,8 @@ test("automatic refresh reads one local day, retains self costs and gaps, and re
   const rates = {observedCostRates: async (start: string) => { starts.push(start); return []; }};
   const windows: string[] = [];
   const reads = {query: async ({kind, parameters}: {kind:string; parameters:string[]}) => {
-    if (kind === "users.usage-trend") windows.push(parameters[0]!);
+    expect(kind).toBe("users.daily-ranking");
+    windows.push(parameters[0]!);
     return {rows:[]};
   }};
   const service = new LotteryService(config, {} as LotteryStore, {} as Sub2ApiClient, reads as never, rates as never);

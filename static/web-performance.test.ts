@@ -388,3 +388,49 @@ test('only completed ranking selections report, without mixing background refres
   expect(view.ranking('auto',()=>true)).toBeUndefined()
   expect(journey('lottery').view.ranking('month',()=>true)).toBeUndefined()
 })
+
+test('layout notices are distinct from JS failures and anonymous region attribution never sends DOM data',()=>{
+  const text='private username and stack'
+  const {events,view,frames,reports}=journey()
+  events.error({message:'ResizeObserver loop completed with undelivered notifications.'})
+  view.finish()
+  frames.shift()!(); frames.shift()!()
+  expect(reports[0].metrics.resizeWarnings).toBe(1)
+  expect(reports[0].metrics.jsErrors).toBeUndefined()
+  events.error({message:text,filename:'https://test.demo/key',error:new Error(text)})
+  events.unhandledrejection({reason:text})
+  events.pagehide()
+  expect(reports.at(-1).metrics).toMatchObject({runtimeErrors:1,rejections:1,jsErrors:2,firstScriptErrorMs:204})
+  expect(JSON.stringify(reports)).not.toContain('private')
+  expect(JSON.stringify(reports)).not.toContain('test.demo')
+  const region = runInNewContext(rum.slice(rum.indexOf('function shiftRegion'),rum.indexOf('const metricsFor'))+'\nshiftRegion')
+  expect(region({sources:[{node:{private:text,closest:(selector:string)=>selector.startsWith('table')}}]})).toBe('shiftTable')
+  expect(region({sources:[]})).toBe('shiftOther')
+})
+
+test('temporary telemetry delivery failures can retry once with the same id, never replay a retired sample',async()=>{
+  for (const [status,finish] of [[502,false],[503,true],[400,false],[401,false],[0,false]] as const) {
+    const beacons:any[]=[],timers:Function[]=[],warnings:string[]=[]
+    const {events,view,frames}=journey('ranking',true,{
+      setTimeout:(f:Function)=>timers.push(f),console:{warn:(s:string)=>warnings.push(s)},
+      fetch:async(url:string,init:any)=>{
+        expect(url).toBe('/api/observability/web-performance')
+        beacons.push(JSON.parse(init.body))
+        if(!status) throw TypeError('no network')
+        return {ok:false,status}
+      },
+    })
+    view.finish(); frames.shift()!(); frames.shift()!()
+    await Bun.sleep(0)
+    expect(beacons).toHaveLength(1)
+    if (finish) events.pagehide()
+    for(const f of timers.splice(0)) f()
+    await Bun.sleep(0)
+    expect(beacons).toHaveLength(status===400 || status===401 ?1:2)
+    expect(new Set(beacons.map(b=>b.id)).size).toBe(1)
+    if(status===502 || !status) expect(beacons[1].metrics.beaconRetries).toBe(1)
+    if(finish) expect(beacons[1].final).toBeTrue()
+    if(status===401) expect(warnings).toHaveLength(0)
+    expect(timers).toHaveLength(0)
+  }
+})

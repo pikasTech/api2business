@@ -335,6 +335,9 @@ export class OperationalObservability {
     const read = (start:string) => this.reads.query<Row>({
       key:`observability.probe-costs:${days}:${asOf}:${start}`,
       kind:"observability.probe-costs",sql:probeCostSql,parameters:[start,asOf,rateJson,timezone],
+      // A wide window can trigger seconds of JIT compilation for one read.
+      // The broker runs setup and query together in its read-only transaction.
+      setupStatements:["SET LOCAL jit = off"],
       priority:"manual",cacheMode:"bypass-cache",
     });
     let query = await read(since);
@@ -379,33 +382,16 @@ export class OperationalObservability {
     if (!this.config.observability) throw new Error("observability is not configured in owning YAML");
     const window=observationWindow(start,end);
     await Promise.all(this.pending); await this.touch();
-    const rates=await this.store.observedCostRates(window.start,window.end);
-    const query=await this.reads.query<Row>({ key:`observability:${window.start}:${window.end}`,kind:"observability.window",sql:observabilitySql,
-      parameters:[window.start,window.end,JSON.stringify(rates.map((r:Row)=>({...r,at:iso(r.at)})))],priority:"manual",cacheMode:"bypass-cache" });
+    // The local evidence, observer history and wallet snapshot are
+    // independent. All native queries still go through the same broker.
+    const [query, http, sourceCoverage, walletSnapshot] = await Promise.all([
+      this.reportUsage(window),
+      this.store.httpObservationFacts(window.start,window.end),
+      this.reportCoverage(window),
+      this.reportWallets(window),
+    ]);
     const facts=row(query.rows[0]?.facts);
-    const [cache,http]=await Promise.all([this.store.getUpstreamUsageCache([]),this.store.httpObservationFacts(window.start,window.end)]);
-    let sourceCoverage;
-    try {
-      // A native terminal log can arrive after the probing client times out.
-      // Widen only the evidence lookup, never the SLI or warning window.
-      const evidenceStart=new Date(Date.parse(window.start)-this.config.sub2api.idleProbe.roundTimeoutSeconds*1000).toISOString();
-      const probeEvidence=await this.store.idleProbeRequestEvidence(evidenceStart,window.end);
-      const sourceQuery=await this.reads.query<Row>({key:`observability.source-coverage:${window.start}:${window.end}`,
-        kind:"observability.window",sql:sourceCoverageSql,
-        parameters:[window.start,window.end,JSON.stringify(probeEvidence.flatMap((entry:Row)=> {
-          const evidence = typeof entry.evidence === 'string' ? JSON.parse(entry.evidence) : entry.evidence;
-          return Array.isArray(evidence?.requests) ? evidence.requests.map((hop:Row) => ({...evidence,...hop})) : [evidence];
-        }))],priority:"manual",cacheMode:"bypass-cache"});
-      sourceCoverage={...taskScopeSourceCoverage(sourceQuery.rows[0]?.coverage ?? null),status:"available",
-        complete:sourceCoverageFacts(sourceQuery.rows[0]?.coverage ?? null).complete,
-        queryStartedAt:sourceQuery.queryStartedAt,queryCompletedAt:sourceQuery.queryCompletedAt,
-        queueDurationMs:sourceQuery.queueDurationMs,queryDurationMs:sourceQuery.queryDurationMs};
-    } catch (error) {
-      console.error(JSON.stringify({component:"observability-source-coverage",error:error instanceof Error ? error.message : String(error)}));
-      sourceCoverage={...taskScopeSourceCoverage(null),status:"unavailable",complete:false,error:"source_coverage_query_failed"};
-    }
-    const capturedAt=new Date().toISOString();
-    const consumptionStalls=await this.consumptionStalls(window.start,window.end,{cache,capturedAt});
+    const {cache, capturedAt, consumptionStalls} = walletSnapshot;
     const coverage=observerCoverage(http.instances,window.start,window.end);
     const settings=this.config.observability;
     const total=Number(facts.succeeded)+Number(facts.failed);
@@ -439,5 +425,40 @@ export class OperationalObservability {
     };
     await this.store.completeSnapshot(`observability:${id}`,"observability.v1",payload,capturedAt);
     return payload;
+  }
+
+  private async reportUsage(window:ReturnType<typeof observationWindow>) {
+    const rates=await this.store.observedCostRates(window.start,window.end);
+    return await this.reads.query<Row>({ key:`observability:${window.start}:${window.end}`,kind:"observability.window",sql:observabilitySql,
+      parameters:[window.start,window.end,JSON.stringify(rates.map((r:Row)=>({...r,at:iso(r.at)})))],priority:"manual",cacheMode:"bypass-cache" });
+  }
+
+  private async reportWallets(window:ReturnType<typeof observationWindow>) {
+    const cache=await this.store.getUpstreamUsageCache([]);
+    const capturedAt=new Date().toISOString();
+    const consumptionStalls=await this.consumptionStalls(window.start,window.end,{cache,capturedAt});
+    return {cache,capturedAt,consumptionStalls};
+  }
+
+  private async reportCoverage(window:ReturnType<typeof observationWindow>) {
+    try {
+      // A native terminal log can arrive after the probing client times out.
+      // Widen only the evidence lookup, never the SLI or warning window.
+      const evidenceStart=new Date(Date.parse(window.start)-this.config.sub2api.idleProbe.roundTimeoutSeconds*1000).toISOString();
+      const probeEvidence=await this.store.idleProbeRequestEvidence(evidenceStart,window.end);
+      const sourceQuery=await this.reads.query<Row>({key:`observability.source-coverage:${window.start}:${window.end}`,
+        kind:"observability.window",sql:sourceCoverageSql,
+        parameters:[window.start,window.end,JSON.stringify(probeEvidence.flatMap((entry:Row)=> {
+          const evidence = typeof entry.evidence === 'string' ? JSON.parse(entry.evidence) : entry.evidence;
+          return Array.isArray(evidence?.requests) ? evidence.requests.map((hop:Row) => ({...evidence,...hop})) : [evidence];
+        }))],priority:"manual",cacheMode:"bypass-cache"});
+      return {...taskScopeSourceCoverage(sourceQuery.rows[0]?.coverage ?? null),status:"available",
+        complete:sourceCoverageFacts(sourceQuery.rows[0]?.coverage ?? null).complete,
+        queryStartedAt:sourceQuery.queryStartedAt,queryCompletedAt:sourceQuery.queryCompletedAt,
+        queueDurationMs:sourceQuery.queueDurationMs,queryDurationMs:sourceQuery.queryDurationMs};
+    } catch (error) {
+      console.error(JSON.stringify({component:"observability-source-coverage",error:error instanceof Error ? error.message : String(error)}));
+      return {...taskScopeSourceCoverage(null),status:"unavailable",complete:false,error:"source_coverage_query_failed"};
+    }
   }
 }
