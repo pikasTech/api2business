@@ -252,7 +252,10 @@ test("历史费率只展开窗口轮次与有界锚点轮次，不展开 30 天�
     await store.observedCostRates("2026-10-16T08:44:00Z", "2026-10-16T10:44:00Z");
     expect(queryText).toContain("selected_rounds AS MATERIALIZED");
     expect(queryText).toContain("JOIN selected_rounds USING (sampled_at)");
-    expect(queryText).toContain("DISTINCT ON (wallet_key) sampled_at");
+    expect(queryText).toContain("WITH RECURSIVE anchors AS");
+    expect(queryText).toContain("wallet_key > previous.wallet_key");
+    expect(queryText).toContain("SELECT DISTINCT sampled_at FROM anchors");
+    expect(queryText).toContain("WHERE prior_at IS NULL");
     expect(queryText).toContain("interval '4 days'");
     expect(queryText).toContain("interval '30 days'");
     // selected_rounds already bounds expansion; a second lower bound discards its

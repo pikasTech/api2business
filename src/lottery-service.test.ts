@@ -209,3 +209,26 @@ test("the draw view reads eligibility and results once without calculating a use
   expect(full).toHaveProperty("ranking");
   expect([lists,rankings]).toEqual([2,1]);
 });
+
+test("draw screen counts only active candidates in one bounded read without returning identities", async () => {
+  const config = loadConfig("config/api2business.example.yaml");
+  config.lottery.eligibility.excludedIdentities = ["staff"];
+  config.lottery.eligibility.identityFields = ["emailLocalPart"];
+  config.lottery.eligibility.excludedRoles = ["admin"];
+  let queries = 0;
+  const reads = {query: async ({sql,parameters,cacheMode}: {sql:string,parameters:string[],cacheMode:string}) => {
+    queries++;
+    expect(cacheMode).toBe("bypass-cache");
+    expect(sql).toContain("deleted_at IS NULL");
+    expect(sql).toContain("last_active_at >= $1::timestamptz AND last_active_at <= $2::timestamptz");
+    expect(Date.parse(parameters[1]!) - Date.parse(parameters[0]!)).toBe(config.lottery.eligibility.activeWithinHours*3600000);
+    const candidate = user("candidate@example.com","candidate");
+    return {rows:[candidate,{...candidate,role:"admin"},{...candidate,email:"Staff@sample"},{...candidate,status:"inactive"}]};
+  }};
+  const store = {reconcileGrants:()=>({remainingDraws:1}),listRecords:()=>[]};
+  const svc = new LotteryService(config, store as never, {} as never, reads as never);
+  const state = await svc.publicState(true);
+  expect(queries).toBe(1);
+  expect(state.eligibleUserCount).toBe(1);
+  expect(JSON.stringify(state)).not.toContain("candidate");
+});

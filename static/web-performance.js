@@ -8,15 +8,16 @@ export function watchFirstView(page) {
   const initialWidth = innerWidth
   const viewport = initialWidth <= 600 ? 'mobile' : initialWidth <= 1120 ? 'compact' : 'desktop'
   const source = navigator.webdriver ? 'probe' : 'browser'
-  const revision = /\/app-([\w-]+)\.js/u.exec(document.querySelector('[src*="/assets/app-"],[href*="/assets/app-"]')?.outerHTML ?? '')?.[1] ?? 'source'
+  const revision = document.body.dataset.build ?? /\/app-([\w-]+)\.js/u.exec(document.querySelector('[src*="/assets/app-"],[href*="/assets/app-"]')?.outerHTML ?? '')?.[1] ?? 'source'
   const id = crypto.randomUUID()
   const reads = new Map()
+  let documentRead
   let outcome, framePending = false, firstSent = false, ended = false
   let canReport = page !== 'login'
   let hidden = document.visibilityState === 'hidden'
   let cache = 'none'
   let longTasks = 0
-  let observer
+  let observer, elementObserver
   const warn = () => console.warn('未能采集网页性能数据')
   const mark = name => performance.mark('a2b:' + name)
   const safe = fn => (...args) => { try { fn(...args) } catch { warn() } }
@@ -27,6 +28,19 @@ export function watchFirstView(page) {
       for (const entry of list.getEntries()) longTasks += Math.max(0, entry.duration - 50)
     })
     observer.observe({ type: 'longtask', buffered: true })
+  }
+  // Only an authenticated document contains this attribute. Measuring the
+  // original empty placeholder would conflate shell paint and business data.
+  function captureElements(entries) {
+    for (const entry of entries) if (entry.identifier === 'usage-total' && entry.renderTime > 0) {
+      metrics.summaryPaintMs ??= entry.renderTime
+      elementObserver?.disconnect()
+      break
+    }
+  }
+  if (page === 'ranking' && globalThis.__a2bFilled && globalThis.PerformanceObserver?.supportedEntryTypes?.includes('element')) {
+    elementObserver = new PerformanceObserver(list => captureElements(list.getEntries()))
+    elementObserver.observe({type: 'element', buffered: true})
   }
   const metricsFor = (metric, key) => { metrics[key] = metric.value }
   // The vital observers use buffered entries. Keep their code out of the
@@ -44,6 +58,10 @@ export function watchFirstView(page) {
   function timings() {
     const nav = performance.getEntriesByType('navigation')[0]
     if (nav) {
+      for (const {name, duration} of nav.serverTiming ?? []) {
+        const key = {html_read:'htmlReadMs', html_render:'htmlRenderMs', html_timeout:'htmlTimeoutMs', html_skip:'htmlSkipMs', html_error:'htmlErrorMs'}[name]
+        if (key) metrics[key] = duration
+      }
       metrics.documentMs = nav.responseEnd
       if (nav.requestStart > 0) metrics.ttfbMs = nav.responseStart - nav.requestStart
     }
@@ -54,7 +72,18 @@ export function watchFirstView(page) {
     if (summary) metrics.summaryMs = summary.startTime
     const fcp = performance.getEntriesByName('first-contentful-paint')[0]
     if (fcp) metrics.fcpMs = fcp.startTime
-    if (observer) { metrics.blockingMs = longTasks; observer.disconnect() }
+    if (observer) {
+      for (const entry of observer.takeRecords()) longTasks += Math.max(0, entry.duration - 50)
+      metrics.blockingMs = longTasks
+      observer.disconnect()
+    }
+    if (documentRead) {
+      metrics.inDocument = 1
+      if (metrics.firstViewMs != null && nav) metrics.afterDocumentMs = Math.max(0, metrics.firstViewMs - nav.responseEnd)
+      cache = documentRead.cache
+      servicePhases(documentRead)
+      return
+    }
     const entries = performance.getEntriesByType('resource').filter(entry => reads.has(entry.name))
     if (!entries.length) return
     const last = entries.reduce((a, b) => a.responseEnd > b.responseEnd ? a : b)
@@ -69,6 +98,11 @@ export function watchFirstView(page) {
     }
     const read = reads.get(last.name)
     cache = read.cache
+    if (metrics.firstViewMs != null) metrics.afterApiMs = Math.max(0, metrics.firstViewMs - last.responseEnd)
+    servicePhases(read)
+  }
+
+  function servicePhases(read) {
     for (const [phase, key] of Object.entries({ proxy_send: 'proxySendMs', to_handler: 'toHandlerMs',
       loop_max: 'loopMaxMs', proxy: 'proxyMs', app: 'serverMs', cache_read: 'cacheReadMs',
       cache_write: 'cacheWriteMs', compute: 'computeMs', ops_max: 'operationsMaxMs',
@@ -83,13 +117,16 @@ export function watchFirstView(page) {
     if (metrics.apiWaitMs != null && metrics.proxyMs != null) {
       metrics.edgeWaitMs = Math.max(0, metrics.apiWaitMs - metrics.proxyMs)
     }
-    if (metrics.firstViewMs != null) metrics.afterApiMs = Math.max(0, metrics.firstViewMs - last.responseEnd)
   }
 
   function publish(final) {
     if (hidden || ended || !canReport || (!final && firstSent)) return
     if (!outcome && !final) return
     if (!firstSent) timings()
+    if (elementObserver) {
+      captureElements(elementObserver.takeRecords())
+      if (final) elementObserver.disconnect()
+    }
     if (final) ended = true
     firstSent = true
     const payload = { id, page, viewport, source, revision, cache, final, outcome: outcome ?? 'left', metrics }
@@ -120,7 +157,21 @@ export function watchFirstView(page) {
   addEventListener('unhandledrejection', () => { metrics.jsErrors = (metrics.jsErrors ?? 0) + 1 })
   return {
     finish,
+    detail: safe((key, error = false) => {
+      if (key !== 'probeCosts' || ended || metrics.probeCostsMs != null || metrics.probeErrorMs != null) return
+      metrics[error ? 'probeErrorMs' : 'probeCostsMs'] = performance.now()
+      mark(error ? 'probe-error' : 'probe-costs')
+    }),
     login: safe(() => { canReport = true; publish(true) }),
+    failure: safe((response, error, aborted) => {
+      if (framePending || outcome) return
+      // Only a fixed failure family leaves this document. The original error
+      // (possibly containing private data) remains local to the page.
+      const key = aborted || error?.name === 'AbortError' || error?.name === 'TimeoutError' ? 'readTimeouts'
+        : response && !response.ok ? 'httpErrors'
+          : !response && error?.name === 'TypeError' ? 'networkErrors' : 'responseErrors'
+      metrics[key] = (metrics[key] ?? 0) + 1
+    }),
     read: safe((url, response, data) => {
       if (framePending || outcome) return
       const href = new URL(url, location.href)
@@ -128,10 +179,12 @@ export function watchFirstView(page) {
       const hit = response.headers.get('x-api2business-cache')
       const layer = response.headers.get('x-api2business-cache-layer')
       const cache = hit === 'hit' ? layer || 'hit' : hit || data?.cache?.state || 'live'
-      reads.set(href.href, { cache, timing: response.headers.get('server-timing') ?? '' })
+      const read = {cache, timing: response.headers.get('server-timing') ?? ''}
+      if (response.headers.get('x-api2business-document') === '1') documentRead = read
+      else reads.set(href.href, read)
       if (hit === 'miss') metrics.misses = (metrics.misses ?? 0) + 1
     }),
   }
 }
-try { globalThis.__a2bView = watchFirstView(document.body.dataset.page) }
+try { globalThis.__a2bView = watchFirstView(globalThis.__a2bPerformanceOnly ? 'web-performance' : document.body.dataset.page) }
 catch { console.warn('网页性能采集不可用') }

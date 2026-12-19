@@ -16,9 +16,10 @@ export function usd(value, digits = 3) {
   return `<span class="usd-value" aria-label="${escapeHtml(label)}"><span class="usd-symbol" aria-hidden="true">$</span><span class="usd-whole" aria-hidden="true">${escapeHtml(whole)}</span><span class="usd-point" aria-hidden="true">${escapeHtml(point)}</span><span class="usd-fraction" aria-hidden="true">${escapeHtml(fraction)}</span></span>`
 }
 
-const compactFormat = new Intl.NumberFormat('zh-CN', { notation: 'compact', maximumFractionDigits: 2 })
+let compactFormat
 export function compact(value) {
   if (value === null || value === undefined) return '—'
+  compactFormat ??= new Intl.NumberFormat('zh-CN', { notation: 'compact', maximumFractionDigits: 2 })
   return compactFormat.format(Number(value))
 }
 
@@ -55,6 +56,10 @@ export function renderRankingSummary($, ranking, preparing = false) {
   $('#ranking-tokens').textContent = compact(ranking.totals.tokens)
   $('#ranking-state').textContent = `${ranking.queryCompletedAt ? `更新 ${time(ranking.queryCompletedAt)}` : '已更新'} · DB 查询 ${number(ranking.databaseQueries ?? 0)} 次`
   if (preparing) $('#ranking-state').textContent += ' · 正在准备曲线'
+  markRankingSummary()
+}
+
+export function markRankingSummary() {
   if (typeof requestAnimationFrame === 'function' && globalThis.performance?.mark && !globalThis.__a2bSummaryPending) {
     globalThis.__a2bSummaryPending = true
     performance.mark('a2b:summary-dom')

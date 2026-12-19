@@ -1,9 +1,11 @@
 // Every label comes from this finite vocabulary. Full URLs, inputs, client
 // exception strings and user/session identities do not belong in telemetry.
 const pages = ["upstream-scheduling-v2", "quota-monitor", "observability", "ranking", "lottery",
-  "operations", "oauth-cost", "bugteam-cost", "account-import", "upstreams", "login"];
+  "operations", "web-performance", "oauth-cost", "bugteam-cost", "account-import", "upstreams", "login"];
 const metrics = ["moduleMs", "documentMs", "ttfbMs", "fcpMs", "lcpMs", "cls", "inpMs", "blockingMs",
-  "summaryDomMs", "readRetries", "proxySendMs", "toHandlerMs", "loopMaxMs", "returnWaitMs",
+  "htmlReadMs", "htmlRenderMs", "htmlTimeoutMs", "htmlSkipMs", "htmlErrorMs", "inDocument", "afterDocumentMs",
+  "probeCostsMs", "probeErrorMs", "summaryDomMs", "readRetries", "proxySendMs", "toHandlerMs", "loopMaxMs", "returnWaitMs",
+  "summaryPaintMs", "readTimeouts", "httpErrors", "networkErrors", "responseErrors",
   "apiDispatchMs", "summaryMs", "proxyMs", "proxyWaitMs", "edgeWaitMs",
   "apiStartMs", "apiEndMs", "apiMs", "apiWaitMs", "downloadMs", "transferBytes", "serverMs",
   "cacheReadMs", "cacheWriteMs", "computeMs", "operationsMaxMs", "queryMaxMs", "queueMaxMs",
@@ -46,11 +48,16 @@ WITH views AS MATERIALIZED (
     COUNT(*) FILTER (WHERE outcome='ready')::int AS ready,
     COUNT(*) FILTER (WHERE outcome='error')::int AS errors,
     COUNT(*) FILTER (WHERE outcome='left')::int AS abandoned,
+    COUNT(*) FILTER (WHERE metrics ? 'inDocument')::int AS prefilled,
     COUNT(*) FILTER (WHERE cache='memory')::int AS memory,
     COUNT(*) FILTER (WHERE cache IN ('hit','persistent','joined'))::int AS hits,
     COUNT(*) FILTER (WHERE metrics ? 'misses')::int AS misses,
     COUNT(*) FILTER (WHERE metrics ? 'readRetries')::int AS "retried",
     COUNT(*) FILTER (WHERE metrics ? 'jsErrors')::int AS "scriptErrors",
+    COUNT(*) FILTER (WHERE metrics ? 'readTimeouts')::int AS "readTimeouts",
+    COUNT(*) FILTER (WHERE metrics ? 'httpErrors')::int AS "httpErrors",
+    COUNT(*) FILTER (WHERE metrics ? 'networkErrors')::int AS "networkErrors",
+    COUNT(*) FILTER (WHERE metrics ? 'responseErrors')::int AS "responseErrors",
     MAX(received_at) AS latest
   FROM views GROUP BY page, viewport, source, revision
 ), samples AS (

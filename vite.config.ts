@@ -3,6 +3,8 @@ import { createHash } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { loadConfig } from "./src/config";
+import { rankingDocument } from "./src/ranking-document";
+import { createGzip } from "node:zlib";
 
 const configPath = process.env.API2BUSINESS_CONFIG_PATH;
 const runtimeId = process.env.API2BUSINESS_RUNTIME_ID;
@@ -99,6 +101,9 @@ const builtPages: Plugin = {
     // Limit both route rewrites and browser caching to real build outputs.
     const dist = resolve(server.config.root, "dist");
     const pages = new Set(readdirSync(dist).filter(name => name.endsWith(".html")).map(name => "/" + name.slice(0, -5)));
+    const filledRanking = pages.has("/ranking") ? rankingDocument(
+      readFileSync(join(dist, "ranking.html"), "utf8"), target.webApiBaseUrl, config.webAuth.cookieName,
+    ) : null;
     const assets = new Set(readdirSync(join(dist, "assets")).map(name => "/assets/" + name));
     server.middlewares.use((request, response, next) => {
       const url = request.url ?? "/";
@@ -113,6 +118,24 @@ const builtPages: Plugin = {
           return;
         }
         if (pages.has(path)) request.url = path + ".html" + url.slice(path.length);
+        if (path === "/ranking" && request.method === "GET" && request.headers?.cookie && filledRanking) {
+          const params = new URLSearchParams(url.slice(path.length));
+          void filledRanking(params, request.headers.cookie).then(result => {
+            if (response.destroyed) return;
+            if (result) response.setHeader("Server-Timing", result.timing);
+            if (!result?.html) return next();
+            response.setHeader("Content-Type", "text/html; charset=utf-8");
+            response.setHeader("Vary", "Cookie, Accept-Encoding");
+            const gzip = request.headers["accept-encoding"]?.split(",").some(item => item.trim() === "gzip");
+            if (!gzip) return response.end(result.html);
+            response.setHeader("Content-Encoding", "gzip");
+            const encoder = createGzip({ level: 4 });
+            encoder.on("error", err => response.destroy(err));
+            encoder.pipe(response);
+            encoder.end(result.html);
+          }).catch(next);
+          return;
+        }
       }
       next();
     });

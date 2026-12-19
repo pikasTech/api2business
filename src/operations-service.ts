@@ -1,5 +1,3 @@
-import { readFileSync } from "node:fs";
-import { parse } from "yaml";
 import type { AppConfig, UpstreamSchedulingV2Scope } from "./config";
 import { automaticModelSyncAllowed } from "./model-sync-policy";
 import { collectRecentCallScoresFromDatabase } from "./account-score-database";
@@ -60,6 +58,7 @@ import {
 import {
   normalizeUpstreamWallet,
   readUpstreamValuationPolicy,
+  readLedgerPeriods,
   upstreamBalanceRateByWallet,
 } from "./upstream-valuation";
 import { buildQuotaSamples, carryForwardFailedQuotaBalances } from "./upstream-quota-monitor";
@@ -1070,8 +1069,7 @@ export class OperationsService {
   }
 
   private yamlLedger() {
-    const root = parse(readFileSync(this.config.operations.ledgerYamlPath, "utf8")) as Record<string, unknown>;
-    const profit = root.profit as Record<string, unknown> | undefined;
+    const profit = readLedgerPeriods(this.config.operations.ledgerYamlPath);
     const revenues: Array<Record<string, unknown>> = records(profit?.periodRevenues).map((row) => ({ ...row, source: "yaml", readOnly: true }));
     const costs: Array<Record<string, unknown>> = records(profit?.periodCosts).map((row) => ({ ...row, source: "yaml", readOnly: true }));
     return { revenues, costs };
@@ -1100,8 +1098,7 @@ export class OperationsService {
   async dailyProfit(day: string) {
     const facts = await this.dailyProfitFacts(day);
     const cash = await this.store.cashDaySummary(day) as Record<string, unknown>;
-    const root = parse(readFileSync(this.config.operations.ledgerYamlPath, "utf8")) as Record<string, unknown>;
-    const profit = (root.profit ?? {}) as Record<string, unknown>;
+    const profit = readLedgerPeriods(this.config.operations.ledgerYamlPath);
     const revenues = records(profit.periodRevenues);
     const costs = records(profit.periodCosts);
     const importAccountIds = new Set(readAccountImportCosts(this.config.operations.accountImportLedgerPath)
