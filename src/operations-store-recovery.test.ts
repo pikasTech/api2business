@@ -334,7 +334,14 @@ test('a short readiness timeout cannot retire the pool underneath an active repo
   let checks = 0;
   let finish!: (rows: unknown[]) => void;
   const report = new Promise<unknown[]>(resolve => { finish = resolve; });
-  const store = new OperationsStore('postgres://fixture', () => sqlClient(async sql => {
+  let samples = 0;
+  let rejectSample!: (error: Error) => void;
+  const diagnostic = new Promise<unknown[]>((_,reject) => { rejectSample = reject; });
+  const store = new OperationsStore('postgres://fixture', (_url, _max, _prepare, role) => sqlClient(async sql => {
+    if (role === 'history' && sql.includes('pg_stat_activity')) {
+      samples++;
+      return diagnostic;
+    }
     if (!sql.includes('SELECT 1 AS ok')) return report;
     checks++;
     throw Object.assign(new Error('probe deadline'), { name: 'operations_read_timeout' });
@@ -343,6 +350,12 @@ test('a short readiness timeout cannot retire the pool underneath an active repo
     const active = store.getSnapshot('observability:fixture');
     await expect(store.health()).rejects.toMatchObject({ name: 'operations_read_timeout' });
     expect(checks).toBe(2);
+    expect(samples).toBe(1);
+    expect(store.connectionStatus().lastPressure).toBeNull();
+    rejectSample(new Error('private error from diagnostic statement'));
+    await Bun.sleep(0);
+    expect(store.connectionStatus().lastPressure).toMatchObject({ok: false, reason:'database'});
+    expect(JSON.stringify(store.connectionStatus())).not.toContain('private error');
     expect(store.connectionStatus().connectionRecycles).toBe(0);
     finish([{payload: {ok: true}}]);
     expect(await active).toMatchObject({payload: {ok: true}});
