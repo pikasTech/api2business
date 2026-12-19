@@ -38,9 +38,9 @@ function renderOauthForecast() {
   }).format(exhaustionAt)
 }
 
-function renderOauthRuntimeSummary(summary) {
+function renderOauthRuntimeSummary(summary, initialParallelRead) {
   oauthRuntimeSnapshot = summary
-  const points = runtimeCards($, summary)
+  const points = runtimeCards($, summary, initialParallelRead)
   renderHistoryChart($('#oauth-runtime-consumption-chart'), points, {
     series: [
       { key: 'sampleApiAmountUsdPerHour', className: 'chart-sample-speed', label: '当前采样' },
@@ -276,7 +276,9 @@ async function loadRuntime(profile) {
   try {
     const data = await requestJson(`/api/oauth/runtime-summary?profile=${profile}`)
     if (request !== runtimeRequest) return
-    renderOauthRuntimeSummary(data)
+    // The first runtime read may finish after the cost table has painted.
+    // Later profiles and refreshes must not create an initial paint sample.
+    renderOauthRuntimeSummary(data, request === 1)
     label.dataset.state = 'ready'
   } catch (error) {
     if (request !== runtimeRequest) return

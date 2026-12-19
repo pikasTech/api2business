@@ -1529,7 +1529,26 @@ body[data-page=observability] .slo-detail pre { max-height: 55vh; overflow: auto
 .view-perf[open] { padding-bottom: 12px; }
 .view-perf .perf-controls { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; padding: 6px 20px; }
 .view-perf :is(.section-state,.slo-note) { margin: 10px 20px; line-height: 1.65; }
+.perf-guide > summary { color: var(--info); font-size: 13px; padding: 8px 20px 12px; cursor: pointer; }
+.ob-retry { color: var(--info); padding: 8px; text-decoration: underline; font: 13px/1.35 var(--sans); }
+/* Stable control widths protect the results when the list of builds arrives. */
+@media (min-width: 701px) {
+  #perf-page, #perf-revision { width: 164px; }
+}
 .perf-row { border-top: 1px solid var(--line); }
+/* Keep all records searchable and selectable. Browsers can skip the layout
+   of distant rows until they approach the viewport. Never clip print output. */
+@media screen {
+  body[data-page=upstream-scheduling-v2] .table-section:not(.automation-section) {
+    content-visibility: auto;
+    contain-intrinsic-block-size: auto 600px;
+  }
+  body[data-page=upstream-scheduling-v2] .table-section.pool-error-section { contain-intrinsic-block-size: auto 320px; }
+  .perf-row:not([open]) { content-visibility: auto; contain-intrinsic-block-size: auto 48px; }
+}
+@media screen and (max-width: 850px) {
+  .perf-row:not([open]) { contain-intrinsic-block-size: auto 76px; }
+}
 .perf-row > summary { display: grid; grid-template-columns: 12px minmax(240px, 1fr) minmax(60px,1fr) 132px 132px; align-items: center; gap: 12px; padding: 14px 20px; cursor: pointer; font-size: 14px; }
 .perf-row > summary::before { content: '›'; color: var(--signal); }
 .perf-row[open] > summary::before { transform: rotate(90deg); }
@@ -1541,7 +1560,7 @@ body[data-page=observability] .slo-detail pre { max-height: 55vh; overflow: auto
 .perf-row :is(td,th) { padding: 6px 4px; text-align: right; border-top: 1px solid var(--line); }
 .perf-row th:first-child { text-align: left; }
 @media (max-width: 760px) {
-  .view-perf > summary, .view-perf .perf-controls, .perf-row > summary { padding-inline: 12px; }
+  .view-perf > summary, .view-perf .perf-controls, .perf-guide > summary, .perf-row > summary { padding-inline: 12px; }
   .perf-row > summary { grid-template-columns: 10px 1fr 1fr; gap: 8px; }
   .perf-row > summary > span:first-child { grid-column: 2 / -1; }
   .perf-bar { display: none; }
@@ -1641,7 +1660,7 @@ body[data-page=observability] .slo-pending::before { position: absolute; top: 65
   .bugteam-cost-actions .profile-tabs { min-width: 115px; }
   .bugteam-cost-actions .query-command { padding-inline: 10px; }
   .view-perf .perf-controls { display: grid; gap: 8px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  #perf-state { min-height: 3.3em; }
+  #perf-state { min-height: 3.3em; text-wrap: pretty; }
   #bugteam-purchase-groups { min-height: 76px; }
   .view-perf .perf-controls :is(.profile-tabs,.query-command) { grid-column: 1 / -1; }
   .view-perf .perf-controls .profile-tab { flex: 1; }

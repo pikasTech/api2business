@@ -8,13 +8,20 @@ function scene(page = "quota-monitor", readyState = "interactive") {
   const calls: any[] = [], appended: any[] = [], notices: any[] = [];
   const events: Record<string, Function> = {};
   const on = (kind: string, handler: Function) => {events[kind] = handler};
+  // Window receives the document load. Resource loads reach the document
+  // in the capture phase only.
+  const onDocument = (kind:string, handler:Function, capture?:boolean) => {
+    if (kind === "load") {
+      if (capture) events.linkLoad = handler;
+    } else on(kind,handler);
+  };
   const context: any = {
     addEventListener: on, navigator: {webdriver: true}, innerWidth:390, crypto,
     performance: {now:()=>15, getEntriesByType:()=>[{responseEnd:10}]},
     location: {href:"https://site.test/path?email=private"},
     fetch: async (url:string, init:any) => {calls.push([url,JSON.parse(init.body)]); return {ok:true}},
     document: {
-      addEventListener: on, readyState, visibilityState:"visible",
+      addEventListener: onDocument, readyState, visibilityState:"visible",
       head: {append: (node: any)=>appended.push(node)}, body: {dataset: {page, build:"testabcd"}},
       querySelector: ()=>({prepend:(node:any)=>notices.push(node)}), getElementById:()=>null,
       createElement: (tagName:string)=>({tagName, append:()=>{}, setAttribute:()=>{}}),
@@ -86,7 +93,7 @@ test("an interrupted full stylesheet can retry only its static asset, with forms
 
 test("stylesheet availability ignores arbitrary links and records the first local load only", () => {
   const {events,context} = scene();
-  const link = (href:string) => events.load!({target:{tagName:"LINK",getAttribute:()=>href}});
+  const link = (href:string) => events.linkLoad!({target:{tagName:"LINK",getAttribute:()=>href}});
   link("/assets/not-ours.css?email=private");
   link("https://remote.test/private.css");
   link("/assets/node.js");

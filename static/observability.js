@@ -151,30 +151,49 @@ async function loadProbe(fresh=false) {
   renderProbe(data)
   globalThis.__a2bView?.detail('probeCosts')
 }
-async function load(fresh=false) {
-  button('ob-refresh').disabled=true
-  const run = async (target, read) => {
-    const previous = target.textContent
-    const hasData = target.dataset.ready === 'true'
-    target.setAttribute('aria-busy', 'true')
-    target.textContent = hasData ? '正在刷新 · ' + previous : '正在读取…'
-    try {
-      await read(fresh)
-      target.dataset.ready = 'true'
-    } catch (error) {
-      if (target === $('observability-state')) {
-        globalThis.__a2bView?.finish('error')
-        if (!hasData) $('ob-cards').replaceChildren()
-      }
-      if (target === $('ob-probe-state')) {
-        globalThis.__a2bView?.detail('probeCosts', true)
-        if (!hasData) $('ob-probe-summary').replaceChildren()
-      }
-      target.textContent = '读取失败：' + error.message + (hasData ? ' · 保留原数据' : '')
-    } finally { target.removeAttribute('aria-busy') }
+let activeSections = 0
+async function loadSection(target, read, fresh) {
+  if (target.dataset.loading === 'true') return
+  const main = target === $('observability-state')
+  const hasData = target.dataset.ready === 'true'
+  const previous = target.textContent
+  ++activeSections
+  button('ob-refresh').disabled = true
+  target.dataset.loading = 'true'
+  target.setAttribute('aria-busy', 'true')
+  target.textContent = hasData ? '正在刷新 · ' + previous : '正在读取…'
+  try {
+    await read(fresh)
+    target.dataset.ready = 'true'
+  } catch (error) {
+    if (main) {
+      globalThis.__a2bView?.finish('error')
+      if (!hasData) $('ob-cards').replaceChildren()
+    } else {
+      globalThis.__a2bView?.detail('probeCosts', true)
+      if (!hasData) $('ob-probe-summary').replaceChildren()
+    }
+    const reason = error?.name === 'TypeError' && /fetch|network|load failed/iu.test(error.message)
+      ? '网络连接中断' : error.message
+    target.textContent = '读取失败：' + reason + (hasData ? ' · 保留原数据' : '')
+    const retry = document.createElement('button')
+    retry.type = 'button'
+    retry.className = 'text-command ob-retry'
+    const frozen = !fresh && new URL(location.href).searchParams.has('report')
+    retry.textContent = main ? (frozen ? '重读原报告' : '重新生成报告') : '重读探活成本'
+    // Only the operator can repeat a request that creates a frozen report.
+    // Retry just this section, even while the other one is still loading.
+    retry.onclick = () => { if (retry.isConnected) void loadSection(target,read,fresh) }
+    target.append(retry)
+  } finally {
+    delete target.dataset.loading
+    target.removeAttribute('aria-busy')
+    button('ob-refresh').disabled = --activeSections > 0
   }
-  await Promise.all([run($('observability-state'), loadReport), run($('ob-probe-state'), loadProbe)])
-  button('ob-refresh').disabled=false
+}
+async function load(fresh=false) {
+  await Promise.all([loadSection($('observability-state'), loadReport, fresh),
+    loadSection($('ob-probe-state'), loadProbe, fresh)])
 }
 const performanceOnly = Boolean(globalThis.__a2bPerformanceOnly)
 button('ob-refresh').addEventListener('click',()=>{
@@ -272,6 +291,10 @@ function renderPerformance() {
     ? '截至 ' + time(perfData.window.end) + ' · ' + sum('visits') + ' 次访问 · 成功 ' + sum('ready') + ' · 失败 ' + sum('errors') +
       ' · 提前离开 ' + sum('abandoned') + ' · ' + label + ' ' + samples + ' 个样本'
     : (perfSource === 'browser' ? '实际访问' : '验收探测') + '暂无符合筛选条件的' + label + '样本。'
+  const build = globalThis.document?.body.dataset.build
+  if (rows.length && !revision && build && !rows.some(row => row.revision === build)) {
+    $('perf-state').textContent += ' · 均为历史版本'
+  }
   const max = rows[0]?.timings[metric]?.p95 || 1
   const list = $('perf-rows')
   const active = new Set(Array.from(list.querySelectorAll('details[open]'), item => item.getAttribute('data-row')))
@@ -282,7 +305,7 @@ function renderPerformance() {
       : view ? '<span>P50 <b>'+metricValue(view.p50,metric)+'</b></span><span>P95 <b>'+metricValue(view.p95,metric)+'</b></span>'
       : '<span>无成功样本</span><span>失败 '+row.errors+' 次</span>'
     return `<details class="perf-row" data-row="${escape(key)}"${active.has(key) ? ' open' : ''}><summary>
-      <span>${escape(pageNames[row.page] || row.page)} <small>${escape(viewNames[row.viewport])} · ${view?.count ?? 0} 个样本${revision ? "" : " · " + escape(row.revision)}</small></span>
+      <span>${escape(pageNames[row.page] || row.page)} <small>${escape(viewNames[row.viewport])} · ${view?.count ?? 0} 个样本${revision ? "" : " · " + (row.revision === build ? "本页" : escape(row.revision))}</small></span>
       <span class="perf-bar" aria-hidden="true"><i style="width:${100 * (view?.p95 || 0) / max}%"></i></span>
       ${value}
     </summary></details>`
@@ -308,10 +331,14 @@ async function loadPerformance() {
       ...Object.entries(pageNames).map(([key,title])=>new Option(title,key)))
     const select = selectBox('perf-revision')
     const previous = select.value
-    const revisions = [...new Set(perfData.rows.slice().sort((a,b) => Date.parse(b.latest) - Date.parse(a.latest)).map(row => row.revision))]
+    // Keep the open build selectable even before its first sample arrives.
+    const build = document.body.dataset.build
+    const revisions = [...new Set([build, ...perfData.rows.map(row => row.revision)].filter(Boolean))]
     select.replaceChildren(new Option('全部版本',''), ...revisions.map(value =>
       new Option(value === document.body.dataset.build ? '当前 · ' + value : value,value)))
     if (revisions.includes(previous)) select.value = previous
+    const guide = perfPanel.querySelector('.perf-guide summary')
+    if (guide && build) guide.textContent = '本页版本 ' + build + ' · 统计口径'
     if (first && !perfData.rows.some(row => row.source === 'browser') && perfData.rows.some(row => row.source === 'probe')) {
       selectSource('probe')
     } else renderPerformance()

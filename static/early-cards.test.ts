@@ -97,3 +97,18 @@ test('missing quota is not a zero or an Element Timing sample',async()=>{
   expect(select('#quota-monitor-state').textContent).toContain('上游总资产 —')
   expect(marks).toEqual([])
 })
+
+test('only the initial OAuth runtime read can mark a delayed value after the cost table is ready',async()=>{
+  const text = await Bun.file(new URL('display-values.js',import.meta.url)).text()
+  const src = text.slice(text.indexOf('export function cardNumber')).replace('export ','')
+  for (const [phase,initial,expected] of [['ready',true,true],['ready',false,false],['error',true,false]] as const) {
+    const {context,finish,marks,select} = visit('oauth-cost',{ok:true,apiKeySchedulableCount:0})
+    context.document.body.dataset.firstView = phase
+    const node = select('#oauth-api-key-schedulable')
+    const paint = runInNewContext(src+'\ncardNumber',context)
+    paint(node,0,'0',initial)
+    expect(marks).toEqual(expected?['a2b:summary-dom','a2b:summary-view']:[])
+    expect(node.firstElementChild?.elementtiming==='primary-total').toBe(expected)
+    finish()
+  }
+})

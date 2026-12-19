@@ -336,3 +336,67 @@ test('late BugTeam defaults respect work already entered in the order form', asy
   })
   expect([priority.value,cap.value,rate.value]).toEqual(['8','21',900])
 })
+
+test('network loss never automatically regenerates a report, only the failed section is retried on click', async()=>{
+  const code = await pageCode('observability','let activeSections = 0','const performanceOnly')
+  for (const frozen of [false,true]) {
+    const env = harness()
+    const heading = env.$('observability-state')
+    const probe = env.$('ob-probe-state')
+    const refresh = env.$('ob-refresh')
+    let retry:any, previous:any, reports = 0, costs = 0
+    heading.append = (element:any) => {retry=element}
+    env.$('ob-cards').replaceChildren = noop
+    let finish!:Function
+    const waiting = new Promise(resolve=>{finish=resolve})
+    const start = runInNewContext(code+'\nload',{
+      ...env,URL,location:{href:'https://example.test/observability'+(frozen?'?report=stored':'')},
+      document:{createElement:()=>({isConnected:true})},button:env.$,
+      loadReport:async()=>{
+        reports++
+        if(reports===1) throw TypeError('Failed to fetch')
+        await Promise.resolve()
+        heading.textContent='done'
+      },
+      loadProbe:async()=>{costs++;await waiting},
+    })
+    const task = start()
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(reports).toBe(1)
+    expect(heading.textContent).toContain('网络连接中断')
+    expect(retry.textContent).toBe(frozen?'重读原报告':'重新生成报告')
+    previous=retry
+    retry.onclick(); previous.onclick()
+    await Bun.sleep(0)
+    expect([reports,costs]).toEqual([2,1])
+    expect(heading.dataset.ready).toBe('true')
+    expect(refresh.disabled).toBeTrue()
+    finish()
+    await task
+    expect(probe.dataset.ready).toBe('true')
+    expect(refresh.disabled).toBeFalse()
+  }
+})
+
+test('refreshing an existing report keeps the successful section and distinguishes a cost retry',async()=>{
+  const env = harness()
+  const main = env.$('observability-state'), probe = env.$('ob-probe-state')
+  probe.dataset.ready = 'true'
+  let retry:any
+  probe.append = (element:any) => {retry = element}
+  const actions:string[]=[]
+  const start = runInNewContext((await pageCode('observability','let activeSections = 0','const performanceOnly'))+'\nload',{
+    ...env, URL,location:{href:'https://example.test/observability'},
+    document:{createElement:()=>({isConnected:true})},button:env.$,
+    loadReport:async()=>{actions.push('report');main.textContent='confirmed'},
+    loadProbe:async(fresh:boolean)=>{actions.push(String(fresh));if(actions.length===2)throw Error('HTTP 503')},
+  })
+  await start(true)
+  expect(probe.textContent).toContain('保留原数据')
+  expect(retry.textContent).toBe('重读探活成本')
+  retry.onclick()
+  await Bun.sleep(0)
+  expect(actions).toEqual(['report','true','true'])
+  expect(main.textContent).toBe('confirmed')
+})
