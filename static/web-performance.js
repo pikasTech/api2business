@@ -61,6 +61,15 @@ export function watchFirstView(page) {
     if (node?.closest?.('form,button,select,input')) return 'shiftForm'
     return 'shiftOther'
   }
+  let supplementQueued = false
+  function reportLateMetrics() {
+    if (!firstSent || ended || supplementQueued) return
+    supplementQueued = true
+    queueMicrotask(safe(() => {
+      supplementQueued = false
+      publish(false, true)
+    }))
+  }
   const metricsFor = (metric, key) => {
     if (key === 'cls' && metrics.shiftStartMs == null) {
       const first = metric.entries?.find(entry => entry.value > 0 && !entry.hadRecentInput)
@@ -69,11 +78,11 @@ export function watchFirstView(page) {
         metrics[shiftRegion(first)] = 1
       }
     }
-    const firstLateVital = (key === 'lcpMs' || key === 'inpMs') && firstSent && metrics[key] == null
+    const firstLateVital = firstSent && metrics[key] == null
     metrics[key] = metric.value
     // First display can precede the buffered vital observers. Send one update
     // if needed, even when a browser terminates without a pagehide event.
-    if (firstLateVital && !ended) queueMicrotask(safe(() => publish(false, true)))
+    if (firstLateVital) reportLateMetrics()
   }
   // The vital observers use buffered entries. Keep their code out of the
   // critical bundle and register before the user backgrounds the document.
@@ -126,13 +135,6 @@ export function watchFirstView(page) {
       metrics.moduleStartWaitMs = metrics.moduleMs - metrics.lastScriptEndMs
     }
     if (globalThis.__a2bReadRetries) metrics.readRetries = globalThis.__a2bReadRetries
-    const cards = performance.getEntriesByName('a2b:summary-dom', 'mark')[0]
-    if (cards) {
-      metrics.summaryDomMs = cards.startTime
-      if (nav?.responseEnd > 0) metrics.cardsBeforeEndMs = Math.max(0, nav.responseEnd - cards.startTime)
-    }
-    const summary = performance.getEntriesByName('a2b:summary-view', 'mark')[0]
-    if (summary) metrics.summaryMs = summary.startTime
     const fcp = performance.getEntriesByName('first-contentful-paint')[0]
     if (fcp) metrics.fcpMs = fcp.startTime
     if (observer) {
@@ -209,10 +211,20 @@ export function watchFirstView(page) {
       .then(response => { if (!response.ok && response.status !== 401) failed([502,503,504].includes(response.status)) })
       .catch(error => failed(error?.name === 'TypeError'))
   }
+  function measureCards() {
+    const cards = performance.getEntriesByName('a2b:summary-dom', 'mark')[0]
+    if (cards) {
+      metrics.summaryDomMs = cards.startTime
+      if (metrics.documentMs > 0) metrics.cardsBeforeEndMs = Math.max(0, metrics.documentMs - cards.startTime)
+    }
+    const summary = performance.getEntriesByName('a2b:summary-view', 'mark')[0]
+    if (summary) metrics.summaryMs = summary.startTime
+  }
   function publish(final, supplement = false) {
     if (hidden || ended || !canReport || (!final && firstSent && !supplement)) return
     if (!outcome && !final) return
     if (!firstSent) timings()
+    if (metrics.summaryMs == null) measureCards()
     if (elementObserver) {
       const first = elementObserver.takeRecords().find(e => e.identifier === cardKey && e.renderTime > 0)
       const paint = globalThis.__a2bElementPaint ?? first?.renderTime
@@ -284,6 +296,10 @@ export function watchFirstView(page) {
       }
       if (page === 'upstream-scheduling-v2' && key === 'previousSnapshot') {
         if (!framePending && !outcome) metrics.previousSnapshot = 1
+        return
+      }
+      if (key === 'cardEstimate') {
+        if (metrics.summaryMs == null) reportLateMetrics()
         return
       }
       if (key === 'cardPaint') {

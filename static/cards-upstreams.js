@@ -6,7 +6,9 @@ export function upstreamCards($, summary) {
   const points = Array.isArray(summary.history) ? summary.history : []
   const total = Number(summary.totalRemainingCny), schedulable = Number(summary.schedulableRemainingCny)
   const known = summary.totalRemainingCny != null && Number.isFinite(total)
-  cardNumber($('#quota-total'), summary.totalRemainingCny, known ? cny(total) : '—')
+  const totalText = known ? cny(total) : '—'
+  cardNumber($('#quota-ring-ratio'), summary.totalRemainingCny, totalText)
+  $('#quota-total').textContent = totalText
   $('#quota-schedulable').textContent = summary.schedulableRemainingCny == null ? '—' : cny(schedulable)
   $('#quota-consumed').textContent = summary.consumedCny == null ? '暂不可计算' : cny(summary.consumedCny)
   $('#quota-output').textContent = summary.apiAmountUsd == null ? '暂不可计算' : usdText(summary.apiAmountUsd, 3)

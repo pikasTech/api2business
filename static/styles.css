@@ -460,7 +460,7 @@ button:disabled { cursor: wait; opacity: .48; }
 .ranking-controls { display: flex; align-items: center; justify-content: flex-end; gap: 12px; flex-wrap: wrap; }
 .ranking-metrics { grid-template-columns: repeat(6, minmax(0, 1fr)); }
 .ranking-metrics > div { container-type:inline-size; }
-#ranking-active-users, #v2-quality-score { display: block; }
+#ranking-active-users, #v2-quality-score, #ops-income, #lottery-remaining { display: block; }
 .ranking-metrics .usd-value { font-size: clamp(14px, 12.5cqi, 25px); gap: .06em; }
 .ranking-metrics .usd-symbol { margin-right: .07em; }
 @media (min-width: 701px) and (max-width: 1199px) {
@@ -750,7 +750,7 @@ svg[role=slider]:focus-visible { outline: 2px solid var(--info); outline-offset:
 .oauth-cutoff-controls input { width: 92px; height: 34px; margin: 0; border: 1px solid var(--line); border-radius: 3px; padding: 0 9px; background: var(--surface); color: var(--paper); }
 .oauth-cutoff-controls input:focus { border-color: var(--signal); outline: 0; }
 .oauth-cutoff-availability { align-self: end; min-height: 34px; padding: 0 10px; border: 1px solid var(--line); color: var(--muted); font: 11px/32px var(--mono); white-space: nowrap; }
-.oauth-cutoff-availability strong { color: var(--signal); font-size: 14px; }
+.oauth-cutoff-availability strong { display: inline-block; color: var(--signal); font-size: 14px; }
 .oauth-cutoff-state { align-self: center; min-width: 190px; color: var(--muted); font: 10px/1.4 var(--mono); }
 .oauth-cutoff-state[data-state="error"] { color: var(--alert); }
 .oauth-cutoff-log-section { margin-top: 20px; }

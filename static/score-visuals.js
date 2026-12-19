@@ -10,9 +10,10 @@ export function renderDonut({ ring, detail, items, center, centerLabel, emptyDet
     return `${color} ${start}deg ${angle}deg`
   })
   ring.style.background = stops.length ? `radial-gradient(circle, var(--surface) 0 56%, transparent 57%), conic-gradient(${stops.join(',')})` : ''
-  ring.innerHTML = '<strong></strong><small></small>'
+  // Preserve the wallet figure shown before the chart module loaded.
+  if (ring.firstElementChild?.id !== 'quota-ring-ratio') ring.innerHTML = '<strong></strong><small></small>'
   const value = ring.firstElementChild
-  value.textContent = center
+  if (value.textContent !== center) value.textContent = center
   ring.lastElementChild.textContent = centerLabel
   if (ring.classList.contains('quota-ring')) {
     value.style.fontSize = Math.max(12, Math.min(20, Math.floor(142 / Math.max(1, String(center).length)))) + 'px'

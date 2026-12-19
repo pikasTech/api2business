@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 const first = await Bun.file(new URL('first-request.js',import.meta.url)).text()
 const cases = [
   ['operations', '#ops-income', {summary:{incomeCny:55.21,expenseCny:18,grossProfitCny:37.21}}, '¥55.21'],
-  ['upstreams', '#quota-total', {totalRemainingCny:0,knownWallets:3}, '¥0.00'],
+  ['upstreams', '#quota-ring-ratio', {totalRemainingCny:0,knownWallets:3}, '¥0.00'],
   ['oauth-cost', '#oauth-api-key-schedulable', {apiKeySchedulableCount:13}, '13'],
   ['lottery', '#lottery-remaining', {remainingDraws:0,prizeAmountUsd:200,eligibleUserCount:3,nextGrantAt:'2026-12-20T00:00:00Z'}, '0'],
   ['quota-monitor', '#quota-monitor-state', {totalRemainingCny:23.5}, '上游总资产 ¥23.50'],
@@ -23,14 +23,17 @@ async function preview(page:string) {
 function visit(page:string, value:any, status=200) {
   const nodes = new Map<string,any>(), marks:string[]=[], reads:string[]=[]
   const select = (name:string) => {
-    if (!nodes.has(name)) nodes.set(name,{textContent:'—',dataset:{},setAttribute(key:string,v:string) {Object.assign(this,{[key]:v})}})
+    if (!nodes.has(name)) nodes.set(name,{
+      textContent:'—',dataset:{},replaceChildren(child:any) { Object.assign(this,{firstElementChild:child,textContent:child.textContent}) },
+    })
     return nodes.get(name)
   }
   let finish!: () => void
   const pause = new Promise<void>(resolve => {finish=resolve})
   let count = 0
   const context:any = {
-    document:{currentScript:{dataset:{page},hasAttribute:(name:string)=>name==='data-cards'},querySelector:select,body:{dataset:{}}},
+    document:{createElement:()=>({style:{},setAttribute(key:string,v:string){Object.assign(this,{[key]:v})}}),
+      currentScript:{dataset:{page},hasAttribute:(name:string)=>name==='data-cards'},querySelector:select,body:{dataset:{}}},
     location:{search:''},URLSearchParams,AbortController,setTimeout,clearTimeout,
     performance:{mark:(name:string)=>marks.push(name)},requestAnimationFrame:(fn:Function)=>fn(),
     fetch:async(url:string)=>{
@@ -57,7 +60,8 @@ for (const [page,key,body,text] of cases) {
     finish()
     await Bun.sleep(0)
     expect(select(key).textContent).toContain(text)
-    expect(select(key).elementtiming).toBe('primary-total')
+    expect(select(key).firstElementChild.elementtiming).toBe('primary-total')
+    expect(select(key).firstElementChild.style.cssText).toContain('display:block')
     expect(marks).toEqual(['a2b:summary-dom','a2b:summary-view'])
     expect(nodes.has('#draw-button')).toBeFalse()
     expect(nodes.has('#cash-body')).toBeFalse()
