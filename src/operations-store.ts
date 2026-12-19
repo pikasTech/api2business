@@ -857,25 +857,35 @@ export class OperationsStore {
         api_amount_usd_total, wallet_api_amount_usd_total, account_cost_inputs
       FROM api2business_upstream_quota_samples
       JOIN (
-        SELECT DISTINCT sampled_at FROM api2business_upstream_quota_samples
+        -- The partial index is ordered by wallet and newest sample. Step to
+        -- the next wallet after each anchor instead of walking every old row.
+        WITH RECURSIVE anchors AS (
+          (
+            SELECT wallet_key, sampled_at
+            FROM api2business_upstream_quota_samples
+            WHERE probe_ok=true AND remaining_usd IS NOT NULL
+              AND sampled_at < now() - (${hours}::text || ' hours')::interval
+            ORDER BY wallet_key, sampled_at DESC LIMIT 1
+          )
+          UNION ALL
+          SELECT candidate.wallet_key, candidate.sampled_at FROM anchors previous
+          CROSS JOIN LATERAL (
+            SELECT wallet_key, sampled_at
+            FROM api2business_upstream_quota_samples
+            WHERE wallet_key > previous.wallet_key AND probe_ok=true AND remaining_usd IS NOT NULL
+              AND sampled_at < now() - (${hours}::text || ' hours')::interval
+            ORDER BY wallet_key, sampled_at DESC LIMIT 1
+          ) candidate
+        )
+        SELECT sampled_at FROM api2business_upstream_quota_samples
         WHERE sampled_at >= now() - (${hours}::text || ' hours')::interval
         UNION
-        -- Select entire anchor rounds, but do not OR them into a full-table
-        -- scan of the historical JSON payloads. The time PK serves this join.
-        (
-           SELECT DISTINCT ON (wallet_key) sampled_at
-           FROM api2business_upstream_quota_samples
-           WHERE probe_ok=true AND remaining_usd IS NOT NULL
-             AND sampled_at < now() - (${hours}::text || ' hours')::interval
-           ORDER BY wallet_key, sampled_at DESC
-        )
+        SELECT sampled_at FROM anchors
         UNION
-        (
-           SELECT sampled_at FROM (
-             SELECT DISTINCT sampled_at FROM api2business_upstream_quota_samples
-             ORDER BY sampled_at DESC LIMIT 13
-           ) recent
-        )
+        SELECT sampled_at FROM (
+          SELECT DISTINCT sampled_at FROM api2business_upstream_quota_samples
+          ORDER BY sampled_at DESC LIMIT 13
+        ) recent
       ) selected_rounds USING (sampled_at)
       ORDER BY sampled_at, wallet_key
     `);

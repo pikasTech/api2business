@@ -17,11 +17,12 @@ test('resolved preview keeps page cache policy separate from hash assets and API
     expect(resolved.preview.host).toEqual('127.0.0.1')
     const api = resolved.preview.proxy?.['/api']
     if (typeof api !== 'object' || !api.bypass || !api.configure) throw Error('missing API timing')
-    const req = {}, unknown = {}
+    const req = {headers:{"x-api2business-proxy-at":"0"}}, unknown = {}
     const response = {headers:{'server-timing':'app;dur=2, cache;desc=memory'}}
     let receive!: (res:unknown, req:unknown) => void
     Reflect.apply(api.configure, {}, [{on:(name:string, fn:typeof receive)=>{if(name==='proxyRes') receive=fn}}])
     Reflect.apply(api.bypass, {}, [req])
+    expect(Number(req.headers["x-api2business-proxy-at"])).toBeGreaterThan(0)
     receive(response,unknown)
     expect(response.headers['server-timing']).toEqual('app;dur=2, cache;desc=memory')
     receive(response, req)

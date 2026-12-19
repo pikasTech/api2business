@@ -80,7 +80,7 @@ function journey(page='ranking',visible=true) {
 
 test('first business paint is separate from shell, reports request and server time without exposing a URL or billing values',()=>{
   const {view,frames,reports,events,marks,href}=journey()
-  view.read(href, new Response('',{headers:{'server-timing':'app;dur=30.5, cache_read;dur=5.1, proxy;dur=42.5',
+  view.read(href, new Response('',{headers:{'server-timing':'app;dur=30.5, cache_read;dur=5.1, proxy;dur=42.5, proxy_send;dur=1.3, to_handler;dur=10, loop_max;dur=3',
     'x-api2business-cache':'hit','x-api2business-cache-layer':'memory'}}),{username:'private'})
   view.finish()
   view.finish('error')
@@ -89,7 +89,7 @@ test('first business paint is separate from shell, reports request and server ti
   expect(reports).toEqual([])
   frames.shift()!()
   expect(reports[0]).toMatchObject({outcome:'ready',viewport:'mobile',cache:'memory',source:'probe',revision:'test_ab0',
-    metrics:{summaryMs:176, firstViewMs:204,proxyMs:42.5,proxyWaitMs:12,edgeWaitMs:34.5,apiDispatchMs:5,ttfbMs:42,serverMs:30.5,cacheReadMs:5.1,apiWaitMs:77,downloadMs:2,afterApiMs:55}})
+    metrics:{summaryMs:176, firstViewMs:204,toHandlerMs:10,proxySendMs:1.3,returnWaitMs:2,loopMaxMs:3,proxyMs:42.5,proxyWaitMs:12,edgeWaitMs:34.5,apiDispatchMs:5,ttfbMs:42,serverMs:30.5,cacheReadMs:5.1,apiWaitMs:77,downloadMs:2,afterApiMs:55}})
   expect(JSON.stringify(reports)).not.toContain('private')
   expect(marks).toEqual(['a2b:module','a2b:data-dom','a2b:first-view'])
   events.pagehide()
@@ -153,4 +153,20 @@ test('inlined ranking and regular rendering share one JSON body, including a han
     expect(calls).toHaveLength(1)
     expect(parse).toBe(1)
   }
+})
+
+test('interrupted initial read retries once within its own deadline, never on refresh, HTTP failure or offline',async()=>{
+  for (const [page,online,expected] of [['account-import',true,2],['account-import',false,1],['lottery',true,1]] as const) {
+    const {context,calls,request}=start('login')
+    context.navigator={onLine:online}
+    context.document.currentScript.dataset.page=page
+    context.fetch=async (url:string)=>{calls.push(url);throw new TypeError('network changed')}
+    runInNewContext(warm,context)
+    await expect(request(calls[0],{refresh:page==='lottery'})).rejects.toThrow('network changed')
+    expect(calls).toHaveLength(expected)
+    expect(context.__a2bReadRetries??0).toBe(expected-1)
+  }
+  const denied=start('account-import','',403)
+  await expect(denied.request('/api/account-import/options')).rejects.toThrow('403')
+  expect(denied.calls).toHaveLength(1)
 })

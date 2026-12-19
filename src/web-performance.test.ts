@@ -136,3 +136,12 @@ test.skipIf(!process.env.TEST_OPERATIONS_POOL)("PostgreSQL preserves late vital 
     } finally { await store.close(); }
   }
 }, 30000);
+
+test("same-host timing and recent loop peak stay distinct from request duration", async () => {
+  const now=Date.now();
+  const response=await withRequestTiming(async()=>new Response(),performance.now(),String(now-3200),127);
+  expect(response.headers.get("server-timing")).toContain("loop_max;dur=127.0");
+  expect(Number(/to_handler;dur=([\d.]+)/.exec(response.headers.get("server-timing")!)?.[1])).toBeGreaterThanOrEqual(3200);
+  const none=await withRequestTiming(async()=>new Response(),performance.now(),"spoof");
+  expect(none.headers.get("server-timing")).not.toContain("to_handler");
+});

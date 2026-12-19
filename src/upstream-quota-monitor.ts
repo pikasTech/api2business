@@ -382,8 +382,10 @@ export function summarizeQuotaSamples(samples: UpstreamQuotaSample[], windowHour
 }
 
 function summarizePreparedQuotaSamples(samples: UpstreamQuotaSample[], windowHours: number,
-  prepared?: { output: ApiOutputObservation[]; cost: WalletCostObservation[] }) {
-  const latestAt = samples.reduce((latest, row) => Math.max(latest, Date.parse(row.sampledAt)), 0);
+  prepared?: { output: ApiOutputObservation[]; cost: WalletCostObservation[]; end: number;
+    hasInputs: boolean; at: (row: UpstreamQuotaSample) => number; sorted: boolean }) {
+  const at = prepared?.at ?? ((row: UpstreamQuotaSample) => Date.parse(row.sampledAt));
+  const latestAt = prepared?.end ?? samples.reduce((latest, row) => Math.max(latest, at(row)), 0);
   if (!latestAt) return {
     sampledAt: null, totalRemainingCny: null, schedulableRemainingCny: null,
     unschedulableRemainingCny: null, knownWallets: 0, unknownWallets: 0,
@@ -394,14 +396,14 @@ function summarizePreparedQuotaSamples(samples: UpstreamQuotaSample[], windowHou
     walletDistribution: [],
   };
   const latestRows = [...new Map(samples
-    .filter((row) => Date.parse(row.sampledAt) === latestAt)
+    .filter((row) => at(row) === latestAt)
     .map((row) => [row.walletKey, row])).values()];
   const known = latestRows.filter((row) => row.remainingCny !== null);
   const total = known.reduce((sum, row) => sum + row.remainingCny!, 0);
   const positive = known.reduce((sum, row) => sum + Math.max(0, row.remainingCny!), 0);
   const schedulable = known.filter((row) => row.schedulable)
     .reduce((sum, row) => sum + Math.max(0, row.remainingCny!), 0);
-  const walletDistribution = known.map((row) => ({
+  const walletDistribution = prepared ? [] : known.map((row) => ({
     wallet: row.walletKey,
     remainingCny: row.remainingCny!,
     remainingUsd: row.remainingUsd,
@@ -410,7 +412,7 @@ function summarizePreparedQuotaSamples(samples: UpstreamQuotaSample[], windowHou
   })).sort((left, right) => right.remainingCny - left.remainingCny || left.wallet.localeCompare(right.wallet));
   const byWallet = new Map<string, UpstreamQuotaSample[]>();
   for (const sample of samples) {
-    if (sample.remainingCny === null || Date.parse(sample.sampledAt) < latestAt - windowHours * 3_600_000) continue;
+    if (sample.remainingCny === null || at(sample) < latestAt - windowHours * 3_600_000) continue;
     const rows = byWallet.get(sample.walletKey) ?? [];
     rows.push(sample);
     byWallet.set(sample.walletKey, rows);
@@ -418,24 +420,23 @@ function summarizePreparedQuotaSamples(samples: UpstreamQuotaSample[], windowHou
   let consumed = 0;
   let coverage = 0;
   for (const rows of byWallet.values()) {
-    rows.sort((a, b) => Date.parse(a.sampledAt) - Date.parse(b.sampledAt));
+    if (!prepared?.sorted) rows.sort((a, b) => at(a) - at(b));
     const latestRate = rows.at(-1)!.cnyPerUsd;
     let segmentStart = rows.length - 1;
     while (segmentStart > 0 && sameRate(rows[segmentStart - 1]!.cnyPerUsd, latestRate)) segmentStart -= 1;
-    const comparableRows = rows.slice(segmentStart);
-    if (comparableRows.length < 2) continue;
+    if (rows.length - segmentStart < 2) continue;
     coverage += 1;
-    consumed += Math.max(0, comparableRows[0]!.remainingCny! - comparableRows.at(-1)!.remainingCny!);
+    consumed += Math.max(0, rows[segmentStart]!.remainingCny! - rows.at(-1)!.remainingCny!);
   }
   const insufficient = known.length - coverage;
   const burnKnown = coverage > 0;
   const cutoffAt = latestAt - windowHours * 3_600_000;
-  const hasAccountInputs = samples.some((sample) => (sample.accountCostInputs?.length ?? 0) > 0);
+  const hasAccountInputs = prepared?.hasInputs ?? samples.some((sample) => (sample.accountCostInputs?.length ?? 0) > 0);
   let apiAmountUsd: number | null;
   let burnWindowHours: number;
   if (!hasAccountInputs) {
     const productionPoints = [...new Map(samples
-      .filter((row) => Date.parse(row.sampledAt) >= cutoffAt
+      .filter((row) => at(row) >= cutoffAt
         && row.apiAmountUsdTotal !== null && row.apiAmountUsdTotal !== undefined)
       .map((row) => [row.sampledAt, row.apiAmountUsdTotal!])).entries()]
       .sort((a, b) => Date.parse(a[0]) - Date.parse(b[0]));
@@ -498,28 +499,46 @@ function summarizePreparedQuotaSamples(samples: UpstreamQuotaSample[], windowHou
 }
 
 export function quotaHistory(samples: UpstreamQuotaSample[], windowHours = 1, displayHours = 8) {
-  const timestamps = [...new Set(samples.map((row) => row.sampledAt))]
-    .sort((a, b) => Date.parse(a) - Date.parse(b));
+  const times = new Map<string, number>();
+  let sorted = true, previous = -Infinity, firstInput = Infinity;
+  for (const row of samples) {
+    const ms = times.get(row.sampledAt) ?? Date.parse(row.sampledAt);
+    times.set(row.sampledAt, ms);
+    if (row.accountCostInputs?.length) firstInput = Math.min(firstInput, ms);
+    if (ms < previous) sorted = false;
+    previous = ms;
+  }
+  const at = (row: UpstreamQuotaSample) => times.get(row.sampledAt)!;
+  const timestamps = [...times.keys()].sort((a, b) => times.get(a)! - times.get(b)!);
+  const latestAt = times.get(timestamps.at(-1) ?? "");
+  if (latestAt == null || !Number.isFinite(latestAt)) return [];
+  const displayCutoff = latestAt - displayHours * 3_600_000;
   // Pair counters once, not once per chart point. Preserve the original
   // prefix-dependent fallback when a later round has incomplete counters.
   const prepared = prepareOutputObservations(samples);
   const outputObservations = prepared.firstIncompleteAt === Infinity ? prepared.account : prepared.aggregate;
   const costs = walletCostObservations(samples);
-  const history = timestamps.map((sampledAt) => {
-    const end = Date.parse(sampledAt);
+  // Keep the baselines above for output/cost pairing, but only aggregate balances
+  // inside the visible rolling window. Preserve input order for unsorted callers.
+  let startIndex = 0, endIndex = 0;
+  return timestamps.filter(key => times.get(key)! >= displayCutoff).map((sampledAt) => {
+    const end = times.get(sampledAt)!;
     const currentOutput = outputObservations.filter((observation) => observation.endedAt === end);
     const sampleStartAt = currentOutput.length > 0
       ? Math.min(...currentOutput.map((observation) => observation.startedAt)) : null;
     const sampleElapsedHours = sampleStartAt !== null ? (end - sampleStartAt) / 3_600_000 : 0;
     const sampleApiAmountUsdPerHour = currentOutput.length > 0 && sampleElapsedHours > 0
       ? currentOutput.reduce((sum, observation) => sum + observation.apiAmountUsd, 0) / sampleElapsedHours : null;
-    const historical = samples.filter((row) => {
-      const at = Date.parse(row.sampledAt);
-      return at <= end;
-    });
+    const cutoff = end - windowHours * 3_600_000;
+    if (sorted) {
+      while (endIndex < samples.length && at(samples[endIndex]!) <= end) endIndex++;
+      while (startIndex < endIndex && at(samples[startIndex]!) < cutoff) startIndex++;
+    }
+    const historical = sorted ? samples.slice(startIndex, endIndex)
+      : samples.filter(row => at(row) >= cutoff && at(row) <= end);
     const summary = summarizePreparedQuotaSamples(historical, windowHours, {
       output: end < prepared.firstIncompleteAt ? prepared.account : prepared.aggregate,
-      cost: costs,
+      cost: costs, end, hasInputs: firstInput <= end, at, sorted,
     });
     return {
       sampledAt,
@@ -535,8 +554,4 @@ export function quotaHistory(samples: UpstreamQuotaSample[], windowHours = 1, di
       realtimeCostCnyPerApiUsd: summary.realtimeCostCnyPerApiUsd,
     };
   });
-  const latestAt = Date.parse(timestamps.at(-1) ?? "");
-  if (!Number.isFinite(latestAt)) return [];
-  const displayCutoff = latestAt - displayHours * 3_600_000;
-  return history.filter((point) => Date.parse(point.sampledAt) >= displayCutoff);
 }

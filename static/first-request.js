@@ -9,9 +9,22 @@
     const headers = { 'content-type': 'application/json' }
     if (refresh) headers['x-api2business-refresh'] = '1'
     const timer = setTimeout(() => controller.abort(), timeoutMs)
-    const result = fetch(url, { signal: controller.signal, headers, cache: 'no-store' })
-      .then(response => ({ response }), error => ({ error }))
-      .finally(() => clearTimeout(timer))
+    const read = () => fetch(url, { signal: controller.signal, headers, cache: 'no-store' })
+    const result = read().catch(error => {
+      // A network switch rejects fetch before any HTTP response. One safe GET
+      // may recover within the initial deadline. Never retry writes or refreshes.
+      if (refresh || page === 'observability' || controller.signal.aborted ||
+          error?.name !== 'TypeError' || globalThis.navigator?.onLine === false) throw error
+      globalThis.__a2bReadRetries = (globalThis.__a2bReadRetries ?? 0) + 1
+      return read()
+    }).then(response => {
+      if (page === 'ranking' && response.ok) {
+        const body = response.json().then(data => ({ data }), error => ({ error }))
+        globalThis.__a2bFirstJson = new WeakMap([[response, body]])
+        return { response, body }
+      }
+      return { response }
+    }).catch(error => ({ error })).finally(() => clearTimeout(timer))
     pending.set(url, { result, controller, refresh })
   }
   globalThis.__a2bFirstRead = (url, refresh, signal) => {
@@ -35,11 +48,9 @@
     globalThis.__a2bOnSummary = async render => {
       const first = pending.get(url)
       if (!first) return
-      const { response } = await first.result
-      if (!response?.ok || !pending.has(url)) return
-      const body = response.json()
-      globalThis.__a2bFirstJson = new WeakMap([[response, body]])
-      const data = await body
+      const { body } = await first.result
+      if (!body || !pending.has(url)) return
+      const { data } = await body
       if (pending.has(url) && data?.ok) render(data.ranking, Number(days), exclude)
     }
   } else if (page === 'upstream-scheduling-v2') {

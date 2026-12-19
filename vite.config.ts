@@ -57,18 +57,27 @@ const pageRoutePlugin: Plugin = {
 
 // The interval starts before proxy dispatch and stops at upstream headers.
 // It contains application time. A wait before the API handler now stays visible.
-const proxyStart = new WeakMap<object, number>();
+const proxyStart = new WeakMap<object, { start: number; dispatch?: number }>();
 const apiProxy: ProxyOptions = {
   target: target.webApiBaseUrl, changeOrigin: true,
-  bypass(request) { proxyStart.set(request, performance.now()); },
+  bypass(request) {
+    // Both listeners share the host clock. Always replace untrusted client input.
+    request.headers["x-api2business-proxy-at"] = String(Date.now());
+    proxyStart.set(request, { start: performance.now() });
+  },
   configure(proxy) {
+    proxy.on("proxyReq", (_outgoing, request) => {
+      const timing = proxyStart.get(request);
+      if (timing) timing.dispatch = performance.now() - timing.start;
+    });
     proxy.on("proxyRes", (response, request) => {
-      const start = proxyStart.get(request);
-      if (start === undefined) return;
+      const timing = proxyStart.get(request);
+      if (!timing) return;
       proxyStart.delete(request);
-      const duration = (performance.now() - start).toFixed(1);
+      const duration = (performance.now() - timing.start).toFixed(1);
+      const dispatch = timing.dispatch == null ? null : "proxy_send;dur=" + timing.dispatch.toFixed(1);
       const existing = response.headers["server-timing"];
-      response.headers["server-timing"] = [existing, "proxy;dur=" + duration].filter(Boolean).join(", ");
+      response.headers["server-timing"] = [existing, "proxy;dur=" + duration, dispatch].filter(Boolean).join(", ");
     });
   },
 };
