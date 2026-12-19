@@ -1,3 +1,4 @@
+import { runtimeCards } from './cards-oauth-cost.js'
 import { boot, $, requestJson, refreshIntervals } from './app.js'
 import { time, escapeHtml } from './format.js'
 import { number, usd, compact, cny, usdText } from './display-values.js'
@@ -39,13 +40,7 @@ function renderOauthForecast() {
 
 function renderOauthRuntimeSummary(summary) {
   oauthRuntimeSnapshot = summary
-  const apiKeyCount = $('#oauth-api-key-schedulable')
-  if (apiKeyCount) { apiKeyCount.textContent = number(summary.apiKeySchedulableCount); apiKeyCount.dataset.value = String(summary.apiKeySchedulableCount ?? 0) }
-  $('#oauth-runtime-consumed').textContent = summary.consumedApiAmountUsd == null ? '暂不可计算' : usdText(summary.consumedApiAmountUsd, 3)
-  $('#oauth-runtime-state').textContent = `${summary.sampledAt ? time(summary.sampledAt) : '尚无采样'}${summary.warning ? ` · ${summary.warning}` : ''}`
-  const points = Array.isArray(summary.history) ? summary.history : []
-  const latestSampleSpeed = points.at(-1)?.sampleApiAmountUsdPerHour
-  $('#oauth-runtime-sample-speed').textContent = latestSampleSpeed == null || !Number.isFinite(Number(latestSampleSpeed)) ? '暂不可计算' : usdText(latestSampleSpeed, 2)
+  const points = runtimeCards($, summary)
   renderHistoryChart($('#oauth-runtime-consumption-chart'), points, {
     series: [
       { key: 'sampleApiAmountUsdPerHour', className: 'chart-sample-speed', label: '当前采样' },

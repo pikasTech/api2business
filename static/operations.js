@@ -1,3 +1,4 @@
+import { ledgerCards } from './cards-operations.js'
 import { boot, $, requestJson } from './app.js'
 import { time, escapeHtml } from './format.js'
 import { cny } from './display-values.js'
@@ -13,10 +14,7 @@ let procurementPage = 1
 let procurementBudget = null
 
 function renderCash(ledger) {
-  $('#ops-period').textContent = ledger.period ?? '—'
-  $('#ops-income').textContent = cny(ledger.summary.incomeCny)
-  $('#ops-expense').textContent = cny(ledger.summary.expenseCny)
-  $('#ops-profit').textContent = cny(ledger.summary.grossProfitCny)
+  ledgerCards($, ledger)
   const rows = ledger.records ?? []
   $('#cash-body').innerHTML = rows.length ? rows.map((row) => `<tr>
     <td>${row.source === 'yaml' ? 'YAML（只读）' : row.source === 'alipay' ? '支付宝（只读）' : row.source === 'upstream-recharge' ? '上游充值（本地账本）' : '手工数据库'}</td>

@@ -86,6 +86,7 @@ function render(data) {
   $('ob-details').textContent = ''
   renderDetails()
   $('observability-state').dataset.ready = 'true'
+  if (s.successSlo.value != null && !document.body.dataset.firstView) $('ob-cards').querySelector('.slo-value')?.setAttribute('elementtiming', 'primary-total')
   globalThis.__a2bView?.finish()
 }
 function renderDetails() {
@@ -176,7 +177,7 @@ const perfFields = {
   probeServerMs: '探活成本服务端处理', probeOperationsMaxMs: '探活成本经营库最长读取',
   probeQueryMaxMs: '探活成本最长查询', probeQueueMaxMs: '探活成本排队最长等待',
   probeCostsMs: '探活成本就绪', probeErrorMs: '探活成本报错',
-  summaryPaintMs: '首屏关键数字实际绘制', summaryDomMs: '用量数字写入', summaryMs: '用量数字可见（估算）', firstViewMs: '首屏数据', ttfbMs: '文档等待', fcpMs: '首次内容绘制', lcpMs: '最大内容绘制', inpMs: '交互延迟', cls: '布局偏移',
+  summaryPaintMs: '首屏关键数字实际绘制', summaryDomMs: '关键数字写入', summaryMs: '关键数字可见（估算）', firstViewMs: '首屏数据', ttfbMs: '文档等待', fcpMs: '首次内容绘制', lcpMs: '最大内容绘制', inpMs: '交互延迟', cls: '布局偏移',
   moduleMs: '脚本开始执行', apiStartMs: '开始读取数据', apiMs: '最后完成的请求', apiWaitMs: '请求等待', downloadMs: '响应下载',
   transferBytes: '首屏接口传输量', apiDispatchMs: '浏览器发出前等待', apiEndMs: '接收完成', edgeWaitMs: '浏览器至代理往返（估算）',
   proxySendMs: '代理至发出请求', toHandlerMs: '代理至应用开始处理', returnWaitMs: '处理后至代理收到响应头',

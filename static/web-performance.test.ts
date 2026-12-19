@@ -434,3 +434,20 @@ test('temporary telemetry delivery failures can retry once with the same id, nev
     expect(timers).toHaveLength(0)
   }
 })
+
+test('other dashboards report buffered real card paints, not placeholder text or the time their scripts started', () => {
+  for (const page of ['operations', 'upstreams', 'oauth-cost', 'lottery', 'quota-monitor', 'observability', 'bugteam-cost']) {
+    const options: object[] = []
+    class Observer {
+      static supportedEntryTypes = ['element']
+      observe(value: object) { options.push(value) }
+      disconnect() {}
+      takeRecords() { return [{identifier:'quality-score', renderTime:4}, {identifier:'primary-total',renderTime:77}] }
+    }
+    const {view,frames,reports}=journey(page,true,{PerformanceObserver:Observer})
+    view.finish()
+    frames.shift()!(); frames.shift()!()
+    expect(options).toEqual([{type:'element',buffered:true}])
+    expect(reports[0].metrics).toMatchObject({elementSupported:1, summaryPaintMs:77})
+  }
+})

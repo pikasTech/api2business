@@ -1,0 +1,95 @@
+import { expect, test } from 'bun:test'
+import { runInNewContext } from 'node:vm'
+import { fileURLToPath } from 'node:url'
+
+const first = await Bun.file(new URL('first-request.js',import.meta.url)).text()
+const cases = [
+  ['operations', '#ops-income', {summary:{incomeCny:55.21,expenseCny:18,grossProfitCny:37.21}}, '¥55.21'],
+  ['upstreams', '#quota-total', {totalRemainingCny:0,knownWallets:3}, '¥0.00'],
+  ['oauth-cost', '#oauth-api-key-schedulable', {apiKeySchedulableCount:13}, '13'],
+  ['lottery', '#lottery-remaining', {remainingDraws:0,prizeAmountUsd:200,eligibleUserCount:3,nextGrantAt:'2026-12-20T00:00:00Z'}, '0'],
+  ['quota-monitor', '#quota-monitor-state', {totalRemainingCny:23.5}, '上游总资产 ¥23.50'],
+] as const
+
+async function preview(page:string) {
+  const built = await Bun.build({
+    entrypoints:[fileURLToPath(new URL('cards-'+page+'.js', import.meta.url))],
+    target:'browser',format:'iife',minify:true,splitting:false,
+  })
+  expect(built.success).toBeTrue()
+  return built.outputs[0]!.text()
+}
+
+function visit(page:string, value:any, status=200) {
+  const nodes = new Map<string,any>(), marks:string[]=[], reads:string[]=[]
+  const select = (name:string) => {
+    if (!nodes.has(name)) nodes.set(name,{textContent:'—',dataset:{},setAttribute(key:string,v:string) {Object.assign(this,{[key]:v})}})
+    return nodes.get(name)
+  }
+  let finish!: () => void
+  const pause = new Promise<void>(resolve => {finish=resolve})
+  let count = 0
+  const context:any = {
+    document:{currentScript:{dataset:{page},hasAttribute:(name:string)=>name==='data-cards'},querySelector:select,body:{dataset:{}}},
+    location:{search:''},URLSearchParams,AbortController,setTimeout,clearTimeout,
+    performance:{mark:(name:string)=>marks.push(name)},requestAnimationFrame:(fn:Function)=>fn(),
+    fetch:async(url:string)=>{
+      reads.push(url)
+      const main = reads.length===1
+      return {ok:status===200,status,json:async()=>{
+        if (main) count++
+        await pause
+        return value
+      }}
+    },
+  }
+  runInNewContext(first,context)
+  return {context,finish,marks,select,reads,nodes,decodes:()=>count}
+}
+
+for (const [page,key,body,text] of cases) {
+  test(page+' renders a verified primary result once before the page bundle, without enabling actions', async()=>{
+    const script = await preview(page)
+    const result = {ok:true,...body}
+    const {context,finish,marks,select,reads,decodes,nodes} = visit(page,result)
+    runInNewContext(script,context)
+    expect(nodes.size).toBe(0)
+    finish()
+    await Bun.sleep(0)
+    expect(select(key).textContent).toContain(text)
+    expect(select(key).elementtiming).toBe('primary-total')
+    expect(marks).toEqual(['a2b:summary-dom','a2b:summary-view'])
+    expect(nodes.has('#draw-button')).toBeFalse()
+    expect(nodes.has('#cash-body')).toBeFalse()
+    const url = reads[0]
+    const refresh = page==='operations' || page==='lottery'
+    const response = await context.__a2bFirstRead(url,refresh,new AbortController().signal)
+    expect((await context.__a2bFirstJson.get(response)).data).toEqual(result)
+    expect(context.__a2bFirstRead(url,refresh,new AbortController().signal)).toBeUndefined()
+    expect(decodes()).toBe(1)
+    expect(reads.filter(read=>read===url)).toHaveLength(1)
+  })
+}
+
+test('rejected, superseded or unverified reads never paint dashboard cards',async()=>{
+  const script=await preview('operations')
+  for (const [status,ok,taken] of [[401,true,false],[200,false,false],[200,true,true]] as const) {
+    const {context,finish,marks,nodes,reads}=visit('operations',{ok,summary:{incomeCny:65}},status)
+    runInNewContext(script,context)
+    if(taken) await context.__a2bFirstRead(reads[0],true,new AbortController().signal)
+    finish()
+    await Bun.sleep(0)
+    expect(nodes.size).toBe(0)
+    expect(marks).toEqual([])
+  }
+})
+
+test('missing quota is not a zero or an Element Timing sample',async()=>{
+  const script=await preview('quota-monitor')
+  const {context,finish,marks,select}=visit('quota-monitor',{ok:true,totalRemainingCny:null})
+  runInNewContext(script,context)
+  finish()
+  await Bun.sleep(0)
+  expect(select('#quota-monitor-state').textContent).toContain('上游总资产 —')
+  expect(marks).toEqual([])
+})

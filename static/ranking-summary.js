@@ -22,6 +22,9 @@ function renderMargin($, e, error) {
 export function renderRankingSummary($, ranking, preparing = false) {
   renderMargin($, ranking.economics, ranking.costError)
   $('#ranking-range').textContent = ranking.startDate === ranking.endDate ? ranking.startDate : `${ranking.startDate} 至 ${ranking.endDate}`
+  if (Number.isFinite(ranking.activeUsers) && globalThis.document?.body && !document.body.dataset.firstView) {
+    $('#ranking-active-users').setAttribute('elementtiming', 'usage-total')
+  }
   $('#ranking-active-users').textContent = number(ranking.activeUsers)
   $('#ranking-cost').innerHTML = usd(ranking.totals.actualCost)
   $('#ranking-balance').innerHTML = usd(ranking.totals.balanceUsd)
