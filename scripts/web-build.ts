@@ -1,6 +1,7 @@
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { createHash } from 'node:crypto'
+import { brotliCompressSync, constants } from 'node:zlib'
 import { build } from 'vite'
 import Beasties from 'beasties'
 import { navigation } from '../static/navigation.js'
@@ -125,4 +126,15 @@ for (const name of pages) {
     .replace('<link rel="preload" crossorigin href=', '<link rel="preload" fetchpriority="low" crossorigin href=')
   if (!output.includes('data-rescue="/assets/rescue-')) throw new Error('Missing recovery module ' + name)
   writeFileSync(file, output)
+}
+
+
+// Static, content-addressed modules and CSS can use a denser encoding once
+// during the build. HTML can contain authenticated data and is never stored here.
+const assets = resolve(dist, 'assets')
+for (const name of readdirSync(assets)) {
+  if (!/^[\w-]+-[\w-]+\.(?:js|css)$/u.test(name)) continue
+  const body = readFileSync(resolve(assets, name))
+  const br = brotliCompressSync(body, { params: { [constants.BROTLI_PARAM_QUALITY]: 8 } })
+  if (br.byteLength < body.byteLength) writeFileSync(resolve(assets, name + '.br'), br)
 }

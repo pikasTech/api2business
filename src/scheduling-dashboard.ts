@@ -42,13 +42,16 @@ const syncFields = [
 // score evidence or sending each request twice through requestEvidence/cache.
 export function schedulingDashboard(snapshot: Snapshot, directory: Directory) {
   const {data,scope,features,cache} = snapshot;
+  // Only the quota monitor graphs the group breakdown. Preserve the full
+  // snapshot for CLI and monitor reads without copying that series into HTML.
+  const { groupHistory: _groupHistory, ...quota } = data.quota ?? {};
   const probes = data.probeHistory ?? {}, modelSync = data.modelSyncHistory ?? {};
   return {
     ok: true, scope, features, cache,
     directory: {defaultScope:directory.defaultScope, scopes:directory.scopes.map(({name,enabled})=>({name,enabled}))},
     data: {
       status:data.status, refreshedAt:data.refreshedAt, recentCallLimit:data.recentCallLimit,
-      poolQuality:data.poolQuality, quota:data.quota, quotaCoverage:data.quotaCoverage,
+      poolQuality:data.poolQuality, quota:data.quota == null ? data.quota : quota, quotaCoverage:data.quotaCoverage,
       errors:data.errors, automation:data.automation,
       accounts:rows(data.accounts).map(row => ({
         ...fields(row, accountFields), usage:fields(row.usage,["costRateCnyPerApiUsd","apiAmountUsd"]),
