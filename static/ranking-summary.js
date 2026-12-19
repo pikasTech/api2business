@@ -57,7 +57,11 @@ export function renderRankingSummary($, ranking, preparing = false) {
   if (preparing) $('#ranking-state').textContent += ' · 正在准备曲线'
   if (typeof requestAnimationFrame === 'function' && globalThis.performance?.mark && !globalThis.__a2bSummaryPending) {
     globalThis.__a2bSummaryPending = true
-    requestAnimationFrame(() => requestAnimationFrame(() => performance.mark('a2b:summary-view')))
+    performance.mark('a2b:summary-dom')
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      globalThis.__a2bSummaryPainted = true
+      performance.mark('a2b:summary-view')
+    }))
   }
 }
 

@@ -24,10 +24,12 @@ test("额度历史以时间索引回读完整窗口、锚点和最近轮次，�
     await store.getUpstreamQuotaSamples(9);
     expect(queryText).toContain("JOIN (");
     expect(queryText).toContain("selected_rounds USING (sampled_at)");
-    expect(queryText).toContain("SELECT DISTINCT ON (wallet_key) sampled_at");
+    expect(queryText).toContain("WITH RECURSIVE anchors");
+    expect(queryText).toContain("wallet_key > previous.wallet_key");
+    expect(queryText).toContain("SELECT sampled_at FROM anchors");
     expect(queryText).toContain("WHERE probe_ok=true AND remaining_usd IS NOT NULL");
     expect(queryText).toContain("ORDER BY sampled_at DESC LIMIT 13");
-    expect(queryText.match(/\bUNION\b/gu)).toHaveLength(2);
+    expect(queryText.match(/\bUNION\b(?! ALL)/gu)).toHaveLength(2);
     expect(queryText).not.toContain("OR sampled_at IN");
   } finally { await store.close(); }
 });

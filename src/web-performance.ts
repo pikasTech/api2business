@@ -3,6 +3,7 @@
 const pages = ["upstream-scheduling-v2", "quota-monitor", "observability", "ranking", "lottery",
   "operations", "oauth-cost", "bugteam-cost", "account-import", "upstreams", "login"];
 const metrics = ["moduleMs", "documentMs", "ttfbMs", "fcpMs", "lcpMs", "cls", "inpMs", "blockingMs",
+  "summaryDomMs", "readRetries", "proxySendMs", "toHandlerMs", "loopMaxMs", "returnWaitMs",
   "apiDispatchMs", "summaryMs", "proxyMs", "proxyWaitMs", "edgeWaitMs",
   "apiStartMs", "apiEndMs", "apiMs", "apiWaitMs", "downloadMs", "transferBytes", "serverMs",
   "cacheReadMs", "cacheWriteMs", "computeMs", "operationsMaxMs", "queryMaxMs", "queueMaxMs",
@@ -48,6 +49,7 @@ WITH views AS MATERIALIZED (
     COUNT(*) FILTER (WHERE cache='memory')::int AS memory,
     COUNT(*) FILTER (WHERE cache IN ('hit','persistent','joined'))::int AS hits,
     COUNT(*) FILTER (WHERE metrics ? 'misses')::int AS misses,
+    COUNT(*) FILTER (WHERE metrics ? 'readRetries')::int AS "retried",
     COUNT(*) FILTER (WHERE metrics ? 'jsErrors')::int AS "scriptErrors",
     MAX(received_at) AS latest
   FROM views GROUP BY page, viewport, source, revision

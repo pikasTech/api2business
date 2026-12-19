@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 
-type Phase = "cache_read" | "cache_write" | "compute" | "ops_max" | "broker_queue_max" | "broker_query_max";
+type Phase = "to_handler" | "loop_max" | "cache_read" | "cache_write" | "compute" | "ops_max" | "broker_queue_max" | "broker_query_max";
 type Timings = { values: Map<Phase, number>; layer?: "memory" | "persistent" | "joined" };
 const scope = new AsyncLocalStorage<Timings>();
 
@@ -21,8 +21,11 @@ export async function timed<T>(phase: Phase, run: () => Promise<T>): Promise<T> 
   finally { recordPhase(phase, performance.now() - start); }
 }
 
-export function withRequestTiming(run: () => Promise<Response>, started: number) {
+export function withRequestTiming(run: () => Promise<Response>, started: number,
+  forwardedAt?: string | null, loopMaxMs?: number) {
   return scope.run({ values: new Map() }, async () => {
+    if (forwardedAt && /^\d{13}$/u.test(forwardedAt)) recordPhase("to_handler", Date.now() - Number(forwardedAt));
+    if (loopMaxMs !== undefined) recordPhase("loop_max", loopMaxMs);
     const response = await run();
     const trace = scope.getStore()!;
     const phases = ["app;dur=" + (performance.now() - started).toFixed(1)];

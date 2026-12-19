@@ -1469,7 +1469,8 @@ export function createHandler(
   return async (request) => {
     const started=performance.now();
     const response = new URL(request.url).pathname.startsWith("/api/")
-      ? await withRequestTiming(() => cachedHandle(request), started)
+      ? await withRequestTiming(() => cachedHandle(request), started,
+        request.headers.get("x-api2business-proxy-at"), observability?.eventLoopDelayMs?.())
       : await cachedHandle(request);
     observability?.observe(request,response,performance.now()-started);
     return response;

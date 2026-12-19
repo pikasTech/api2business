@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { parse } from "yaml";
 
 export interface UpstreamValuationPolicy {
@@ -19,12 +20,23 @@ export function normalizeUpstreamWallet(value: unknown): string {
   return normalized.replace(/^https:\/\/direct\.rapidapi\.cc$/u, "https://rapidapi.cc");
 }
 
+// Fast lookup is only safe on the normalized, immutable map below. A caller
+// passing raw keys may have several aliases for the same wallet (first wins).
+const indexed = new WeakSet<object>();
+let lastPolicy: { identity: string; value: UpstreamValuationPolicy } | undefined;
+
 export function upstreamBalanceRateByWallet(
   wallet: string,
   defaultRate: number,
   overrides: Record<string, unknown>,
 ): number {
-  const configured = Object.entries(overrides).find(([key]) => normalizeUpstreamWallet(key) === wallet)?.[1];
+  const configured = indexed.has(overrides)
+    ? Object.hasOwn(overrides, wallet) ? overrides[wallet] : undefined
+    : Object.entries(overrides).find(([key]) => normalizeUpstreamWallet(key) === wallet)?.[1];
+  return checkedRate(configured, defaultRate, wallet);
+}
+
+function checkedRate(configured: unknown, defaultRate: number, wallet: string) {
   const rate = configured === undefined ? defaultRate : Number(configured);
   if (!Number.isFinite(rate) || rate <= 0) {
     throw new Error(`profit.upstreamBalanceCnyPerApiUsdByWallet.${wallet} must be positive`);
@@ -33,16 +45,26 @@ export function upstreamBalanceRateByWallet(
 }
 
 export function readUpstreamValuationPolicy(ledgerPath: string): UpstreamValuationPolicy {
-  const root = object(parse(readFileSync(ledgerPath, "utf8")));
+  // A file can be edited in place twice inside the same filesystem clock tick.
+  // Read its current bytes on every call; retain only a digest and parsed rates.
+  const source = readFileSync(ledgerPath, "utf8");
+  const identity = createHash("sha256").update(source).digest("hex");
+  if (lastPolicy?.identity === identity) return lastPolicy.value;
+  const root = object(parse(source));
   const profit = object(root.profit);
   const defaultRate = Number(profit.upstreamBalanceCnyPerApiUsd ?? 1);
   if (!Number.isFinite(defaultRate) || defaultRate <= 0) {
     throw new Error("profit.upstreamBalanceCnyPerApiUsd must be positive");
   }
   const configured = object(profit.upstreamBalanceCnyPerApiUsdByWallet);
-  const walletCnyPerApiUsd = Object.fromEntries(Object.entries(configured).map(([wallet, value]) => {
-    const normalized = normalizeUpstreamWallet(wallet);
-    return [normalized, upstreamBalanceRateByWallet(normalized, defaultRate, configured)];
-  }));
-  return { currency: "CNY", defaultCnyPerApiUsd: defaultRate, walletCnyPerApiUsd };
+  const rates = new Map<string, number>();
+  for (const [wallet, value] of Object.entries(configured)) {
+    const key = normalizeUpstreamWallet(wallet);
+    if (!rates.has(key)) rates.set(key, checkedRate(value, defaultRate, key));
+  }
+  const walletCnyPerApiUsd = Object.freeze(Object.fromEntries(rates));
+  indexed.add(walletCnyPerApiUsd);
+  const value = Object.freeze({ currency: "CNY" as const, defaultCnyPerApiUsd: defaultRate, walletCnyPerApiUsd });
+  lastPolicy = { identity, value };
+  return value;
 }

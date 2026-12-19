@@ -42,7 +42,11 @@ export async function requestJson(url, options = {}, timeoutMs = 20000) {
       throw new Error('登录状态已失效')
     }
     let data
-    try { data = await (globalThis.__a2bFirstJson?.get(response) ?? response.json()) }
+    try {
+      const first = await globalThis.__a2bFirstJson?.get(response)
+      if (first?.error) throw first.error
+      data = first ? first.data : await response.json()
+    }
     catch (error) {
       if (controller.signal.aborted) throw error
       throw new Error(`HTTP ${response.status}，响应不是有效 JSON`, { cause: error })
@@ -521,6 +525,19 @@ async function loadRanking(automatic = false, refresh = false, resetPage = false
     if (refresh && !automatic) rankingWindows.clear()
     if (!data.ranking.costError) rankingWindows.set(url, data)
     if (resetPage) rankingPageNumber = 1
+    // On a direct mobile visit let the actual numbers paint before measuring
+    // chart width and laying out the user table below the fold.
+    if (!current && generation === 1 && globalThis.innerWidth <= 600 && !document.hidden) {
+      if (!globalThis.__a2bSummaryPending) renderRankingSummary($, data.ranking, true)
+      if (!globalThis.__a2bSummaryPainted) {
+        await new Promise(resolve => {
+          const done = () => { document.removeEventListener('visibilitychange', done); resolve() }
+          document.addEventListener('visibilitychange', done, { once: true })
+          requestAnimationFrame(() => setTimeout(done, 0))
+        })
+        if (generation !== rankingRequest) return
+      }
+    }
     renderRanking(data)
     globalThis.__a2bView?.finish()
   }

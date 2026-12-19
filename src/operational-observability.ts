@@ -1,3 +1,4 @@
+import { monitorEventLoopDelay } from "node:perf_hooks";
 import type { WebSample } from "./web-performance";
 import type { AppConfig } from "./config";
 import type { OperationsStore } from "./operations-store";
@@ -194,6 +195,8 @@ export class OperationalObservability {
   readonly startedAt = new Date().toISOString();
   private failedWrites = 0;
   private failedWriteTimes: string[] = [];
+  private loop?: ReturnType<typeof monitorEventLoopDelay>;
+  private previousLoopMax?: number;
   private heartbeat: ReturnType<typeof setInterval> | null = null;
   private pending = new Set<Promise<void>>();
   private beat: Promise<void> | null = null;
@@ -203,8 +206,21 @@ export class OperationalObservability {
   async start() {
     if (!this.config.observability) return;
     await this.touch();
-    this.heartbeat=setInterval(() => { void this.touch(); },30000);
+    this.loop = monitorEventLoopDelay({resolution: 50});
+    this.loop.enable();
+    this.heartbeat=setInterval(() => {
+      if (this.loop) {
+        this.previousLoopMax = this.loop.max;
+        this.loop.reset();
+      }
+      void this.touch();
+    },30000);
     this.heartbeat.unref();
+  }
+  // Context for a slow response, not time attributable to this specific visit.
+  eventLoopDelayMs() {
+    if (!this.loop || (!this.loop.count && !this.previousLoopMax)) return undefined;
+    return Math.max(this.previousLoopMax ?? 0, this.loop.max) / 1e6;
   }
   private async touch() {
     if (!this.config.observability) return;
@@ -238,7 +254,7 @@ export class OperationalObservability {
     return { ok: true, window, rows };
   }
 
-  async close() { if (this.heartbeat) clearInterval(this.heartbeat); await Promise.all(this.pending); await this.touch(); }
+  async close() { this.loop?.disable(); if (this.heartbeat) clearInterval(this.heartbeat); await Promise.all(this.pending); await this.touch(); }
   async get(id: string) {
     if (!/^[\da-f-]{36}$/u.test(id)) throw new Error("invalid report id");
     const stored=await this.store.getSnapshot(`observability:${id}`);
