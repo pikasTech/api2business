@@ -16,7 +16,7 @@ function strings(value: unknown): string[] {
 function record(value: unknown): Row {
   return value !== null && typeof value === "object" && !Array.isArray(value) ? value as Row : {};
 }
-function allowedModels(models: string[]): string[] {
+function allowedModels(models: Iterable<string>): string[] {
   const unique = new Map<string, string>();
   for (const value of models) {
     const model = value.trim();
@@ -25,6 +25,15 @@ function allowedModels(models: string[]): string[] {
     if (!unique.has(key)) unique.set(key, model);
   }
   return [...unique.values()].sort();
+}
+
+// A canonical list is sorted and unique. Preserve the old exact, case-sensitive
+// comparison even if the gateway returns a different order or duplicate values.
+function sameModels(raw: unknown, expected: string[]): boolean {
+  const values = strings(raw);
+  if (values.length !== expected.length) return false;
+  if (values.every((model, index) => model === expected[index])) return true;
+  return values.sort().every((model, index) => model === expected[index]);
 }
 
 // 只读目录只投影模型名，不读取账号凭据；原生 PUT 只写分组准入字段。
@@ -42,27 +51,40 @@ export async function reconcileGatewayServicePolicy(
     ) catalog WHERE model IS NOT NULL GROUP BY platform`, parameters: [],
   });
   const groups = await client.request<Row[]>("/admin/groups/all");
-  const byPlatform = new Map<string, string[]>();
-  for (const item of catalog.rows) byPlatform.set(item.platform, strings(item.models));
+  // Every group on a platform gets the same catalog for this one reconciliation.
+  // Keep the original evidence order (catalog, every group, required models).
+  // Excluded groups contribute evidence but are never updated.
+  const byPlatform = new Map<string, Set<string>>();
+  for (const item of catalog.rows) byPlatform.set(item.platform, new Set(strings(item.models)));
   for (const group of groups) {
     const platform = String(group.platform);
-    byPlatform.set(platform, [...(byPlatform.get(platform) ?? []), ...strings(record(group.model_allowlist).models)]);
+    let known = byPlatform.get(platform);
+    if (!known) byPlatform.set(platform, known = new Set());
+    for (const model of strings(record(group.model_allowlist).models)) known.add(model);
   }
+  const normalized = new Map<string, string[]>();
   const excludedGroupIds = new Set(policy.excludedGroupIds);
   const plan = groups.filter((group) => !excludedGroupIds.has(Number(group.id))).map((group) => {
     const before = record(group.model_allowlist);
-    const models = allowedModels([...(byPlatform.get(String(group.platform)) ?? []), ...(policy.requiredModelsByPlatform[String(group.platform)] ?? [])]);
+    const platform = String(group.platform);
+    let models = normalized.get(platform);
+    if (!models) {
+      const known = byPlatform.get(platform)!;
+      for (const required of policy.requiredModelsByPlatform[platform] ?? []) known.add(required);
+      models = allowedModels(known);
+      normalized.set(platform, models);
+    }
     if (!models.length) throw new Error(`group ${group.id} has no evidenced non-audio model catalog`);
-    return { groupId: Number(group.id), platform: String(group.platform), models,
-      changed: before.enabled !== true || JSON.stringify(strings(before.models).slice().sort()) !== JSON.stringify(models) || group.allow_live === true };
+    return { groupId: Number(group.id), platform, models,
+      changed: before.enabled !== true || !sameModels(before.models, models) || group.allow_live === true };
   });
   let updated = 0;
   if (confirm) for (const item of plan.filter((item) => item.changed)) {
-    await client.mutate("PUT", `/admin/groups/${item.groupId}`, { model_allowlist: { enabled: true, models: item.models }, allow_live: false });
+    await client.mutate("PUT", `/admin/groups/${item.groupId}`, { model_allowlist: { enabled: true, models: item.models.slice() }, allow_live: false });
     const saved = await client.request<Row>(`/admin/groups/${item.groupId}`);
     const actual = record(saved.model_allowlist);
     if (actual.enabled !== true || saved.allow_live !== false
-      || JSON.stringify(strings(actual.models).slice().sort()) !== JSON.stringify(item.models)) throw new Error(`group ${item.groupId} service policy readback mismatch`);
+      || !sameModels(actual.models, item.models)) throw new Error(`group ${item.groupId} service policy readback mismatch`);
     updated += 1;
   }
   return { ok: true, mutation: confirm, denyAudio: true, excludedGroupIds: [...excludedGroupIds], groupCount: plan.length, changedCount: plan.filter((item) => item.changed).length,

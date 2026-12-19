@@ -53,3 +53,35 @@ test("exact group exclusions preserve their admission settings and all other wri
   expect(excluded.groups[0]).toEqual(excludedGroup);
   expect(excluded.calls).toEqual(baseline.calls.slice(1));
 });
+
+test("each platform uses one catalog per pass and compares every real group without losing duplicates", async () => {
+  const f = fixture();
+  f.groups[0]!.model_allowlist.models.push("  MiXeD  ", "mixed", " Gpt-Image-2 ", null, "gpt-*");
+  const expected = ["MiXeD", "gpt-6-astra", "gpt-6.1-sol", "gpt-image-2"];
+  f.groups[1]!.model_allowlist = {enabled: true, models: [...expected].reverse()};
+  f.groups.push({ id: 76, platform: "openai", allow_live: false,
+    model_allowlist: {enabled: true, models: [expected[0], expected[0], expected[2], expected[3]]} });
+  let platformReads = 0;
+  const local = { sub2api: { gatewayServicePolicy: {
+    ...policy, requiredModelsByPlatform: { get openai() { platformReads++; return ["gpt-6.1-sol", "MIXED"]; } },
+  } } } as unknown as AppConfig;
+  const result = await reconcileGatewayServicePolicy(f.client, f.reads, local, true);
+  expect(platformReads).toBe(1);
+  expect(result.changedCount).toBe(3);
+  expect(f.groups[0]!.model_allowlist.models).toEqual(expected);
+  expect(f.groups[1]!.model_allowlist.models).toEqual([...expected].reverse());
+  expect(f.groups[3]!.model_allowlist.models).toEqual(expected);
+  expect(f.groups[2]!.model_allowlist.models).toEqual(["grok-4.7"]);
+  // A subsequent pass reads current evidence, even if a different group added it.
+  f.groups[1]!.model_allowlist.models.push("added");
+  const next = await reconcileGatewayServicePolicy(f.client, f.reads, local, false);
+  expect(next.changedCount).toBe(2);
+  expect(platformReads).toBe(2);
+});
+
+test("no write when any targeted platform lacks admissible evidence", async () => {
+  const f = fixture();
+  f.groups[2]!.model_allowlist.models = ["grok-voice", " ", "model*", 7];
+  await expect(reconcileGatewayServicePolicy(f.client, f.reads, config, true)).rejects.toThrow("no evidenced");
+  expect(f.calls).toEqual([]);
+});
