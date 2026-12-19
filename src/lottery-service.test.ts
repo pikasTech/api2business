@@ -184,3 +184,28 @@ test("automatic refresh reads one local day, retains self costs and gaps, and re
   expect(starts).toHaveLength(5);
   expect(windows.at(-1)).toBe("2026-11-19T16:00:00.000Z");
 });
+
+test("the draw view reads eligibility and results once without calculating a user ranking", async () => {
+  const config = loadConfig("config/api2business.example.yaml");
+  let reads=0, lists=0, rankings=0;
+  const store = {
+    reconcileGrants() { return { remainingDraws: 2, nextGrantAt: "test" }; },
+    listRecords() { lists++; return [{id:"id",winnerDisplayName:"A",privateField:"hidden"}]; },
+  } as unknown as LotteryStore;
+  const upstream = {
+    async getUsageRanking() { rankings++; return { ranking: [] }; },
+    async listUsers() {
+      reads++;
+      return [{...user("eligible@example.com","eligible"),last_active_at:new Date(Date.now()-60000).toISOString()}];
+    },
+  } as unknown as Sub2ApiClient;
+  const lottery = new LotteryService(config, store, upstream);
+  const state = await lottery.publicState(true);
+  expect(state).toMatchObject({ remainingDraws:2,eligibleUserCount:1 });
+  expect(state).not.toHaveProperty("ranking");
+  expect(JSON.stringify(state)).not.toContain("privateField");
+  expect([reads,lists,rankings]).toEqual([1,1,0]);
+  const full = await lottery.publicState();
+  expect(full).toHaveProperty("ranking");
+  expect([lists,rankings]).toEqual([2,1]);
+});

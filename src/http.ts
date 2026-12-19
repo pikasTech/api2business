@@ -1020,7 +1020,7 @@ export function createHandler(
           kind: "ranking.get", ...query, history,
         }) });
       }
-      if (request.method === "GET" && url.pathname === "/api/lottery") return json(await dispatcher.dispatch({ kind: "lottery.publicState" }));
+      if (request.method === "GET" && url.pathname === "/api/lottery") return json(await dispatcher.dispatch({ kind: "lottery.publicState", summary: url.searchParams.get("view") === "summary" }));
       if (request.method === "POST" && url.pathname === "/api/lottery/draw") return json({ ok: true, record: await dispatcher.dispatch({ kind: "lottery.publicDraw" }) });
       if (request.method === "GET" && url.pathname === "/api/operations/ledger") {
         const period = url.searchParams.get("period") ?? undefined;
@@ -1117,6 +1117,14 @@ export function createHandler(
           return json({ok:true});
         }
         if (request.method === "GET") {
+          if (url.searchParams.has("profile")) {
+            if (!apiKey) return json({ok:false, error:"unauthorized"},401);
+            if (url.searchParams.get("profile") !== "cpu" || url.searchParams.has("start") || url.searchParams.has("end")) {
+              return json({ok:false,error:"expected profile=cpu without a historical window"},400);
+            }
+            const { sampleWebCpu } = await import("./web-cpu");
+            return json({ ...await sampleWebCpu(), recentLoopMaxMs: observability.eventLoopDelayMs() });
+          }
           try { return json(await observability.webPerformance(url.searchParams.get("start"),url.searchParams.get("end"))); }
           catch (error) {
             if (error instanceof Error && /invalid observation window|start and end must/u.test(error.message)) return json({ok:false,error:error.message},400);

@@ -79,6 +79,6 @@
     start('/api/operations/ledger?page=1', true)
     start('/api/operations/audits?page=1', true)
   } else if (page === 'lottery') {
-    start('/api/lottery', true)
+    start('/api/lottery?view=summary', true)
   }
 })()

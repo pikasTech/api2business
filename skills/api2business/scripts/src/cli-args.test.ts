@@ -575,3 +575,10 @@ test("measure first navigation directly at the selected owning viewport", () => 
   expect(parseArgs(cmd).screen).toBeNull();
   expect(() => parseArgs([...cmd,"--screen","invalid"])).toThrow("--screen");
 });
+
+test("live API CPU measurement cannot be confused with a historical window", () => {
+  const args=["--config","config/api2business.example.yaml","observability","web-performance","--over-api","https://example.test"];
+  expect(parseArgs([...args,"--profile","cpu"]).profile).toBe("cpu");
+  expect(()=>parseArgs([...args,"--profile","cpu","--start","2026-03-01"])).toThrow("历史");
+  expect(()=>parseArgs([...args,"--profile","desktop"])).toThrow("cpu");
+});

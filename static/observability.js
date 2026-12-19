@@ -51,8 +51,31 @@ function renderProbe(data) {
 function render(data) {
   report=data
   const s=data.sub2api,a=data.api2business,c=data.cost,b=data.broker
-  $('observability-state').textContent=`${time(data.window.start)} — ${time(data.window.end)}（北京时间） · 冻结报告 ${data.id}`
-  $('ob-cards').innerHTML=`<article class="slo-card"><h2>Sub2API · 用户请求</h2><div class="slo-value">${number(s.successSlo.value)}% ${grade(s.successSlo)}</div><p class="slo-meta">成功率目标 ${s.successSlo.comparison === "gt" ? "&gt;" : "≥"} ${number(s.successSlo.target)}% · ${number(s.requests,0)} 个唯一请求</p><div class="slo-line"><span>失败 / 成功</span><strong>${number(s.failed,0)} / ${number(s.succeeded,0)}</strong></div><div class="slo-line"><span>TTFT P95</span><strong>${number(s.ttftP95Ms == null ? null : s.ttftP95Ms/1000)} 秒 ${grade(s.ttftSlo)}</strong></div><p class="slo-meta">TTFT 目标 ≤ ${number(s.ttftSlo.target/1000)} 秒<br>有效流式样本 ${number(s.ttftKnown,0)} / ${number(s.streaming,0)}<br>排除语音 ${number(s.excludedAudioRecords ?? 0,0)} 条 · 探活 ${number(s.excludedProbeRecords,0)} 条<br>缺少 ID ${number(s.missingRequestIdRecords,0)} 条</p></article><article class="slo-card"><h2>Api2Business · 管理接口</h2><div class="slo-value">${number(a.non5xxSlo.value)}% ${grade(a.non5xxSlo)}</div><p class="slo-meta">非 5xx 目标 ≥ ${number(a.non5xxSlo.target)}% · ${number(a.requests,0)} 个请求</p><div class="slo-line"><span>接口 P95</span><strong>${number(a.latency_p95_ms)} ms ${grade(a.latencySlo)}</strong></div><div class="slo-line"><span>历史观测覆盖</span><strong>${number(a.coverage.coveredSeconds/60,1)} / ${number(a.coverage.windowSeconds/60,1)} 分钟</strong></div><p class="slo-meta">应用层指标；公网连通性单独检查。<br>查询服务已运行 ${number(b.uptimeSeconds,0)} 秒<br>最近完成 ${escape(time(b.lastCompletedAt))}<br>最近失败 ${escape(time(b.lastErrorAt))}<br>状态采集 ${escape(time(b.observedAt))}</p></article><article class="slo-card"><h2>实际成本 · 证据覆盖</h2><div class="slo-value">${c.complete ? '¥ '+number(c.totalCostCny) : '总成本未知'}</div><p class="slo-meta">${c.complete ? `同窗已对账成本 ¥ ${number(c.knownCostCny)}` : `已知部分 ¥ ${number(c.knownCostCny)}，不代表完整支出`}</p><div class="slo-line"><span>记录覆盖率</span><strong>${coveragePercent(c.coveragePercent, c.missingRecords)}</strong></div><div class="slo-line"><span>已知 / 总记录</span><strong>${number(c.knownRecords,0)} / ${number(c.records,0)}</strong></div><p class="slo-meta">缺失 ${number(c.missingRecords,0)} 条。<br>未对账的 OAuth、缺失账务字段及无历史倍率证据分别保留原因。<br>不以余额差或当前倍率补写历史。</p></article>`
+  $('ob-report-id').textContent=data.id
+  $('observability-state').textContent=`${time(data.window.start)} — ${time(data.window.end)}（北京时间）`
+  const percent = value => value == null ? '未知' : number(value) + '%'
+  const card = (title, value, meta, lines, note) =>
+    `<article class="slo-card"><h2>${title}</h2><div class="slo-value">${value}</div>
+      <p class="slo-meta">${meta}</p>${lines.map(([label, amount]) =>
+        `<div class="slo-line"><span>${label}</span><strong>${amount}</strong></div>`).join('')}
+      <details class="slo-evidence"><summary>查看依据</summary><p class="slo-meta">${note}</p></details>
+    </article>`
+  $('ob-cards').innerHTML = card('Sub2API · 用户请求', `${percent(s.successSlo.value)} ${grade(s.successSlo)}`,
+    `成功率目标 ${s.successSlo.comparison === 'gt' ? '&gt;' : '≥'} ${percent(s.successSlo.target)} · ${number(s.requests,0)} 个唯一请求`,
+    [['失败 / 成功', `${number(s.failed,0)} / ${number(s.succeeded,0)}`],
+      ['TTFT P95', `${s.ttftP95Ms == null ? '未知' : number(s.ttftP95Ms/1000) + ' 秒'} ${grade(s.ttftSlo)}`]],
+    `TTFT 目标 ≤ ${number(s.ttftSlo.target/1000)} 秒<br>有效流式样本 ${number(s.ttftKnown,0)} / ${number(s.streaming,0)}
+      <br>排除语音 ${number(s.excludedAudioRecords ?? 0,0)} 条 · 探活 ${number(s.excludedProbeRecords ?? 0,0)} 条<br>缺少 ID ${number(s.missingRequestIdRecords,0)} 条`)
+    + card('Api2Business · 管理接口', `${percent(a.non5xxSlo.value)} ${grade(a.non5xxSlo)}`,
+      `非 5xx 目标 ≥ ${percent(a.non5xxSlo.target)} · ${number(a.requests,0)} 个请求`,
+      [['接口 P95', `${a.latency_p95_ms == null ? '未知' : number(a.latency_p95_ms) + ' ms'} ${grade(a.latencySlo)}`],
+        ['历史观测覆盖', `${number(a.coverage.coveredSeconds/60,1)} / ${number(a.coverage.windowSeconds/60,1)} 分钟`]],
+      `公网连通性需单独检查。<br>查询服务已运行 ${number(b.uptimeSeconds,0)} 秒<br>最近完成 ${escape(time(b.lastCompletedAt))}
+        <br>最近失败 ${escape(time(b.lastErrorAt))}<br>状态采集 ${escape(time(b.observedAt))}`)
+    + card('实际成本 · 证据覆盖', c.complete ? '¥ ' + number(c.totalCostCny) : '总成本未知',
+      c.complete ? `同窗已对账成本 ¥ ${number(c.knownCostCny)}` : `已知部分 ¥ ${number(c.knownCostCny)}，缺少 ${number(c.missingRecords,0)} 条`,
+      [['记录覆盖率', coveragePercent(c.coveragePercent, c.missingRecords)],['已知 / 总记录', `${number(c.knownRecords,0)} / ${number(c.records,0)}`]],
+      `缺失 ${number(c.missingRecords,0)} 条。<br>分别保留 OAuth 未对账、缺失账务字段和缺少历史倍率的原因。<br>历史成本仅使用当时的计价记录。`)
   $('ob-wallet-summary').textContent=`${data.wallets.walletCount} 个钱包 · ${data.wallets.accountCount} 个账号 · ${data.wallets.sharedWallets} 个共享钱包 · ${data.wallets.unknownWallets} 个未知 · ${data.wallets.staleWallets} 个陈旧 · 余额采集 ${time(data.wallets.observedAt)}`
   wallets()
   $('ob-details').textContent = ''
@@ -92,7 +115,10 @@ async function load(fresh=false) {
       await read(fresh)
       target.dataset.ready = 'true'
     } catch (error) {
-      if (target === $('observability-state')) globalThis.__a2bView?.finish('error')
+      if (target === $('observability-state')) {
+        globalThis.__a2bView?.finish('error')
+        if (!hasData) $('ob-cards').replaceChildren()
+      }
       target.textContent = '读取失败：' + error.message + (hasData ? ' · 保留原数据' : '')
     } finally { target.removeAttribute('aria-busy') }
   }
@@ -128,7 +154,9 @@ const perfFields = {
 function renderPerformance() {
   if (!perfData) return
   const screen = $('perf-width').value
-  const rows = perfData.rows.filter(row => row.source === perfSource && (!screen || row.viewport === screen))
+  const revision = $('perf-revision').value
+  const rows = perfData.rows.filter(row => row.source === perfSource && (!screen || row.viewport === screen)
+    && (!revision || row.revision === revision))
     .sort((a,b) => (b.timings.firstViewMs?.p95 ?? 0) - (a.timings.firstViewMs?.p95 ?? 0))
   const sum = key => rows.reduce((total,row) => total + row[key],0)
   $('perf-state').textContent = rows.length
@@ -144,7 +172,7 @@ function renderPerformance() {
       return '<tr><th scope="row">' + title + '</th><td>' + field.count + '</td><td>' + ms(field.p50,key) + '</td><td>' + ms(field.p95,key) + '</td></tr>'
     }).join('')
     return `<details class="perf-row"><summary>
-      <span>${escape(pageNames[row.page] || row.page)} <small>${escape(viewNames[row.viewport])} · ${row.visits} 次</small></span>
+      <span>${escape(pageNames[row.page] || row.page)} <small>${escape(viewNames[row.viewport])} · ${row.visits} 次${revision ? "" : " · " + escape(row.revision)}</small></span>
       <span class="perf-bar" aria-hidden="true"><i style="width:${100 * (view?.p95 || 0) / max}%"></i></span>
       <span>P50 <b>${ms(view?.p50)}</b></span><span>P95 <b>${ms(view?.p95)}</b></span>
     </summary>
@@ -161,6 +189,11 @@ async function loadPerformance() {
   try {
     const first = !perfData
     perfData = await requestJson('/api/observability/web-performance')
+    const select = $('perf-revision')
+    const previous = select.value
+    const revisions = [...new Set(perfData.rows.slice().sort((a,b) => Date.parse(b.latest) - Date.parse(a.latest)).map(row => row.revision))]
+    select.replaceChildren(new Option('全部版本',''), ...revisions.map(value => new Option(value,value)))
+    if (revisions.includes(previous)) select.value = previous
     if (first && !perfData.rows.some(row => row.source === 'browser') && perfData.rows.some(row => row.source === 'probe')) {
       selectSource('probe')
     } else renderPerformance()
@@ -180,5 +213,6 @@ perfPanel.addEventListener('toggle', () => { if (perfPanel.open && !perfData) vo
 $('perf-browser').onclick = () => selectSource('browser')
 $('perf-probe').onclick = () => selectSource('probe')
 $('perf-width').onchange = renderPerformance
+$('perf-revision').onchange = renderPerformance
 $('perf-reload').onclick = loadPerformance
 if (location.hash === '#web-performance') perfPanel.open = true

@@ -47,7 +47,7 @@ test('all ten data screens use only their actual first GETs with matching refres
     'account-import':['/api/account-import/options'],
     operations:['/api/operations/ledger?page=1','/api/operations/audits?page=1'],
     'quota-monitor':['/api/upstreams/quota-summary','/api/upstreams/quota-monitor-usage'],
-    observability:['/api/observability/reports/test'], ranking:['/api/ranking?days=7&excludeInternal=true'], lottery:['/api/lottery'],
+    observability:['/api/observability/reports/test'], ranking:['/api/ranking?days=7&excludeInternal=true'], lottery:['/api/lottery?view=summary'],
   }
   for(const [page,urls] of Object.entries(expected)){
     const {calls,request}=start(page,'?scope=grok&report=test')

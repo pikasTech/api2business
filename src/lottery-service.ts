@@ -232,11 +232,14 @@ export class LotteryService {
     };
   }
 
-  async publicState(): Promise<Record<string, unknown>> {
-    const state = await this.status(true);
+  async publicState(summary = false): Promise<Record<string, unknown>> {
+    // The draw screen only needs current eligibility and public results. A
+    // separate user ranking would read historical rates and all user totals.
+    const state = await this.status(!summary);
+    if (summary) state.eligibleUserCount = (await this.eligibleUsers()).length;
     return {
       ...state,
-      records: this.store.listRecords(this.config.records.publicLimit).map((record) => this.publicRecord(record)),
+      records: (state.records as DrawRecord[]).map((record) => this.publicRecord(record)),
       rankingWindowDays: this.config.ranking.windowDays,
     };
   }

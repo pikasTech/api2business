@@ -90,6 +90,8 @@ test("first view remains authenticated and the refresh only publishes what the d
   expect(await (await request()).json()).toMatchObject({ranking:{v:2}});
   expect([reads,writes]).toEqual([1,1]);
   const perf = "https://demo.test/api/observability/web-performance";
+  expect((await handler(new Request(perf+"?profile=cpu"))).status).toBe(401);
+  expect((await handler(new Request(perf+"?profile=other", {headers:{authorization:"Bearer example"}}))).status).toBe(400);
   const post = (body:object, token="example") => handler(new Request(perf,{method:"POST",
     headers:{authorization:"Bearer "+token},body:JSON.stringify(body)}));
   expect((await handler(new Request(perf))).status).toBe(401);
