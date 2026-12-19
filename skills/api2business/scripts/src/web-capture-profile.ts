@@ -64,3 +64,37 @@ export function lookupProfile(catalog: WebCatalog, name: string) {
     readySelector, settleMs, timeout: profile.commandTimeoutSeconds,
   };
 }
+
+export function rankingScreenshotDays(profile: string, days?: number | null) {
+  if (days == null) return null;
+  if (profile !== "ranking" || ![7, 30].includes(days)) throw new Error("--days 仅支持 --profile ranking --days 7|30");
+  return days;
+}
+
+export function screenshotLabel(name: string, days: number | null, round = 1, element = false) {
+  return name + (days === null ? "" : `-${days}d`) + (round > 1 ? `-r${round}` : "") + (element ? "-element" : "");
+}
+
+export function screenshotFile(label: string, scope: string | null, viewport: string) {
+  const safe = (value: string) => value.replace(/[^a-z0-9._-]+/giu, "-").slice(0, 68);
+  return [label, scope ?? "default", viewport].map(safe).join("-") + ".png";
+}
+
+// Use exactly the same navigation and readiness condition when checking a late result.
+export function captureTarget(catalog: WebCatalog, name: string, input: {
+  scope: string | null; days?: number | null; id?: string | null; account?: string | null;
+}) {
+  const profile = lookupProfile(catalog, name);
+  const { url } = profile;
+  if (input.scope !== null && !["/", "/upstream-scheduling-v2"].includes(url.pathname))
+    throw new Error("--scope 只适用于调度页和首页");
+  if ((input.id || input.account) && url.pathname !== "/observability")
+    throw new Error("--id 或 --account 只适用于巡检页");
+  if (input.id) url.searchParams.set("report", input.id);
+  if (input.account) url.searchParams.set("account", input.account);
+  if (input.scope !== null) url.searchParams.set("scope", input.scope);
+  const days = rankingScreenshotDays(name, input.days);
+  if (days !== null) url.searchParams.set("days", String(days));
+  const readySelector = days === null ? profile.readySelector : `#ranking-trend-chart[data-days="${days}"]`;
+  return { ...profile, days, readySelector };
+}

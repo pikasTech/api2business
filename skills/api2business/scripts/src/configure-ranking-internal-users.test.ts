@@ -1,14 +1,12 @@
 import { expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { basename, join, resolve } from "node:path";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { withTestConfig } from "../../../../src/config-test-fixture";
 import { parse } from "yaml";
 import { configureRankingInternalUsers } from "./configure-ranking-internal-users";
 
 test("ranking internal identities are validated, previewed privately, and confirmed through YAML", () => {
-  mkdirSync(resolve(".state"), { recursive: true });
-  const directory = mkdtempSync(resolve(".state", "ranking-identities-test-"));
-  try {
-    const config = resolve("config", `${basename(directory)}.yaml`);
+  withTestConfig((config, directory) => {
     const identities = join(directory, "identities.json");
     const original = readFileSync("config/api2business.example.yaml", "utf8");
     writeFileSync(config, original);
@@ -27,8 +25,5 @@ test("ranking internal identities are validated, previewed privately, and confir
     expect(parse(readFileSync(config, "utf8")).ranking.relayApiKeyIds).toEqual([11,12]);
     writeFileSync(identities, "[1]");
     expect(() => configureRankingInternalUsers(config, identities, true)).toThrow("non-empty strings");
-  } finally {
-    rmSync(resolve("config", `${basename(directory)}.yaml`), { force: true });
-    rmSync(directory, { recursive: true, force: true });
-  }
+  });
 });

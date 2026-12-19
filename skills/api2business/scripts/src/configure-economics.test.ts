@@ -1,13 +1,11 @@
 import { test, expect } from "bun:test";
-import { mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { withTestConfig } from "../../../../src/config-test-fixture";
 import { configureEconomics } from "./configure-economics";
 
 test("economics previews and validates a minimal edit before applying", () => {
-  const dir = mkdtempSync(join(tmpdir(),"economics-"));
-  const config = join("config",basename(dir)+".yaml");
-  try {
+  withTestConfig((config, dir) => {
     const file = join(dir,"input.json");
     const source = readFileSync("config/api2business.example.yaml","utf8").replace("  balanceUnitCny: 0.25\n","");
     writeFileSync(config,source);
@@ -25,5 +23,5 @@ test("economics previews and validates a minimal edit before applying", () => {
       expect(()=>configureEconomics(config,file,true)).toThrow();
       expect(readFileSync(config,"utf8")).toBe(valid);
     }
-  } finally { rmSync(config,{force:true}); rmSync(dir,{recursive:true,force:true}); }
+  });
 });
