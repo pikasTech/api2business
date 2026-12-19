@@ -80,6 +80,14 @@ async function asset(path, name) {
   check(name + "-cache", /private/iu.test(control) && /immutable/iu.test(control), control);
   return file;
 }
+const rescue = ranking.body.match(/data-rescue="(\/assets\/rescue-[a-f0-9]{16}\.js)"/u)?.[1];
+check("page-preloads", ranking.response.headers.get("link")?.includes('rel=modulepreload')
+  && !ranking.response.headers.get("link").includes("rescue-"), "首响应携带模块预加载提示，常规加载不请求恢复脚本");
+if (rescue) {
+  const script = await asset(rescue, "rescue");
+  check("entry-recovery", script.body.includes("/api/ranking?days=") && !script.body.includes("/api/operations/cash")
+    && !/(?:from|import)\s*["']\.\//u.test(script.body), "用量页可独立恢复，不依赖已失败的模块");
+} else check("entry-recovery", false, "缺少脚本恢复入口");
 let app = null;
 let module = null;
 let moduleRevision = null;
@@ -88,10 +96,24 @@ if (appMatch) {
   check("first-view-timing", app.body.includes("first-view") && app.body.includes("/api/observability/web-performance"),
     "首屏业务数据标记与性能上报入口存在");
   const moduleMatch = page.body.match(/src="\/assets\/(upstream-scheduling-v2-([\w-]+)\.js)"/u);
-  check("independent-page-entries", /src="\/assets\/ranking-[\w-]+\.js"/u.test(ranking.body)
+  // Check actual query builders in their owning entries. Shared transport
+  // can legitimately inspect the path when choosing cache-miss behavior.
+  const operations = await fetchText(baseUrl + "/operations");
+  const rankingPath = ranking.body.match(/src="(\/assets\/ranking-[\w-]+\.js)"/u)?.[1];
+  const ledgerPath = operations.body.match(/src="(\/assets\/operations-[\w-]+\.js)"/u)?.[1];
+  const [usageAsset,ledgerAsset] = await Promise.all([
+    rankingPath && asset(rankingPath,"ranking"),
+    ledgerPath && asset(ledgerPath,"operations"),
+  ]);
+  const ownsUsage = code => code.includes("/api/ranking?days=");
+  const ownsLedger = code => code.includes("/api/operations/cash");
+  check("independent-page-entries", usageAsset && ledgerAsset
+    && ownsUsage(usageAsset.body) && !ownsLedger(usageAsset.body)
+    && ownsLedger(ledgerAsset.body) && !ownsUsage(ledgerAsset.body)
+    && !ownsUsage(app.body) && !ownsLedger(app.body)
     && !ranking.body.includes('href="/assets/upstream-scheduling-v2-')
-    && !app.body.includes("/api/operations/ledger") && !app.body.includes("/api/ranking"),
-    "页面入口相互独立，共用脚本不包含账本或排名查询");
+    && !ranking.body.includes(ledgerPath) && !operations.body.includes(rankingPath),
+    "共用脚本、用户用量与经营入口独立，账本和排名查询只在所属页面出现");
   check("page-module-revision", Boolean(moduleMatch), moduleMatch?.[2] ?? "missing scheduling import");
   if (moduleMatch) {
     moduleRevision = moduleMatch[2];

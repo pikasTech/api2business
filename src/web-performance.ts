@@ -2,7 +2,8 @@
 // exception strings and user/session identities do not belong in telemetry.
 const pages = ["upstream-scheduling-v2", "quota-monitor", "observability", "ranking", "lottery",
   "operations", "web-performance", "oauth-cost", "bugteam-cost", "account-import", "upstreams", "login"];
-const metrics = ["moduleMs", "documentMs", "ttfbMs", "fcpMs", "lcpMs", "cls", "inpMs", "blockingMs",
+const metrics = ["assetRetryMs", "assetRecoveryMs", "styleRetries", "styleErrors", "previousSnapshot",
+  "headerMs", "documentDownloadMs", "cardsBeforeEndMs", "leftMs", "moduleMs", "documentMs", "ttfbMs", "fcpMs", "lcpMs", "cls", "inpMs", "blockingMs",
   "htmlReadMs", "htmlRenderMs", "htmlTimeoutMs", "htmlSkipMs", "htmlErrorMs", "inDocument", "afterDocumentMs",
   "documentTransferBytes", "documentDecodedBytes", "scriptTransferBytes", "scriptDecodedBytes",
   "scriptCount", "lastScriptEndMs", "moduleStartWaitMs",
@@ -56,6 +57,11 @@ WITH views AS MATERIALIZED (
     COUNT(*) FILTER (WHERE cache IN ('hit','persistent','joined'))::int AS hits,
     COUNT(*) FILTER (WHERE metrics ? 'misses')::int AS misses,
     COUNT(*) FILTER (WHERE metrics ? 'readRetries')::int AS "retried",
+    COUNT(*) FILTER (WHERE metrics ? 'assetRetryMs')::int AS "assetRetries",
+    COUNT(*) FILTER (WHERE metrics ? 'assetRecoveryMs')::int AS "assetsRecovered",
+    COUNT(*) FILTER (WHERE metrics ? 'styleRetries')::int AS "styleRetries",
+    COUNT(*) FILTER (WHERE metrics ? 'styleErrors')::int AS "styleErrors",
+    COUNT(*) FILTER (WHERE metrics ? 'previousSnapshot')::int AS "previousSnapshots",
     COUNT(*) FILTER (WHERE metrics ? 'jsErrors')::int AS "scriptErrors",
     COUNT(*) FILTER (WHERE metrics ? 'readTimeouts')::int AS "readTimeouts",
     COUNT(*) FILTER (WHERE metrics ? 'httpErrors')::int AS "httpErrors",
@@ -64,17 +70,20 @@ WITH views AS MATERIALIZED (
     MAX(received_at) AS latest
   FROM views GROUP BY page, viewport, source, revision
 ), samples AS (
-  SELECT page, viewport, source, revision, x.key, COUNT(*)::int AS n,
+  SELECT page, viewport, source, revision, outcome, x.key, COUNT(*)::int AS n,
     percentile_cont(0.5) WITHIN GROUP (ORDER BY x.value::double precision) AS p50,
     percentile_cont(0.95) WITHIN GROUP (ORDER BY x.value::double precision) AS p95
   FROM views CROSS JOIN LATERAL jsonb_each_text(metrics) AS x
-  WHERE outcome='ready' OR x.key='errorMs'
-  GROUP BY page, viewport, source, revision, x.key
+  GROUP BY page, viewport, source, revision, outcome, x.key
 ), measures AS (
   SELECT page, viewport, source, revision,
-    jsonb_object_agg(key, jsonb_build_object('count',n, 'p50',round(p50::numeric,3), 'p95',round(p95::numeric,3))) AS timings
-  FROM samples GROUP BY page, viewport, source, revision
+    jsonb_object_agg(key,stats) FILTER (WHERE outcome='ready' OR key='errorMs') AS timings,
+    jsonb_object_agg(key,stats) FILTER (WHERE outcome='error') AS failures,
+    jsonb_object_agg(key,stats) FILTER (WHERE outcome='left') AS exits
+  FROM (SELECT samples.*, jsonb_build_object('count',n,'p50',round(p50::numeric,3),'p95',round(p95::numeric,3)) AS stats FROM samples) t
+  GROUP BY page, viewport, source, revision
 )
-SELECT counted.*, COALESCE(measures.timings, '{}'::jsonb) AS timings
+SELECT counted.*, COALESCE(measures.timings, '{}'::jsonb) AS timings,
+  COALESCE(measures.failures, '{}'::jsonb) AS "failureTimings", COALESCE(measures.exits, '{}'::jsonb) AS "exitTimings"
 FROM counted LEFT JOIN measures USING (page,viewport,source,revision)
 ORDER BY latest DESC, page, viewport, source, revision`;

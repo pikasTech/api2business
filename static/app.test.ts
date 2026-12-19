@@ -80,3 +80,25 @@ test("account display names preserve provider suffixes", async () => {
   expect(displayAccountName("https://hyueapi.com pro 0.2", "https://hyueapi.com")).toBe("https://hyueapi.com pro");
   expect(displayAccountName("https://foo.test Grok-0.24", "https://foo.test")).toBe("https://foo.test Grok-0.24");
 });
+
+test("keyboard tab focus wraps, skips disabled platforms and never commits a choice on arrows",async()=>{
+  const app = await read("./app.js");
+  const source = app.slice(app.indexOf("function moveTabFocus("),app.indexOf("async function shell()"));
+  const move = new Function(source + "return moveTabFocus")();
+  let selected=0, focus=0;
+  const list = {querySelectorAll:(q:string)=>tabs.filter(tab=>!tab.disabled || !q.includes(':not(:disabled)'))};
+  const tabs: any[] = [0,1,2].map(n=>({disabled:n===1, closest:(s:string)=>s.includes("tablist") ? list : tabs[n],
+    setAttribute:()=>{},focus:()=>{focus=n},click:()=>{selected=n}}));
+  let prevented=0;
+  const key=(value:string)=>move({target:tabs[focus],key:value,preventDefault:()=>{prevented++}});
+  key('ArrowLeft');expect(focus).toBe(2);
+  key('ArrowRight');expect(focus).toBe(0);
+  key('End');expect(focus).toBe(2);
+  key('Home');expect(focus).toBe(0);
+  key('ArrowRight');expect(focus).toBe(2);
+  key('Enter');key(' ');
+  expect(prevented).toBe(5);
+  expect(selected).toBe(0);
+  tabs[focus].click();
+  expect(selected).toBe(2);
+});

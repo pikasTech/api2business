@@ -63,3 +63,28 @@ test("home document uses a matching enabled authenticated scope and renders stal
   snapshot.data.status="unavailable";
   expect((await get("codex"))?.html).toBeUndefined();
 });
+
+test("refreshing and stale scores require a complete, dated and populated snapshot with a real score",async()=>{
+  const snapshot = sample();
+  const cache = { ...snapshot.cache, state:"hit", complete:true };
+  const clean = snapshot.data;
+  const value = { ...snapshot,cache,data:{...clean,status:"refreshing"} };
+  const read = schedulingDocument(template,"https://demo.test","sid",async ()=>
+    Response.json(schedulingDashboard(value as never, directory as never)));
+  const html = async () => (await read(new URLSearchParams(), "sid=demo"))?.html;
+  expect(await html()).toContain("评分更新中");
+  expect(await html()).toContain("显示上次完整快照");
+  expect(await html()).not.toContain("缓存有效");
+  value.data.status="stale";
+  expect(await html()).toContain("评分已过期");
+  value.data.status="unavailable";
+  expect(await html()).toBeUndefined();
+  value.data.status="refreshing";
+  cache.complete=false;
+  expect(await html()).toBeUndefined();
+  cache.complete=true;
+  for (const change of [{accounts:[]},{refreshedAt:"invalid"},{poolQuality:{...clean.poolQuality,score:null}}]) {
+    Object.assign(value.data,clean,{status:"refreshing"},change);
+    expect(await html()).toBeUndefined();
+  }
+});

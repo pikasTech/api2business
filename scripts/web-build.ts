@@ -8,14 +8,21 @@ import { navigation } from '../static/navigation.js'
 // Every HTML page is a real entry. Strip old source-only revision suffixes so
 // imports from HTML and JS share one module identity and one set of listeners.
 const root = resolve('static')
-const firstRead = new Bun.Transpiler({ loader: 'js', target: 'browser', minifyWhitespace: true })
-  .transformSync(readFileSync(resolve(root, 'first-request.js'), 'utf8'))
-const summaryBuild = await Bun.build({
-  entrypoints: [resolve(root, 'early-ranking.js')],
-  target: 'browser', format: 'iife', minify: true,
-})
-if (!summaryBuild.success) throw new AggregateError(summaryBuild.logs, 'Failed to build early usage summary')
-const summary = await summaryBuild.outputs[0].text()
+async function bundle(entry:string, format: 'esm' | 'iife' = 'iife') {
+  const result = await Bun.build({
+    entrypoints: [resolve(root, entry)], target: 'browser', format, minify: true, splitting: false,
+  })
+  if (!result.success || result.outputs.length !== 1) throw new AggregateError(result.logs, 'Failed to build ' + entry)
+  const code = await result.outputs[0].text()
+  if (format === 'iife' && /<\/script/iu.test(code)) throw new Error('Invalid inline script ' + entry)
+  return code.trimEnd()
+}
+const recovery = await bundle('asset-recovery.js')
+const firstRead = await bundle('first-request.js')
+const handoff = await bundle('first-handoff.js')
+const summary = await bundle('early-ranking.js')
+const mark = await bundle('first-mark.js')
+const rescueAssets = new Map<string,string>()
 const entries = readdirSync(root).filter(name => name.endsWith('.html')).map(name => resolve(root, name))
 await build({
   configFile: false,
@@ -41,13 +48,16 @@ await build({
       order: 'post',
       handler(html) {
         const page = /<body[^>]* data-page="([a-z0-9-]+)"/u.exec(html)?.[1]
-        if (!page || page === 'login') return
-        // Preserve the character set and the initial mobile viewport ahead of the first read.
-        const header = html.replace(/<meta name="viewport"[^>]+>/iu,
-          meta => meta + '<script data-page="' + page + '">' + firstRead + '</script>')
+        if (!page) return
+        const hasDocument = page === 'upstream-scheduling-v2' || page === 'ranking'
+        const boot = '<script>' + recovery + '</script>'
+          + (hasDocument ? '<script data-page="' + page + '">' + handoff + '</script>' : '')
+          + (page === 'login' ? '' : '<script data-cold="1" data-page="' + page + '">' + firstRead + '</script>')
+        const header = html.replace(/<meta name="viewport"[^>]+>/iu, meta => meta + boot)
           .replace('<div data-shell></div>', () => '<div data-shell>' + navigation(page) + '</div>')
         if (page !== 'ranking') return header
-        return header.replace('<section class="ranking-trend"', tag => '<script>' + summary + '</script>' + tag)
+        return header.replace('<section class="ranking-trend"', tag =>
+          '<script>' + mark + '</script><script data-cold="1">' + summary + '</script>' + tag)
       },
     },
   }],
@@ -83,11 +93,27 @@ const beasties = new Beasties({
 // deterministic revision across all documents, including preloaded modules.
 const pages = readdirSync(dist).filter(name => name !== 'index.html' && name.endsWith('.html')).sort()
 const buildHash = createHash('sha256')
-for (const name of pages) buildHash.update(name).update(readFileSync(resolve(dist, name)))
+for (const name of pages) {
+  // A rescue entry contains no imports from the primary module graph and
+  // is never preloaded. A failed graph cannot poison its browser cache key.
+  const source = readFileSync(resolve(root,name),'utf8')
+  const entry = /<script src="\/([\w-]+\.js)(?:\?[^"]*)?"[^>]*type="module"/u.exec(source)?.[1]
+  if (!entry) throw new Error('Missing browser entry ' + name)
+  const code = await bundle(entry, 'esm')
+  const digest = createHash('sha256').update(code).digest('hex').slice(0,16)
+  const path = 'assets/rescue-' + digest + '.js'
+  writeFileSync(resolve(dist,path),code)
+  rescueAssets.set(name, '/' + path)
+  buildHash.update(name).update(readFileSync(resolve(dist, name))).update(digest)
+}
 const version = buildHash.digest('hex').slice(0,8)
 for (const name of pages) {
   const file = resolve(dist, name)
   const html = await beasties.process(readFileSync(file, 'utf8'))
   if (!html.includes('<style') || !html.includes('rel="preload"')) throw new Error('Missing critical styles: ' + name)
-  writeFileSync(file, html.replace('<body data-page=', '<body data-build="' + version + '" data-page='))
+  const output = html.replace('<body data-page=', '<body data-build="' + version + '" data-page=')
+    .replace('<script type="module" crossorigin src=', '<script type="module" data-rescue="' + rescueAssets.get(name) + '" crossorigin src=')
+    .replace('<link rel="preload" crossorigin href=', '<link rel="preload" fetchpriority="low" crossorigin href=')
+  if (!output.includes('data-rescue="/assets/rescue-')) throw new Error('Missing recovery module ' + name)
+  writeFileSync(file, output)
 }

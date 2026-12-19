@@ -5,7 +5,7 @@ import { join, resolve } from "node:path";
 import { loadConfig } from "./src/config";
 import { schedulingDocument } from "./src/scheduling-document";
 import { rankingDocument } from "./src/ranking-document";
-import { createGzip } from "node:zlib";
+import { constants, createGzip } from "node:zlib";
 
 const configPath = process.env.API2BUSINESS_CONFIG_PATH;
 const runtimeId = process.env.API2BUSINESS_RUNTIME_ID;
@@ -109,6 +109,15 @@ const builtPages: Plugin = {
       readFileSync(join(dist, "upstream-scheduling-v2.html"), "utf8"), target.webApiBaseUrl, config.webAuth.cookieName,
     ) : null;
     const assets = new Set(readdirSync(join(dist, "assets")).map(name => "/assets/" + name));
+    // Advertise the same modules as the document, before the browser
+    // receives or parses the inline critical styles and the JSON payload.
+    const hints = new Map<string,string>();
+    for (const page of pages) {
+      const file = readFileSync(join(dist,page + ".html"),"utf8");
+      const links = Array.from(file.matchAll(/<(?:script type="module"|link rel="modulepreload")[^>]*? (?:src|href)="(\/assets\/[\w-]+\.js)"/gu),
+        match => match[1]!).filter(path => assets.has(path));
+      if (links.length) hints.set(page, Array.from(new Set(links), path => "<" + path + ">; rel=modulepreload; crossorigin").join(", "));
+    }
     server.middlewares.use((request, response, next) => {
       const url = request.url ?? "/";
       const path = url.split("?", 1)[0];
@@ -120,6 +129,8 @@ const builtPages: Plugin = {
         // normalises its address after validating the selected platform.
         const page = path === "/" ? "/upstream-scheduling-v2" : path;
         if (pages.has(page)) request.url = page + ".html" + url.slice(path.length);
+        const preload = hints.get(page);
+        if (preload && request.method === "GET") response.setHeader("Link",preload);
         const fill = page === "/ranking" ? filledRanking : page === "/upstream-scheduling-v2" ? filledDashboard : null;
         if (fill && request.method === "GET" && request.headers?.cookie) {
           const params = new URLSearchParams(url.slice(path.length));
@@ -135,7 +146,15 @@ const builtPages: Plugin = {
             const encoder = createGzip({ level: 4 });
             encoder.on("error", err => response.destroy(err));
             encoder.pipe(response);
-            encoder.end(result.html);
+            // Release the visible part first. Reuse the same compression
+            // dictionary for the rest and never split inside a user value.
+            const marker = page === "/ranking" ? '<section class="ranking-trend"' : '<section class="probe-cache-overview"';
+            const split = result.html.indexOf(marker);
+            if (split <= 0) return encoder.end(result.html);
+            response.setHeader("X-Accel-Buffering","no");
+            encoder.write(result.html.slice(0,split));
+            encoder.flush(constants.Z_SYNC_FLUSH);
+            encoder.end(result.html.slice(split));
           }).catch(next);
           return;
         }

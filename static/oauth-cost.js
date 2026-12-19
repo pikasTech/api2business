@@ -510,6 +510,7 @@ async function oauthCostPage() {
         const active = candidate.getAttribute('data-oauth-profile') === oauthProfile
         candidate.classList.toggle('is-active', active)
         candidate.setAttribute('aria-selected', String(active))
+        candidate.setAttribute('tabindex', active ? '0' : '-1')
       })
       await loadOauthCost({ refresh: true })
     })

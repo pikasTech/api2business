@@ -35,7 +35,9 @@ test('resolved preview keeps page cache policy separate from hash assets and API
     mkdirSync(join(temp, 'dist/assets'), {recursive:true})
     writeFileSync(join(temp, 'dist/assets/app-hash.js'), '')
     const template = readFileSync(new URL('../static/ranking.html',import.meta.url), 'utf8')
-      .replace('</head>', '<script data-page="ranking"></script></head>')
+      .replace('</head>', '<script data-page="ranking"></script><script data-cold="1">coldOnly()</script>' +
+        '<script type="module" data-rescue="/assets/spare.js" src="/assets/app-hash.js"></script>' +
+        '<link rel="modulepreload" href="/assets/missing.js"></head>')
     writeFileSync(join(temp, 'dist/ranking.html'), template)
     writeFileSync(join(temp, 'dist/upstream-scheduling-v2.html'), 'dashboard')
     const plugin = resolved.plugins.find(p => p.name === 'api2business-built-pages')
@@ -79,6 +81,10 @@ test('resolved preview keeps page cache policy separate from hash assets and API
     expect(filled.headers.get('vary')).toBe('Cookie, Accept-Encoding')
     expect(filled.headers.get('content-encoding')).toBe('gzip')
     expect(filled.headers.get('server-timing')).toContain('html_render')
+    expect(filled.headers.get('link')).toBe('</assets/app-hash.js>; rel=modulepreload; crossorigin')
+    expect(guest.headers.get('link')).toEqual(filled.headers.get('link'))
+    expect(filled.headers.get('x-accel-buffering')).toBe('no')
+    expect(filled.body).not.toContain('coldOnly()')
     expect(filled.body).toContain('elementtiming="usage-total">17</strong>')
     expect(plain.headers.has('content-encoding')).toBeFalse()
     expect(plain.body).toEqual(filled.body)

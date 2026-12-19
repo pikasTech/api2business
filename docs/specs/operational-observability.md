@@ -109,11 +109,19 @@
   巡检主报告与探活成本分开记录，后者成功与失败各保留时间。
   探活成本的应用处理、经营库、用量查询和排队单独报告，不计入主报告耗时。
 - 接口失败、提前离开单列，后台加载不计入前台耗时。
+  失败的分段耗时见 `failureTimings`，提前离开见 `exitTimings`，不计入成功分位。
+  入口模块未就绪也会尝试上报，断网时可能无法送达。登录页仍只在成功登录后上报。
   P50、P95 按实际收到的每项有效值分别汇总。无交互或浏览器不支持时对应项留空。
   FCP、LCP、CLS 和 INP 采用 [web-vitals](https://github.com/GoogleChrome/web-vitals) 的浏览器定义。
 - 按 [Resource Timing](https://www.w3.org/TR/resource-timing/) 拆分文档、请求等待和下载。
   文档与首批脚本分别记录传输和解压后字节数。主模块开始前已接收的同源构建脚本按路径去重，
   已包含浏览器缓存命中。另记最后一个脚本收到与主模块开始执行的间隔。
+  `headerMs` 自导航算到文档首字节，`ttfbMs` 仅从请求发出起算。
+  `documentDownloadMs` 记录文档下载，`cardsBeforeEndMs` 记录用量数字写入比收齐文档早多久。
+  入口模块或依赖未能加载时仅尝试一次同一页面的独立脚本，正常访问不下载它。
+  不重新导航，不重放已提交操作。完整样式中断也只重读一次。
+  面板分别记录脚本恢复尝试、恢复成功、样式重试和最终失败。
+  调度页另计使用上次快照的次数，显示条件见[上游与调度](../../skills/api2business/references/upstream-scheduling.md)。
   首屏请求以最早启动和最后完成为边界，服务端耗时取最后完成请求的
   [Server-Timing](https://www.w3.org/TR/server-timing/)。
   `apiDispatchMs` 记录浏览器启动读取到实际发出请求的等待。
