@@ -434,8 +434,11 @@ export class OperationsStore {
   }
 
   async setApiCache(key: string, status: number, headers: Record<string, string>, body: string) {
-    return await this.withConnectionRecovery(async () => {
-      const [row] = await this.sql`
+    // Never pipeline a cache UPSERT with dashboard reads. This pool already
+    // serializes transaction-only work. An acknowledgement is valid only
+    // after COMMIT, and losing it must not replay over a later refresh.
+    return await this.pools.get("mutations").begin(async tx => {
+      const [row] = await tx`
         INSERT INTO api2business_api_cache (cache_key, status, headers, body, cached_at)
         VALUES (${key}, ${status}, ${JSON.stringify(headers)}::text::jsonb, ${body}, now())
         ON CONFLICT (cache_key) DO UPDATE SET
