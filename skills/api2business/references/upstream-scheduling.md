@@ -1344,6 +1344,13 @@ bun skills/api2business/scripts/api2business-cli.ts accounts idle-probe review \
   `reads status` 的 `operationsDatabase.reads` 按池展示受控查询的在途数、峰值、
   结束数、失败数、最老在途时长和已结束最大耗时。耗时含驱动等候，每次重试单计。
   计数从 API 启动时开始，不含业务写入。读取这些统计不会在数据库中新增查询。
+- 主池有业务在途且短健康检查超时时，用历史池异步读取一次数据库活动汇总。
+  同时最多一次采样，不增加连接、轮询或连接回收。失败只记录固定错误类别。
+  `reads status` 的 `operationsDatabase.lastPressure` 和
+  `operations-database-pressure` 日志记录本实例的在途数、连接代次与采样耗时。
+  `counts` 汇总同库同角色同应用名的全部主池，含空闲、事务空闲、执行、等锁、
+  等 I/O、客户端读写等待和其他活动数量，不读取语句、地址或用户参数。
+  采样期间换池或等待较久时，结合 `sameGeneration` 和耗时判断，单次快照不能定因。
 - 升级驱动时，在隔离 PostgreSQL 并发执行费率读、失败的批量写和普通观测写入。
   复查数据库实际留存行数、锁连接和旧进程号。测试见
   [并发事务](../../../src/operations-pools.test.ts)和[连接恢复](../../../src/operations-store-recovery.test.ts)。

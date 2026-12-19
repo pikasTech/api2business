@@ -4,6 +4,7 @@ import { readRateChanges, saveRateDays } from "./observed-rates";
 import { webPerformanceSql, type WebSample, type WebSource } from "./web-performance";
 import { recordPhase } from "./request-timing";
 import type { SQL } from "bun";
+import { OperationsPressure, pressureQuery } from "./operations-pressure";
 import { OperationsPools, type OperationsSqlFactory, type ReadPool, type RecoverablePool } from "./operations-pools";
 import { isRecoverableDatabaseConnectionError } from "./database-connection";
 import { usageBalanceSourceAt } from "./upstream-wallet";
@@ -50,6 +51,7 @@ export class OperationsStore {
   private readonly priorityOptimizationQueueSql: SQL;
   private readTimeouts = 0;
   private activeOperations = 0;
+  private readonly pressure = new OperationsPressure();
 
   constructor(
     databaseUrl: string,
@@ -446,7 +448,7 @@ export class OperationsStore {
   }
 
   connectionStatus() {
-    return { ...this.pools.status(), readTimeouts: this.readTimeouts, readTimeoutMs: this.readTimeoutMs };
+    return { ...this.pools.status(), lastPressure: this.pressure.last, readTimeouts: this.readTimeouts, readTimeoutMs: this.readTimeoutMs };
   }
 
   async readWithConnectionRecovery<T>(operation: () => Promise<T>): Promise<T> {
@@ -525,7 +527,11 @@ export class OperationsStore {
     const recover = async (error: unknown, generation: number) => {
       const timeout = error instanceof Error && error.name === "operations_read_timeout";
       if (!timeout && !isRecoverableDatabaseConnectionError(error)) throw error;
-      if (shortProbe && timeout && this.activeOperations > 0) return;
+      if (shortProbe && timeout && this.activeOperations > 0) {
+        void this.pressure.capture(this.pools, () =>
+          this.readDeadline(pressureQuery(this.pools.get("history")), this.readTimeoutMs, "history"));
+        return;
+      }
       await this.pools.recycle(role, generation, this.readTimeouts);
     };
     const observedGeneration = this.pools.generation[role];

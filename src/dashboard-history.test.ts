@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { pressureQuery } from "./operations-pressure";
 import { OperationsStore } from "./operations-store";
 import { poolQualityHistory } from "./pool-quality-monitor";
 
@@ -60,4 +61,34 @@ isolated("wallet and priority reads blocked in the history pool cannot delay led
     expect(store.connectionStatus().reads.history).toMatchObject({active:0,finished:2,failures:0});
     expect(store.connectionStatus().connectionRecycles).toBe(0);
   } finally { await store.close(); }
+}, 45000);
+
+isolated("pressure sample sees a blocked main statement through the independent history connection", async () => {
+  for (const prepare of [false, true]) {
+    const store = storeForTest(prepare);
+    const pools = store["pools"];
+    const held = await pools.get("priority").reserve();
+    try {
+      await held`SELECT pg_advisory_lock(272903)`;
+      const reading = store["readQuery"](() => store["sql"]`SELECT pg_advisory_xact_lock(272903)`);
+      try {
+        for (let i=0; i<50; i++) {
+          const [current] = await pressureQuery(pools.get("history"));
+          if (current.waitingLock) break;
+          await Bun.sleep(10);
+        }
+        await store["pressure"].capture(pools, async () => await pressureQuery(pools.get("history")));
+        expect(store.connectionStatus().lastPressure).toMatchObject({
+          ok:true, sameGeneration:true, main:{active:1}, counts:{waitingLock:1,writingClient:0},
+        });
+      } finally {
+        await held`SELECT pg_advisory_unlock(272903)`;
+        await reading;
+      }
+      const [after] = await pressureQuery(pools.get("history"));
+      expect(after.waitingLock).toBe(0);
+      expect(after.idle).toBeGreaterThan(0);
+      expect(store.connectionStatus().connectionRecycles).toBe(0);
+    } finally { held.release(); await store.close(); }
+  }
 }, 45000);
