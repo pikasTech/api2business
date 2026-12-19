@@ -6,6 +6,14 @@
   const viewport = innerWidth <= 600 ? 'mobile' : innerWidth <= 1120 ? 'compact' : 'desktop'
   const metrics = /** @type {Record<string,number>} */ ({})
   globalThis.__a2bAssets = metrics
+  // The stylesheet preload can finish after the entry script. Only mark
+  // availability of our own build, not arbitrary resources or link targets.
+  addEventListener('load', event => {
+    const node = /** @type {HTMLElement} */ (event.target)
+    if (node?.tagName === 'LINK' && /^\/assets\/[\w-]+\.css(?:\?retry=1)?$/u.test(node.getAttribute('href') ?? '')) {
+      metrics.styleReadyMs ??= performance.now()
+    }
+  }, true)
   // These forms submit JSON through the page, never query parameters. If a
   // user presses Enter before the module arrives, retain the text in place.
   document.addEventListener('submit', event => {

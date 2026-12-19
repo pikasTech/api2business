@@ -174,3 +174,61 @@ test('wide table controls only show for scrollable columns, settle once per fram
   update()
   expect(wrap.scrollLeft).toBe(0)
 })
+
+test("group details keep unrelated ids and names separate, escaped and accessible", async () => {
+  const values = await read("./upstream-values.js");
+  const format = await read("./format.js");
+  const markup = new Function(
+    format.slice(format.indexOf("const entities"),format.indexOf("// Missing samples")).replace("export ", "") +
+    values.slice(values.indexOf("export function upstreamGroupMarkup"),values.indexOf("export function upstreamOperationId")).replace("export ", "") +
+    "\nreturn upstreamGroupMarkup")();
+  expect(markup({})).toBe("<span>未分组</span>");
+  const ids = markup({groupIds:[4,8]});
+  expect(ids).toContain("2 个分组");
+  expect(ids).toContain("#4、<wbr>#8");
+  expect(ids).not.toContain("<details>");
+  const label = "长分组".repeat(12);
+  const both = markup({groupIds:[7,9,12],groupNames:[label, "<script>alert(1)</script>"]});
+  expect(both).toContain("<details><summary>3 个分组");
+  expect(both).toContain("#12</small></summary><ul><li>" + label + "</li>");
+  expect(both).toContain("&lt;script&gt;");
+  expect(both).not.toContain("<script>");
+  expect(markup({groupNames:["独立分组"]})).toContain("1 个分组</summary>");
+});
+
+test("supplier navigation and group disclosure never open the account editor", async () => {
+  const source = await read("./upstreams.js");
+  const bind = new Function("$", "lastUpstreamRows", "openEdit",
+    source.slice(source.indexOf("  $('#upstream-body').addEventListener('click'"),
+      source.indexOf("  $('#upstream-create').addEventListener('click'")));
+  const edited: unknown[] = [];
+  let click: Function | undefined;
+  const row = {id: 42, name: "target"};
+  bind(() => ({addEventListener: (key:string,handler:Function) => {
+    expect(key).toBe("click"); click = handler;
+  }}), [{id: 20},row], (item:unknown) => edited.push(item));
+  const select = (kind:string, id = "42") => click!({target:{ closest: (query:string) =>
+    query === ".upstream-row" ? {dataset:{id}} : query.split(", ").includes(kind) }});
+  select("details"); select("a"); select("button","19");
+  expect(edited).toHaveLength(0);
+  select("button"); select("td");
+  expect(edited).toEqual([row,row]);
+});
+
+test("late wallet data updates only the matching numeric cells without replacing an open group or newer result", async () => {
+  const src = await read("./upstreams.js")
+  const seen: string[] = []
+  const usage = new Map<number,any>()
+  const el = (id:number) => ({dataset:{id},querySelector:(key:string)=>({
+    set outerHTML(html:string) { seen.push(id + key + html) },
+  })})
+  const bind = new Function("$","lastUpstreamRows","upstreamUsageById","usageCells",
+    src.slice(src.indexOf("  function updateUsage(results)"),src.indexOf("  const render = (data)")) +
+    "\nreturn updateUsage")
+  const update = bind(()=>({querySelectorAll:()=>[el(5),el(8)]}),[{id:5},{id:8}],usage,
+    (_:unknown, item:any)=>({rate:"-",balance:item.balance,tokens:"-",amount:"-"}))
+  update([{accountId:8,queriedAt:"2026-12-19T10:00:00Z",balance:"42"},{accountId:9,balance:"elsewhere"}])
+  update([{accountId:8,queriedAt:"2026-12-19T09:00:00Z",balance:"35"}])
+  expect(seen).toEqual(["8.upstream-rate-","8.upstream-balance42","8.upstream-tokens-","8.upstream-amount-"])
+  expect(usage.get(8).balance).toBe("42")
+})

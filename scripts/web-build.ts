@@ -26,8 +26,9 @@ const recovery = await bundle('asset-recovery.js')
 const firstRead = await bundle('first-request.js')
 const handoff = await bundle('first-handoff.js')
 const summary = await bundle('early-ranking.js')
+const panel = await bundle('early-observability.js')
 const mark = await bundle('first-mark.js')
-const rescueAssets = new Map<string,string>()
+const documents = new Map<string,string>()
 const entries = readdirSync(root).filter(name => name.endsWith('.html')).map(name => resolve(root, name))
 await build({
   configFile: false,
@@ -60,6 +61,11 @@ await build({
           + (page === 'login' ? '' : '<script data-cold="1" data-page="' + page + '">' + firstRead + '</script>')
         const header = html.replace(/<meta name="viewport"[^>]+>/iu, meta => meta + boot)
           .replace('<div data-shell></div>', () => '<div data-shell>' + navigation(page) + '</div>')
+        if (page === 'observability') {
+          const anchor = '<div class="perf-controls">'
+          if (!header.includes(anchor)) throw new Error('Missing performance controls')
+          return header.replace(anchor, () => '<script>' + panel + '</script>' + anchor)
+        }
         const preview = previews.get(page)
         if (preview) {
           if (!header.includes('</main>')) throw new Error('Missing card anchor for ' + page)
@@ -93,12 +99,20 @@ await build({
 // Extract only styles matching each page. Retain the immutable, full stylesheet
 // for dynamic components and later navigation, without blocking first paint.
 const dist = resolve(root, 'dist')
-const beasties = new Beasties({
+// Reserve the geometry of dynamic rows that can arrive before the full CSS.
+const rowStyles = new Map([
+  ['upstreams.html', /\.upstream-(?:id-cell|groups|row|table|balance|cost-cell|url-link|status)/],
+  ['ranking.html', /\.ranking-(?:user|rank|number|recharge|table)/],
+  ['observability.html', /\.perf-row/],
+])
+const criticalStyles = (name: string, html: string) => new Beasties({
   path: dist, publicPath: '/', remote: false, fonts: false, preload: 'swap',
   mergeStylesheets: false, reduceInlineStyles: false, pruneSource: false,
-  allowRules: [/\.usd-/, /\.profit-(?:positive|negative)/, /\.is-active/],
+  allowRules: [/\.usd-/, /\.profit-(?:positive|negative)/, /\.is-active/,
+    ...(html.includes('table-wrap') ? [/\.table-scroll/] : []),
+    ...(rowStyles.has(name) ? [rowStyles.get(name)!] : [])],
   logLevel: 'warn',
-})
+}).process(html)
 // The JS entry alone misses HTML-only or inline stylesheet changes. Use one
 // deterministic revision across all documents, including preloaded modules.
 const pages = readdirSync(dist).filter(name => name !== 'index.html' && name.endsWith('.html')).sort()
@@ -113,20 +127,19 @@ for (const name of pages) {
   const digest = createHash('sha256').update(code).digest('hex').slice(0,16)
   const path = 'assets/rescue-' + digest + '.js'
   writeFileSync(resolve(dist,path),code)
-  rescueAssets.set(name, '/' + path)
-  buildHash.update(name).update(readFileSync(resolve(dist, name))).update(digest)
-}
-const version = buildHash.digest('hex').slice(0,8)
-for (const name of pages) {
-  const file = resolve(dist, name)
-  const html = await beasties.process(readFileSync(file, 'utf8'))
+  const html = await criticalStyles(name, readFileSync(resolve(dist, name), 'utf8'))
   if (!html.includes('<style') || !html.includes('rel="preload"')) throw new Error('Missing critical styles: ' + name)
-  const output = html.replace('<body data-page=', '<body data-build="' + version + '" data-page=')
-    .replace('<script type="module" crossorigin src=', '<script type="module" data-rescue="' + rescueAssets.get(name) + '" fetchpriority="high" crossorigin src=')
+  const output = html
+    .replace('<script type="module" crossorigin src=', '<script type="module" data-rescue="/' + path + '" fetchpriority="high" crossorigin src=')
     .replaceAll('<link rel="modulepreload" crossorigin href=', '<link rel="modulepreload" fetchpriority="high" crossorigin href=')
     .replace('<link rel="preload" crossorigin href=', '<link rel="preload" fetchpriority="low" crossorigin href=')
   if (!output.includes('data-rescue="/assets/rescue-')) throw new Error('Missing recovery module ' + name)
-  writeFileSync(file, output)
+  buildHash.update(name).update(output)
+  documents.set(name, output)
+}
+const version = buildHash.digest('hex').slice(0,8)
+for (const [name, html] of documents) {
+  writeFileSync(resolve(dist,name), html.replace('<body data-page=', '<body data-build="' + version + '" data-page='))
 }
 
 

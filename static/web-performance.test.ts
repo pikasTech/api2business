@@ -503,3 +503,38 @@ test('endpoint details reuse the selected report and keep historical groups, cov
   expect(app.httpEvidence({})).toContain('没有分接口耗时数据')
   expect(app.httpEvidence({})).toContain('观测缺口 未知')
 })
+
+test('layout attribution handles removed nodes and later significant shifts without sending DOM details',async()=>{
+  const metrics: Record<string,number> = {}
+  let supplements = 0
+  const metricsFor = runInNewContext(rum.slice(rum.indexOf('function shiftRegion'),rum.indexOf('// The vital observers'))+'\nmetricsFor',
+    { metrics, firstSent:true, ended:false, queueMicrotask, safe:(fn:Function)=>fn, publish:()=>supplements++ })
+  const movement = (startTime:number,value:number,key:string) => ({startTime,value,
+    sources:[{node:null},{node:{}},{node:{parentElement:{textContent:'private',closest:(selector:string)=>selector.includes(key)}}}]})
+  const minor = movement(125,0.008,'table')
+  const visual = movement(980,0.173,'.usage-profit')
+  const ignored = {...movement(911,0.44,'button'),hadRecentInput:true}
+  metricsFor({value:0.008,entries:[minor]},'cls')
+  await Promise.resolve()
+  expect(metrics.shiftTable).toBe(1)
+  expect(metrics.largeShiftMs).toBeUndefined()
+  metricsFor({value:0.208,entries:[minor,ignored,visual,movement(1200,0.027,'svg')]},'cls')
+  await Promise.resolve()
+  metricsFor({value:0.212,entries:[movement(2000,0.212,'header')]},'cls')
+  await Promise.resolve()
+  expect(metrics).toEqual({shiftStartMs:125,shiftTable:1,cls:0.212,largeShiftMs:980,largeShiftValue:0.173,largeShiftCards:1})
+  expect(supplements).toBe(2)
+})
+
+test('direct performance view opens before layout without touching the regular report or starting a second read',async()=>{
+  const early = await Bun.file(new URL('early-observability.js',import.meta.url)).text()
+  for (const direct of [false,true]) {
+    const panel = {open:false,setAttribute(name:string){if (name==='open') this.open = true}}
+    const title = {textContent:'巡检与 SLO'}
+    const doc = { title:'report', querySelector:(key:string)=>key==='main h1'?title:{},
+      getElementById:(key:string)=>key==='web-performance'?panel:{} }
+    runInNewContext(early,{document:doc,__a2bPerformanceOnly:direct})
+    expect(panel.open).toBe(direct)
+    expect(title.textContent).toBe(direct?'网页首屏性能':'巡检与 SLO')
+  }
+})

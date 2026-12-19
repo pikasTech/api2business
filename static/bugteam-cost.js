@@ -105,6 +105,13 @@ function drawChart(selector, points, options) {
   renderHistoryChart(svg, points, options)
 }
 
+function supplyNotice(title, note) {
+  const block = $('#bugteam-availability')
+  block.hidden = !title
+  block.querySelector('h2').textContent = title
+  block.querySelector('p').textContent = note
+}
+
 function render(data) {
   const latest = data.latest
   const points = data.history ?? []
@@ -130,8 +137,11 @@ function render(data) {
     }
     state.dataset.state = data.lastError ? 'unavailable' : 'stale'
     state.textContent = data.lastError ? '采样失败' : '等待样本'
-    $('#bugteam-sample-state').textContent = data.lastError ? reason + '，库存和价格暂不可用' : '尚无成功采样'
+    $('#bugteam-sample-state').textContent = data.lastError ? reason : '尚无成功采样'
+    const when = data.lastError?.sampledAt ? '最近尝试 ' + time(data.lastError.sampledAt) + '。' : ''
+    supplyNotice('库存和报价暂不可用', when + windowText + '没有成功样本。可以先填写参数，确认库存后再购买。')
   } else {
+    supplyNotice('', '')
     const empty = latest.status === 'empty'
     state.dataset.state = data.lastError ? 'stale' : 'ready'
     state.textContent = data.lastError ? '沿用最近样本' : (empty ? '库存为空' : '实时')
@@ -184,9 +194,13 @@ function render(data) {
 async function loadPurchaseOptions() {
   const options = await requestJson('/api/bugteam/purchase/options')
   purchaseOptions = options
-  $('#bugteam-purchase-priority').value = options.defaults.priority
-  $('#bugteam-purchase-capacity').value = options.defaults.capacity
-  $('#bugteam-purchase-rate-multiplier').value = options.defaults.rateMultiplier
+  const priority = $('#bugteam-purchase-priority')
+  if (!priority.value) priority.value = options.defaults.priority
+  priority.placeholder = ''
+  for (const [id, value] of [['capacity', options.defaults.capacity], ['rate-multiplier', options.defaults.rateMultiplier]]) {
+    const input = $('#bugteam-purchase-' + id)
+    if (input.value === input.defaultValue) input.value = value
+  }
   $('#bugteam-purchase-groups').innerHTML = options.groups.map((group) => `<label><input type="checkbox" value="${group.id}" ${options.defaults.groupIds.includes(group.id) ? 'checked' : ''}/><span>${escapeHtml(group.name)} <b>#${group.id}</b></span></label>`).join('')
   updatePurchaseQuote()
 }
@@ -253,7 +267,7 @@ async function load() {
   const button = $('#bugteam-refresh')
   button.classList.add('is-loading')
   button.disabled = true
-  $('#bugteam-state').textContent = '正在读取 ' + selectedHours + ' 小时数据…'
+  $('#bugteam-state').textContent = '读取中'
   $('#bugteam-state').dataset.state = 'refreshing'
   try {
     const data = await requestSummary()
@@ -267,6 +281,7 @@ async function load() {
     $('#bugteam-state').dataset.state = 'unavailable'
     $('#bugteam-state').textContent = '不可用'
     $('#bugteam-error').hidden = true
+    if (!document.body.dataset.hours) supplyNotice('未能读取库存与报价', '可点击刷新重新读取，无需再次填写参数。')
     $('#bugteam-sample-state').textContent = error instanceof Error ? error.message : String(error)
   } finally {
     if (generation === loadGeneration) {
@@ -297,6 +312,7 @@ async function preparePurchase() {
     await loadPurchaseOptions()
     $('#bugteam-purchase-summary').textContent = '等待提交购买作业'
   } catch (error) {
+    $('#bugteam-purchase-priority').placeholder = '未读取'
     $('#bugteam-purchase-summary').textContent = '购买设置加载失败：' + error.message
     retry.hidden = false
   }

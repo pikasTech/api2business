@@ -290,3 +290,49 @@ test('new edits during creation stay visible alongside the completed job in the 
   expect($('#upstream-create-submit').disabled).toBeFalse()
   expect(state.createOperationId).toBeNull()
 })
+
+test('BugTeam keeps a visible supply notice on failures, distinguishes zero stock and restores a live quote', async () => {
+  const env = harness()
+  const $ = env.$
+  $('#bugteam-availability').querySelector = (sel:string) => $('notice-' + sel)
+  $('#bugteam-error').querySelector = () => $('reason')
+  const init = await pageCode('bugteam-cost','function updatePurchaseQuote()', 'async function loadPurchaseOptions')
+  const render = runInNewContext(init + `
+    let selectedHours=6, currentAvailable=null, currentUnitPrice=null, purchaseRunning=false, purchaseOptions={}
+    render`,{...env,carryForwardEmptySamples:(items:unknown[])=>items,durationRange:()=>'-'})
+  const failed = {history:[],lastError:{sampledAt:'12:34:56',message:'HTTP 522 <timeout>'}}
+  render(failed)
+  expect($('#bugteam-purchase-submit').disabled).toBeTrue()
+  expect($('.bugteam-cost-metrics').hidden).toBeTrue()
+  expect($('#bugteam-sample-state').textContent).toContain('HTTP 522')
+  expect($('notice-h2').textContent).toContain('暂不可用')
+  expect($('notice-p').textContent).toContain('12:34:56')
+  expect($('reason').textContent).toBe('HTTP 522 <timeout>')
+  const data = {history:[],sampling:{intervalSeconds:30},product:'product',latest:{available:0,status:'empty',unitPriceCny:null}}
+  render(data)
+  expect($('#bugteam-availability').hidden).toBeTrue()
+  expect($('#bugteam-error').hidden).toBeTrue()
+  expect($('.bugteam-cost-metrics').hidden).toBeFalse()
+  expect($('#bugteam-state').textContent).toBe('库存为空')
+  expect($('#bugteam-purchase-submit').disabled).toBeTrue()
+  render({...data,latest:{available:6,status:'ok',unitPriceCny:42}})
+  expect($('#bugteam-purchase-submit').disabled).toBeFalse()
+  expect($('#bugteam-purchase-quote').textContent).toBe('¥42')
+  render(failed)
+  expect($('#bugteam-purchase-quote').textContent).toBe('—')
+  expect($('#bugteam-availability').hidden).toBeFalse()
+  expect($('#bugteam-purchase-submit').disabled).toBeTrue()
+})
+
+test('late BugTeam defaults respect work already entered in the order form', async () => {
+  const env = harness()
+  const priority = env.$('#bugteam-purchase-priority'), cap = env.$('#bugteam-purchase-capacity'), rate = env.$('#bugteam-purchase-rate-multiplier')
+  priority.value = '8'
+  cap.defaultValue='16'; cap.value='21'
+  rate.defaultValue='1000'; rate.value='1000'
+  const setup = await pageCode('bugteam-cost','async function loadPurchaseOptions()', 'function renderPurchaseJob')
+  await runInNewContext(setup+'\nlet purchaseOptions\nloadPurchaseOptions()', {
+    ...env, requestJson:async()=>({groups:[],defaults:{priority:1,capacity:16,rateMultiplier:900}}), updatePurchaseQuote:noop,
+  })
+  expect([priority.value,cap.value,rate.value]).toEqual(['8','21',900])
+})

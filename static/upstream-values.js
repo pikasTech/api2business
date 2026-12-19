@@ -62,11 +62,11 @@ export function upstreamGroupMarkup(row) {
   const ids = Array.isArray(row.groupIds) ? row.groupIds : []
   const names = Array.isArray(row.groupNames) ? row.groupNames : []
   if (!ids.length && !names.length) return '<span>未分组</span>'
-  const compactNames = (names.length ? names : ['分组']).map((name) => {
-    const value = String(name)
-    return value.length > 3 ? `${value.slice(0, 3)}…` : value
-  })
-  return `<span title="${escapeHtml(names.join('、') || '分组')} · ${escapeHtml(ids.map((id) => `#${id}`).join('、'))}">${escapeHtml(compactNames.join('、'))} · ${escapeHtml(ids.map((id) => `#${id}`).join('、'))}</span>`
+  // The two lists are aggregated separately. Never pair them by index.
+  const keyList = ids.length ? '<small>' + ids.map(id => '#' + escapeHtml(id)).join('、<wbr>') + '</small>' : ''
+  if (!names.length) return '<span>' + ids.length + ' 个分组' + keyList + '</span>'
+  const labels = names.map(name => '<li>' + escapeHtml(name) + '</li>').join('')
+  return '<details><summary>' + (ids.length || names.length) + ' 个分组' + keyList + '</summary><ul>' + labels + '</ul></details>'
 }
 
 export function upstreamOperationId(prefix) {

@@ -156,7 +156,13 @@ test.skipIf(!process.env.TEST_OPERATIONS_POOL)("PostgreSQL preserves late vital 
       await store.observeWeb({...extra,metrics:{...extra.metrics,lcpMs:271,firstViewMs:2}});
       const readReport = async () => (await store.webPerformance(start, new Date(Date.now()+2000).toISOString()) as any[])
         .find(row => row.page===report.page && row.revision===visit.revision);
+      await store.observeWeb({...report,metrics:{...report.metrics,cls:0.005}});
+      await store.observeWeb({...report,metrics:{...report.metrics,cls:0.205,largeShiftMs:1800,largeShiftCards:1}});
+      await store.observeWeb({...report,metrics:{...report.metrics,cls:0.004,styleReadyMs:1700}});
       const event = await readReport();
+      expect(event.timings.cls).toEqual({count:1,p50:0.205,p95:0.205});
+      expect(event.timings.largeShiftCards.count).toBe(1);
+      expect(event.timings.styleReadyMs.p50).toBe(1700);
       expect(event.visits).toBe(1);
       expect(event.timings.firstViewMs.p50).toBe(120);
       expect(event.timings.probeCostsMs.p50).toBe(4300);

@@ -50,15 +50,18 @@ export function watchFirstView(page) {
       elementObserver.observe({type:'element', buffered:true})
     } catch { elementObserver = undefined; warn() }
   }
-  // Classify the first visible layout movement by a fixed page region.
+  // A removed element can precede a text node in the attribution list.
   // Never send a selector, DOM text, URL, stack, or error description.
   function shiftRegion(entry) {
-    const node = entry.sources?.[0]?.node
-    if (node?.closest?.('header,nav,.topbar,.page-head')) return 'shiftHeader'
-    if (node?.closest?.('table,.table-wrap,.table-toolbar,.table-footer')) return 'shiftTable'
-    if (node?.closest?.('svg,.history-chart,.ranking-trend')) return 'shiftChart'
-    if (node?.closest?.('article,.slo-grid,.metric-strip,.quota-group-cards,.probe-summary')) return 'shiftCards'
-    if (node?.closest?.('form,button,select,input')) return 'shiftForm'
+    for (const source of entry.sources ?? []) {
+      const node = source.node?.closest ? source.node : source.node?.parentElement
+      if (!node?.closest) continue
+      if (node.closest('header,nav,.topbar,.page-head,[data-shell]')) return 'shiftHeader'
+      if (node.closest('table,.table-wrap,.table-scroll,.table-section,.table-toolbar,.table-footer,.perf-row')) return 'shiftTable'
+      if (node.closest('svg,.history-chart,.ranking-trend')) return 'shiftChart'
+      if (node.closest('article,.slo-grid,.metric-strip,.quota-group-cards,.probe-summary,.usage-profit,.profit-grid,.live-head-kpis')) return 'shiftCards'
+      if (node.closest('form,button,select,input,.perf-controls,.view-perf')) return 'shiftForm'
+    }
     return 'shiftOther'
   }
   let supplementQueued = false
@@ -71,11 +74,20 @@ export function watchFirstView(page) {
     }))
   }
   const metricsFor = (metric, key) => {
-    if (key === 'cls' && metrics.shiftStartMs == null) {
-      const first = metric.entries?.find(entry => entry.value > 0 && !entry.hadRecentInput)
-      if (first) {
-        metrics.shiftStartMs = first.startTime
-        metrics[shiftRegion(first)] = 1
+    if (key === 'cls' && (metrics.shiftStartMs == null || (metric.value > 0.1 && metrics.largeShiftMs == null))) {
+      const moves = metric.entries?.filter(entry => entry.value > 0 && !entry.hadRecentInput) ?? []
+      if (moves.length && metrics.shiftStartMs == null) {
+        metrics.shiftStartMs = moves[0].startTime
+        metrics[shiftRegion(moves[0])] = 1
+      }
+      // A tiny first movement can be unrelated to the window that passes
+      // the Web Vitals "good" threshold. Capture its largest contributor once.
+      if (moves.length && metric.value > 0.1 && metrics.largeShiftMs == null) {
+        const peak = moves.reduce((a, b) => a.value >= b.value ? a : b)
+        metrics.largeShiftMs = peak.startTime
+        metrics.largeShiftValue = peak.value
+        metrics[shiftRegion(peak).replace('shift','largeShift')] = 1
+        reportLateMetrics()
       }
     }
     const firstLateVital = firstSent && metrics[key] == null

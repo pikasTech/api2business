@@ -15,7 +15,7 @@
   <div data-shell></div>
   <main class="workspace bugteam-cost-workspace">
     <header class="page-head bugteam-cost-head">
-      <div><p class="eyebrow">BUGTEAM / TEAM 1H</p><h1>实时成本监控</h1><p id="bugteam-sample-state" class="live-head-sample" role="status">正在读取持久化采样</p><details id="bugteam-error" hidden><summary>查看采样错误</summary><code></code></details></div>
+      <div><p class="eyebrow">BUGTEAM / TEAM 1H</p><h1>实时成本监控</h1><p id="bugteam-sample-state" class="live-head-sample" role="status">正在读取持久化采样</p></div>
       <div class="bugteam-cost-actions">
         <div class="profile-tabs" role="group" aria-label="历史范围">
           <button class="profile-tab is-active" type="button" data-history-hours="6" aria-pressed="true">6 小时</button>
@@ -27,7 +27,14 @@
       </div>
     </header>
 
-    <section class="metric-strip bugteam-cost-metrics" aria-label="BugTeam 当前指标">
+    <section class="bugteam-supply" aria-label="报价状态">
+      <div id="bugteam-availability" role="status">
+        <h2>正在读取库存与报价</h2>
+        <p>报价确认后可选择购买数量和目标分组。</p>
+      </div>
+      <details id="bugteam-error" hidden><summary>查看采样错误</summary><code></code></details>
+    </section>
+    <section class="metric-strip bugteam-cost-metrics" aria-label="BugTeam 当前指标" hidden>
       <div><span>当前未售</span><strong id="bugteam-available">—</strong><small>个账号</small></div>
       <div><span>浮动单价</span><strong id="bugteam-unit-price">—</strong><small>人民币 / 个</small></div>
       <div><span>预期成本</span><strong id="bugteam-cost-range">—</strong><small>人民币 / API 美元</small></div>
@@ -40,7 +47,7 @@
         <header><div><p class="eyebrow">QUICK BUY / TEAM 1H</p><h2 id="bugteam-purchase-title">一键购买并导入</h2></div><span id="bugteam-purchase-state" class="state-badge">等待下单</span></header>
         <div class="bugteam-purchase-settings">
           <label><span>购买数量</span><input id="bugteam-purchase-quantity" type="number" min="1" value="1" required /></label>
-          <label><span>优先级</span><input id="bugteam-purchase-priority" type="number" min="1" max="1000" required /></label>
+          <label><span>优先级</span><input id="bugteam-purchase-priority" type="number" min="1" max="1000" placeholder="读取中" required /></label>
           <label><span>容量</span><input id="bugteam-purchase-capacity" type="number" min="1" value="16" required /></label>
           <label><span>负载因子</span><input id="bugteam-purchase-rate-multiplier" type="number" min="1" max="1000000" step="1" value="1000" required /></label>
           <div class="bugteam-purchase-quote"><span>当前预计</span><strong id="bugteam-purchase-quote">—</strong><small id="bugteam-purchase-stock">等待库存</small></div>
@@ -58,7 +65,7 @@
 
     <section class="bugteam-chart-section" aria-label="BugTeam 成本历史趋势">
       <p id="bugteam-history-empty" hidden></p>
-      <div class="quota-charts bugteam-cost-charts">
+      <div class="quota-charts bugteam-cost-charts" hidden>
         <figure><figcaption><span>剩余未售</span><small id="bugteam-available-window">最近 6 小时</small></figcaption><svg id="bugteam-available-chart" viewBox="0 0 1000 150" role="img" aria-label="BugTeam 剩余未售历史"></svg></figure>
         <figure><figcaption><span>浮动单价</span><small id="bugteam-price-window">最近 6 小时</small></figcaption><svg id="bugteam-price-chart" viewBox="0 0 1000 150" role="img" aria-label="BugTeam 浮动单价历史"></svg></figure>
         <figure><figcaption><span>预期成本</span><small id="bugteam-cost-window">读取配置口径</small></figcaption><svg id="bugteam-cost-chart" viewBox="0 0 1000 150" role="img" aria-label="BugTeam 最低价车次单号预期成本历史"></svg></figure>
