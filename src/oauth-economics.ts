@@ -1,7 +1,8 @@
-import { oauthEconomicsQuery } from "./oauth-economics-query";
+import { sampleGrokHistory } from "./oauth-history";
+import { grokSampleSql, oauthEconomicsQuery } from "./oauth-economics-query";
 import type { AppConfig, OAuthIdealApiUsdPerAccount, OAuthPlanType } from "./config";
 import type { AccountImportCostEntry } from "./account-import-cost-ledger";
-import type { Sub2ApiReadClient, Sub2ApiReadPriority } from "./sub2api-read-executor";
+import type { Sub2ApiReadClient, Sub2ApiReadPriority, Sub2ApiReadRequest } from "./sub2api-read-executor";
 
 type Row = Record<string, unknown>;
 
@@ -377,7 +378,7 @@ export async function collectOAuthPoolEconomics(
     (input.excludedAccountIds ?? []).filter((id): id is number => positiveInteger(id) !== null),
   )].sort((left, right) => left - right);
   const startedAt = performance.now();
-  const query = await reads.query<Row>({
+  const request: Sub2ApiReadRequest = {
     key: JSON.stringify(["accounts.oauth-economics", profile, input.costs, input.refunds, excludedAccountIds, syntheticUnitCostCny]),
     kind: "accounts.oauth-economics",
     ...oauthEconomicsQuery(profile),
@@ -388,7 +389,10 @@ export async function collectOAuthPoolEconomics(
     ],
     priority,
     cacheMode: "bypass-cache",
-  });
+  };
+  const query = profile === "grok" && priority === "automatic" && !accountIds.length && !excludedAccountIds.length
+    ? await sampleGrokHistory(reads, request, grokSampleSql)
+    : await reads.query<Row>(request);
   const groups: Array<Record<string, unknown>> = [];
   let health: Record<string, unknown> = {
     accountCount: 0, normalCount: 0, rateLimitedCount: 0, errorCount: 0,
@@ -537,7 +541,7 @@ export async function collectOAuthPoolEconomics(
     ledger: input.ledger,
     refunds: { count: input.refunds.length, totalCny: allocations.totalCny },
     pagination: { page: 1, pageSize: poolGroups.length || 1, total: poolGroups.length, totalPages: 1 },
-    databaseQueries: query.cached ? 0 : 1,
+    databaseQueries: "databaseQueries" in query ? query.databaseQueries : query.cached ? 0 : 1,
     queueDurationMs: query.queueDurationMs,
     queryDurationMs: query.queryDurationMs,
     totalDurationMs: rounded(performance.now() - startedAt, 1),
