@@ -178,7 +178,7 @@ test("concurrent failures drain one main pool with a positive driver deadline", 
   } finally { await store.close(); }
 });
 
-test("failed retirement is visible without replaying a lost write", async () => {
+test("failed retirement is visible without replaying an unkeyed snapshot write", async () => {
   let writes = 0;
   let first = true;
   const store = new OperationsStore("postgres://fixture", () => {
@@ -190,7 +190,7 @@ test("failed retirement is visible without replaying a lost write", async () => 
     return broken;
   });
   try {
-    await expect(store.observeHttp(new Date().toISOString(), "fixture", "/health", 200, 1)).rejects.toThrow("connection reset");
+    await expect(store.beginSnapshotRefresh("fixture", "v1", new Date().toISOString())).rejects.toThrow("connection reset");
     expect(writes).toBe(1);
     expect(store.connectionStatus().retirementFailures).toBe(1);
     await store.health();
