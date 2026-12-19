@@ -1,3 +1,4 @@
+import { RemoteResponseError } from "./http-response-body";
 import { quotaDashboard } from "./quota-dashboard";
 import { schedulingDashboard } from "./scheduling-dashboard";
 import { webSample } from "./web-performance";
@@ -12,6 +13,7 @@ import type { AccountLifecycleService, LifecycleJobPatch, LifecycleRequest } fro
 import type { AccountImportService, ImportJobPatch, AccountImportRequest } from "./account-import-service";
 import type { BugTeamPurchaseImportService, BugTeamPurchaseJobPatch, BugTeamPurchaseRequest } from "./bugteam-purchase-import-service";
 import { UpstreamManagementError, type UpstreamManagementService } from "./upstream-management";
+import { IdleProbeScopeError } from "./idle-account-probe";
 import type { AppCommand, OperationRequest } from "./contracts";
 import type { Sub2ApiReadClient } from "./sub2api-read-executor";
 import { isRecoverableDatabaseConnectionError } from "./database-connection";
@@ -206,10 +208,13 @@ async function body(request: Request): Promise<Record<string, unknown>> {
 
 export function errorResponse(error: unknown, request?: Request): Response {
   const message = error instanceof Error ? error.message : String(error);
+  if (error instanceof IdleProbeScopeError) {
+    return json({ ok: false, code: error.code, error: message }, 400);
+  }
   if (error instanceof UpstreamManagementError) {
     return json({ ok: false, error: message, ...error.details }, error.status);
   }
-  const status = isRecoverableDatabaseConnectionError(error)
+  const status = error instanceof RemoteResponseError ? 502 : isRecoverableDatabaseConnectionError(error)
     ? 503
     : /does not exist|no draw chance|no eligible|selector resolved no recent errors|account selector did not resolve exactly once|group selector resolved no scoreable accounts/u.test(message)
     ? 409
@@ -537,7 +542,7 @@ export function createHandler(
         return json({ ...submitted, startedAt, durationSeconds, availableOAuthCount }, 202);
       }
       if (request.method === "GET" && url.pathname === "/api/oauth/api-key-cutoff/history") {
-        return json({ ok: true, events: upstreams.apiKeyCutoffHistory(), valuesPrinted: false });
+        return json({ ok: true, ...upstreams.apiKeyCutoffHistory(), valuesPrinted: false });
       }
       if (request.method === "GET" && url.pathname === "/api/admin/external-cutoff/config") {
         if (!apiKey) return json({ ok: false, error: "unauthorized" }, 401);

@@ -1,5 +1,6 @@
+import { observationPath } from "./observation-path";
 import { expect,test } from 'bun:test';
-import { OperationalObservability,observationWindow,observationPath,slo,walletGovernance,costGovernance,observerCoverage,httpFailureSummary,costEvidenceStart } from './operational-observability';
+import { OperationalObservability,observationWindow,slo,walletGovernance,costGovernance,observerCoverage,httpFailureSummary,costEvidenceStart } from './operational-observability';
 import { parseObservabilityConfig } from './observability-config';
 import { authoritativeUsageBalance } from './operations-store';
 import { compactObservation,checkObservability } from '../skills/api2business/scripts/src/observability';

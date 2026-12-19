@@ -8,11 +8,11 @@
   - 初始作用域、快照刷新和探活翻页不能各自遗漏认证失败处理。
 - 原生会话签名与过期判定由 `src/web-auth.ts` 维护。
 - CLI 参数和正式截图命令只见
-  [Api2Business 技能](../../skills/api2business/SKILL.md#验收)。
+  [单页与交互](../../skills/api2business/references/web-acceptance.md#单页与交互)。
 
 ## 复验与证据
 
-- 正常页面先使用正式登录 API 建立会话，再通过截图 CLI 采集真实业务数据。
+- 业务页面由产品 CLI 先使用正式登录 API 建立临时会话。登录表单直接用未登录浏览器检查。
 - 会话失效取证使用同一截图 CLI 的显式短时效会话和同页连拍。
   - `ttlSeconds`、`fixture` 只披露验收会话元数据。
   - Cookie、密码和签名 Secret 不进入 argv、报告或磁盘。

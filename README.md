@@ -147,14 +147,16 @@ bun run deploy:validate
 
 ## 权威文档
 
-- 仓库、源码、规格、技能和 PR：
-  [pikasTech/api2business](https://github.com/pikasTech/api2business)。
-- 上游、评分、探活、切号和作用域调度：
-  [上游与调度](skills/api2business/references/upstream-scheduling.md)。
-- 余额、共享钱包别名、缓存刷新和失败保留：
-  [额度监控](skills/api2business/references/quota-monitoring.md)。
-- 运行面和写入边界：
-  [Runtime 控制规格](docs/specs/runtime-control.md)。
+- 从[操作技能](skills/api2business/SKILL.md)进入。
+  运行、写入及缓存边界见[运行控制](docs/specs/runtime-control.md)。
+- [全站复测与截图](skills/api2business/references/web-acceptance.md)
+  和[固定窗口巡检](skills/api2business/references/observability.md)
+  共用[观测指标规格](docs/specs/operational-observability.md)。
+- [上游与调度](skills/api2business/references/upstream-scheduling.md)
+  维护评分、探活、切号与作用域规则。
+  余额与共享钱包见[额度监控](skills/api2business/references/quota-monitoring.md)。
+- [记账与核算](skills/api2business/references/accounting.md)
+  维护流水口径，估算收入和毛利见[用户用量](docs/specs/user-usage.md)。
 
 ## 开发检查
 

@@ -43,11 +43,8 @@ cd api2business
 
 ## Compose
 
-```bash
-docker compose build
-docker compose up -d
-docker compose ps
-```
+使用项目[生命周期入口](../../skills/api2business/SKILL.md#生命周期)。
+构建、启动和状态查询从同一配置读取项目名、服务、文件和状态路径。
 
 - 使用 `API2BUSINESS_CONFIG_PATH` 选择配置。
 - 使用 `API2BUSINESS_STATE_ROOT` 指定持久化状态目录。
@@ -63,25 +60,17 @@ docker compose ps
 
 ## 已提交树重建并替换 L1
 
-- 固定主工作区只保留 `master`，不直接提交；改动走 reviewed PR，合入后主工作区快进。
-- 主工作区存在并行脏改时，不把工作区当构建上下文；按以下顺序发布：
-
-```bash
-# 1. 在短生命周期 worktree 检出已合入提交，并从干净树构建同名镜像
-git worktree add <repo>/.worktree/<slug> -b <fix-branch> origin/master
-git -C <repo>/.worktree/<slug> checkout --detach origin/master
-docker compose --project-name api2business-l1 --file compose.yaml \
-  --env-file .state/compose/api2business.env build api worker
-
-# 2. 回到主工作区，用同一项目名和同一 compose 文件替换服务，不重新构建
-bun skills/api2business/scripts/api2business-cli.ts native start --component api --no-build
-bun skills/api2business/scripts/api2business-cli.ts native start --component worker --no-build
-```
-
-- 替换后必须 `native status --component all`、健康端点和 `deploy:verify` 三项同时通过。
-- 不要用 `native start` 在脏工作区重建；它会把未提交改动带进镜像。
-- 不要为发布新建第二个 compose 项目或改端口；镜像名、项目名和挂载必须指向唯一 L1。
-- 构建 worktree 结束后按 UniDesk 的[有界删除](https://github.com/pikasTech/unidesk/blob/master/docs/reference/devops-hygiene.md#有界删除)清理，不删除主工作区改动。
+- 改动通过 PR 合入后，固定主工作区快进至对应提交。
+  有并行改动时先按工作区规则保存并收敛，不丢弃、不带入构建。
+- 在干净的主工作区执行 `native start --component all`。一次构建并启动同项目的
+  API、worker 与 Web。只有已经核对对应版本的本地镜像时才加 `--no-build`。
+  不新建第二个项目，不改端口和持久化路径。
+- 启动后核对各组件的 `state` 和 `health`。
+  结束前执行 `native status --component all` 回读。
+  停止、缺失、启动中和不健康都会指出对应服务并返回非零。
+  未配置健康检查的组件显示 `health=null`，用正式页面与业务读取确认。
+- 继续核对健康端点和[部署验证](#验证)，必要时查
+  `native logs --component api --tail 100`。构建结果与页面验收分开记录。
 
 ## Kubernetes
 

@@ -28,7 +28,7 @@ export async function runAccountProbeL0(
   if (combo && mode !== "mixed" && mode !== "functions") throw new Error("combo-probe requires --mode mixed|functions");
   const standardMode = single || (combo && (mode === "mixed" || mode === "functions")) ? mode : null;
   if (tool && !single && (scopeName !== "codex" || (mode !== "codex-custom" && mode !== "codex-candy" && mode !== "function"))) throw new Error("tool-probe requires --mode exec|submit_sum|submit_product; codex also supports codex-custom|codex-candy|function");
-  if (parsed.overApi || parsed.targetId) throw new Error(`accounts ${operation} is L0 only; do not select a remote target`);
+  if (parsed.overApiUrl || parsed.targetId) throw new Error(`accounts ${operation} is L0 only; do not select a remote target`);
   if (!scopeName) throw new Error(`accounts ${operation} requires --scope`);
   if (!standardMode) assertAccountProbeScope(operation, scopeName);
   if (!parsed.accounts) throw new Error(`accounts ${operation} requires --accounts`);

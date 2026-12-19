@@ -83,8 +83,11 @@ bun skills/api2business/scripts/api2business-cli.ts observability followup --id 
 jq -c '.results | {recharge,reserves}' Q
 ```
 
-- 读 beijing.start/end 和 results。今日用量 today 由排队汇总排除管理员、监控、探活，
-  统计北京时间零点至窗口末，不披露个人明细。其余实时补查看 observedAt 和各来源时间。
+- 读 beijing.start/end 和 results。
+  今日用量 today 从窗口末所在的北京时间零点起算，截止时刻不含在内。
+  按[用户用量](user-usage.md)的外部用户范围和实际扣费口径排队汇总。
+  排除内部账号、管理员、监控、探活和中转重复请求，不披露个人明细。
+  其余实时补查看 observedAt 和各来源时间。
 - results.workflow 核对 terminal、state、targetCount、succeeded、failed、quotaProviderCoverage。
   同一回执的 quotaRefreshGroups 已按两家供应商、schedulable、ok、status 分组。
   各组 count 对账 quotaProviderCoverage，失败时也按已知端点归属。不可只筛原始 provider。
@@ -98,7 +101,10 @@ jq -c '.results | {recharge,reserves}' Q
   分开核对全批和 quota.providerCoverage 可调度缓存的 OpenCode Go、CommandCode
   五小时、周、月三窗口。邮件在概述写“OpenCode Go 与 CommandCode 三窗口额度”，
   分列可调度合计、最早重置与未知数，不可调度单列原因。旧成功缓存不证明本轮刷新成功。
-- scores 已按 100 次采样，templates 核对漂移，coverage.域名 是 120 分钟探活覆盖。
+- scores 已按 100 次采样，templates 核对漂移，coverage.作用域 是 120 分钟探活覆盖。
+  显式指定的作用域为空、未知或未启用时返回参数错误。
+  覆盖缺口按业务结果展示，查询本身失败要保留错误。
+  模型过滤及应测范围见[上游与调度](../../skills/api2business/references/upstream-scheduling.md)。
   区分可处置缺口、豁免和读取错误。不要重复查已有字段。
 - 在 /root/unidesk 以本轮起止替换 START、END，按授权执行私聊与群聊两次，补具体供应商和目标模型。
   ```bash

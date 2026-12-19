@@ -1,3 +1,4 @@
+import { readResponseObject } from "./http-response-body";
 import { createHash } from "node:crypto";
 import { createWriteStream } from "node:fs";
 import { mkdir } from "node:fs/promises";
@@ -47,9 +48,9 @@ export class BugTeamClient {
     } catch (error) {
       throw new Error(`BugTeam transport failed for ${path}: ${safeError(error)}`, { cause: error });
     }
-    const payload = await response.json().catch(() => null) as unknown;
-    if (!response.ok) throw new Error(`BugTeam ${path} returned HTTP ${response.status}: ${safeError(payload)}`);
-    if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw new Error(`BugTeam ${path} returned invalid JSON`);
+    const operation = "BugTeam "+path.split("?")[0];
+    const payload = await readResponseObject(response,operation);
+    if (!response.ok) throw new Error(`${operation} returned HTTP ${response.status}: ${safeError(payload)}`);
     return redact(payload) as T;
   }
 
@@ -101,7 +102,7 @@ export class BugTeamClient {
       signal: AbortSignal.timeout(Math.max(this.timeoutMs, 120000)),
     });
     if (!response.ok) {
-      const payload = await response.json().catch(() => null);
+      const payload = await readResponseObject(response,"BugTeam recovery claim");
       throw new Error(`BugTeam recovery claim returned HTTP ${response.status}: ${safeError(payload)}`);
     }
     return await this.writeResponseFile(response, resolve(outputPath), { recoveryId });

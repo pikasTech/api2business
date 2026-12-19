@@ -1,3 +1,4 @@
+import { readResponseObject, responseErrorDetail } from "./http-response-body";
 import type { AppConfig, HttpCliTarget } from "./config";
 import type { OperationRequest } from "./contracts";
 import { readSecret } from "./secrets";
@@ -5,16 +6,8 @@ import type {
   Sub2ApiReadRequest,
   Sub2ApiReadResult,
 } from "./sub2api-read-executor";
-import { apiKeyTemplatePolicy } from "./converted-api-key-policy";
-
-function canonicalJson(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
-  if (value && typeof value === "object") {
-    const row = value as Record<string, unknown>;
-    return `{${Object.keys(row).sort().map((key) => `${JSON.stringify(key)}:${canonicalJson(row[key])}`).join(",")}}`;
-  }
-  return JSON.stringify(value);
-}
+import { apiKeyTemplatePolicy, compareTemplateRules } from "./converted-api-key-policy";
+import { isDeepStrictEqual } from "node:util";
 
 function firstRuleDifference(actual: unknown[], expected: unknown[]): {
   index: number;
@@ -25,29 +18,11 @@ function firstRuleDifference(actual: unknown[], expected: unknown[]): {
   for (let index = 0; index < length; index += 1) {
     const actualRule = actual[index];
     const expectedRule = expected[index];
-    if (canonicalJson(actualRule) !== canonicalJson(expectedRule)) {
+    if (!isDeepStrictEqual(actualRule,expectedRule)) {
       return { index, actual: actualRule ?? null, expected: expectedRule ?? null };
     }
   }
   return null;
-}
-
-function declaredTemplateRule(rule: unknown): unknown {
-  if (!rule || typeof rule !== "object" || Array.isArray(rule)) return rule;
-  const row = rule as Record<string, unknown>;
-  return {
-    error_code: row.error_code,
-    keywords: row.keywords,
-    duration_minutes: row.duration_minutes,
-    description: row.description,
-  };
-}
-
-function templateMetadata(rule: unknown): Record<string, unknown> {
-  if (!rule || typeof rule !== "object" || Array.isArray(rule)) return {};
-  return Object.fromEntries(Object.entries(rule).filter(([key]) => ![
-    "error_code", "keywords", "duration_minutes", "description",
-  ].includes(key)));
 }
 
 export class AdminHttpClient {
@@ -78,17 +53,13 @@ export class AdminHttpClient {
       const message = error instanceof Error ? error.message : String(error);
       throw new Error(`Api2Business API transport failed for ${path}: ${message}`, { cause: error });
     }
-    let payload: { ok?: boolean; error?: string } | null;
-    try {
-      payload = await response.json();
-    } catch (cause) {
-      throw new Error(`Api2Business API ${path} returned HTTP ${response.status}: ${cause instanceof SyntaxError ? 'invalid JSON' : 'response read failed'}`, { cause });
+    const operation = "Api2Business API "+path.split("?")[0];
+    const payload = await readResponseObject<T>(response,operation);
+    if (!response.ok) {
+      const detail = responseErrorDetail(payload);
+      throw new Error(`${operation} returned HTTP ${response.status}${detail ? ": "+detail : ""}`);
     }
-    if (!response.ok || !payload) {
-      const detail = payload?.error ? `: ${payload.error}` : "";
-      throw new Error(`Api2Business API ${path} returned HTTP ${response.status}${detail}`);
-    }
-    return payload as T;
+    return payload;
   }
 
   gatewayServicePolicy(confirm: boolean): Promise<Record<string, unknown>> {
@@ -339,29 +310,18 @@ export class AdminHttpClient {
         continue;
       }
       const expected = apiKeyTemplatePolicy(management.convertedApiKeyPolicy, platform, row.base_url, rules);
-      let actualRules: unknown = row.temp_rules;
-      if (typeof actualRules === "string") {
-        try { actualRules = JSON.parse(actualRules); }
-        catch {
-          misaligned.push({ accountId, platform, rulesAligned: false, reason: "invalid-template-json" });
-          continue;
-        }
+      const comparison = compareTemplateRules(row.temp_rules, expected.rules);
+      if (!comparison.ok) {
+        misaligned.push({ accountId, platform, rulesAligned: false, reason: comparison.reason });
+        continue;
       }
-      actualRules ??= [];
-      const rulesAligned = canonicalJson(actualRules) === canonicalJson(expected.rules);
-      const declaredRulesAligned = Array.isArray(actualRules)
-        && canonicalJson(actualRules.map(declaredTemplateRule)) === canonicalJson(expected.rules);
-      const ruleMetadata = Array.isArray(actualRules)
-        ? actualRules.map(templateMetadata).filter((row) => Object.keys(row).length > 0)
-        : [];
+      const {declared:actualRules,aligned:declaredRulesAligned,exact:rulesAligned,metadataKeys:ruleMetadata} = comparison;
       const poolAligned = expected.poolMode === undefined || Boolean(row.pool_mode) === expected.poolMode;
       const tempAligned = Boolean(row.temp_enabled) === expected.tempUnschedulableEnabled;
       if (declaredRulesAligned && poolAligned && tempAligned) {
         verified.push(accountId);
       } else {
-        const ruleDifference = Array.isArray(actualRules)
-          ? firstRuleDifference(actualRules.map(declaredTemplateRule), expected.rules)
-          : null;
+        const ruleDifference = firstRuleDifference(actualRules, expected.rules);
         misaligned.push({
           accountId,
           platform,
@@ -370,7 +330,7 @@ export class AdminHttpClient {
           expectedPoolMode: expected.poolMode,
           tempEnabled: row.temp_enabled,
           expectedTempEnabled: expected.tempUnschedulableEnabled,
-          ruleCount: Array.isArray(actualRules) ? actualRules.length : null,
+          ruleCount: actualRules.length,
           expectedRuleCount: expected.rules.length,
           rulesAligned: declaredRulesAligned,
           ...(rulesAligned !== declaredRulesAligned ? { exactRulesAligned: rulesAligned } : {}),
@@ -378,6 +338,10 @@ export class AdminHttpClient {
           ...(ruleMetadata.length > 0 ? { nonTemplateRuleMetadata: ruleMetadata } : {}),
         });
       }
+    }
+    const seen = new Set(query.rows.map(row => Number(row.id)));
+    for (const accountId of ids) {
+      if (!seen.has(accountId)) misaligned.push({accountId, reason:"runtime-account-missing-from-readback"});
     }
     return {
       ok: misaligned.length === 0,

@@ -12,6 +12,18 @@
 
 ## 手动工具探针
 
+### 题面与提交模板
+
+运行时逐字读取下列文件。仅在对应模板中维护正文，文档和代码不复制题面。
+
+- [单工具描述](tool-probe-description.md)、[算术指令](tool-probe-prompt.md)、
+  [固定糖果题](tool-probe-candy.md)。
+  提交参数分[普通函数](tool-probe-payload-function.md)、
+  [自定义工具](tool-probe-payload-custom.md)和[糖果题](tool-probe-payload-candy.md)。
+- [组合题](combo-probe-prompt.md)与[单工具对照](combo-probe-single.md)
+  读取[求和](combo-probe-sum.md)、[自定义工具](combo-probe-custom.md)或
+  [普通函数](combo-probe-functions.md)片段。
+
 ### 算术、双工具和缓存组合题
 
 - 手动选择任一启用作用域的就绪账号；作用域、平台及可用分组必须匹配。不恢复账号，不改评分或调度。
@@ -1053,10 +1065,6 @@ bun skills/api2business/scripts/api2business-cli.ts accounts idle-probe review \
   同时查看 24 小时 coverage 和账号快照，不能把短窗口缺失当作账号永久无样本。
 - 新鲜度告警遇到单作用域 CLI 进程或传输失败时，先区分工具失败与缓存陈旧；只读缓存兜底
   可以避免把健康作用域误报为未知，但不能把旧缓存伪装成本轮刷新成功。
-- 折下表格验收使用官方 `web screenshot --selector <css>`。
-  - 裁切发生在 settle 之后。
-  - 同来源截图串行执行。
-  - Cookie 只留在进程环境，不进 argv、日志或磁盘。
 - 轮次摘要使用 `priority history --scope <configured-scope>`；取值来自 owning YAML 的已配置 scope。
   - 人类输出有界，并披露 `omitted` 与 `displayOmitted`。
   - 每轮第二行显示 `query`、`snapshotAge`、`reason` 和 `recovery`；失败轮次不得只显示状态。
@@ -1143,12 +1151,8 @@ bun skills/api2business/scripts/api2business-cli.ts accounts idle-probe review \
   - 未知值或两个参数不一致时直接失败。
   - 人类回执打印 `platform`。不能把 Codex 分数当成其他作用域。
   - 新鲜度仍只认该作用域的 `sampledAt`。窗口规则见上文池级大表查询。
-- 多作用域截图使用回执 `retainedScreenshots`。
-  - WebProbe 稳定文件名不含 scope，下一次截图会覆盖。
-  - `remotePath` 的临时目录在探针退出后删除。
-- 折下区块使用 `web screenshot --selector <css>`。
-  - 调整、探活和调度区分别是 `#v2-history-table`、`#v2-probe-table`、`section.automation-section`。
-  - `--click-selector` 不能替代元素裁切。
+- 多作用域截图与折下区块取景见[单页与交互](web-acceptance.md#单页与交互)。
+  调整、探活和调度区分别是 `#v2-history-table`、`#v2-probe-table`、`section.automation-section`。
 - 含未提交静态页时，不要用 `native start` 发布。
   - 构建与状态目录规则见 [部署参考](../../../docs/reference/deployment.md#compose)。
 - 反例：

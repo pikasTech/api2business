@@ -8,15 +8,47 @@ const nativeComponents: NativeServiceId[] = ["api", "worker", "web"];
 export const COMPOSE_UP_TIMEOUT_MS = 600_000;
 export const COMPOSE_READ_TIMEOUT_MS = 120_000;
 
-function composeArgs(config: AppConfig, action: string, component?: NativeServiceId, noBuild = false): string[] {
+export function composeArgs(config: AppConfig, action: string, component?: NativeServiceId, noBuild = false): string[] {
   const n = config.runtime.native;
   const args = ["compose", "--project-name", n.composeProject, "--file", resolve(config.rootDirectory, n.composeFile), "--env-file", resolve(config.rootDirectory, n.composeEnvFile), action];
   if (action === "up") {
-    args.push("--detach", noBuild ? "--no-build" : "--build");
+    args.push("--detach", "--wait", noBuild ? "--no-build" : "--build");
     if (component) args.push("--no-deps");
   }
+  if (action === "ps") args.push("--all", "--format","json");
   if (component) args.push(component);
+  else args.push(...nativeComponents);
   return args;
+}
+
+// Docker Compose v2 emits JSON Lines. Older releases returned an array.
+// Only retain service state, never command lines, labels or environment values.
+export function composeStatus(output: string, component?: NativeServiceId): Record<string,unknown> {
+  const raw = output.trim();
+  let rows: unknown[];
+  try {
+    rows = !raw ? [] : raw.startsWith("[") ? JSON.parse(raw) :
+      raw.split(/\r?\n/u).filter(line=>line.trim()).map(line=>JSON.parse(line));
+  } catch { throw new Error("Compose 状态输出不是有效 JSON"); }
+  const services = new Map<string, Record<string,unknown>[]>();
+  for (const value of rows) {
+    const row = value as Record<string,unknown> | null;
+    if (typeof row?.Service !== "string" || typeof row.State !== "string")
+      throw new Error("Compose 状态记录缺少 Service 或 State");
+    const instances = services.get(row.Service) ?? [];
+    const health = typeof row.Health === "string" && row.Health ? row.Health : null;
+    const running = row.State === "running";
+    instances.push({state:row.State,health,ok:running && (!health || health === "healthy"),
+      exitCode: !running && typeof row.ExitCode === "number" ? row.ExitCode : null});
+    services.set(row.Service,instances);
+  }
+  const results = (component ? [component] : nativeComponents).map(name=>{
+    const rows = services.get(name) ?? [];
+    const detail = rows.find(row=>!row.ok) ?? rows[0] ?? {ok:false,state:"missing",health:null,exitCode:null};
+    return {component:name,...detail,ok:detail.ok === true,instances:rows.length,action:"status",mutation:false,valuesPrinted:false};
+  });
+  if (component) return results[0]!;
+  return {ok:results.every(row=>row.ok),component:"all",action:"status",components:results,mutation:false,valuesPrinted:false};
 }
 
 function composeRun(config: AppConfig, action: string, component?: NativeServiceId, tail = 40, noBuild = false): Record<string, unknown> {
@@ -50,8 +82,16 @@ function composeRun(config: AppConfig, action: string, component?: NativeService
     timeout: action === "up" ? COMPOSE_UP_TIMEOUT_MS : COMPOSE_READ_TIMEOUT_MS,
     env: { ...process.env, API2BUSINESS_SECRET_ROOT: config.runtime.secretsRoot },
   });
-  if (result.status !== 0) throw new Error((result.stderr || result.stdout || `docker compose ${action} failed`).trim());
-  if (action === "ps") return { ok: true, component: component ?? "all", action, output: result.stdout.trim(), mutation: false, valuesPrinted: false };
+  if (result.error || result.status !== 0) {
+    const stage = (result.error as NodeJS.ErrnoException | undefined)?.code ?? result.signal ?? ("exit="+result.status);
+    const detail = (result.stderr || result.stdout || "").trim().slice(-1200);
+    throw new Error(`docker compose ${action} ${stage} ${detail}`.trim(), {cause:result.error});
+  }
+  if (action === "ps") return composeStatus(result.stdout,component);
+  if (action === "up") {
+    const status = composeRun(config,"ps",component);
+    return {...status,action:"start",mutation:true};
+  }
   return { ok: true, component: component ?? "all", action, output: result.stdout.trim(), mutation: action === "up" || action === "stop" || action === "down", valuesPrinted: false };
 }
 
@@ -72,8 +112,9 @@ function running(pid: number | null): boolean {
   try {
     process.kill(pid, 0);
     return true;
-  } catch {
-    return false;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ESRCH") return false;
+    throw error;
   }
 }
 
@@ -108,11 +149,12 @@ export function nativeStatus(config: AppConfig, component: NativeServiceId): Rec
   if (config.runtime.native.mode === "docker-compose") return composeRun(config, "ps", component);
   const target = paths(config, component);
   const pid = processId(target.pid);
+  const active = running(pid);
   return {
-    ok: true,
+    ok: active,
     component,
-    state: running(pid) ? "running" : "stopped",
-    pid: running(pid) ? pid : null,
+    state: active ? "running" : "stopped",
+    pid: active ? pid : null,
     pidFile: target.pid,
     logFile: target.log,
     valuesPrinted: false,
@@ -197,6 +239,8 @@ export function nativeAll(
   tail = 40,
   noBuild = false,
 ): Record<string, unknown> {
+  if (config.runtime.native.mode === "docker-compose" && (action === "start" || action === "status"))
+    return composeRun(config, action === "start" ? "up" : "ps", undefined,tail,noBuild);
   const components = action === "stop" ? [...nativeComponents].reverse() : nativeComponents;
   const results = components.map((component) =>
     action === "start" ? nativeStart(config, component, undefined, noBuild)

@@ -1,3 +1,4 @@
+import { readResponseObject } from "./http-response-body";
 import { createHash } from "node:crypto";
 import { link, mkdir, stat, unlink, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
@@ -100,11 +101,9 @@ export class PublicRecoveryClient {
     } catch (error) {
       throw new Error(`30d.team transport failed for ${path}: ${safeError(error)}`, { cause: error });
     }
-    const payload = await response.json().catch(() => null);
+    const payload = await readResponseObject(response,"30d.team "+path);
     if (!response.ok) throw new Error(`30d.team ${path} returned HTTP ${response.status}: ${safeError(payload)}`);
-    const row = object(payload);
-    if (!row) throw new Error(`30d.team ${path} returned invalid JSON`);
-    return row;
+    return payload;
   }
 
   async health(cardCode: string): Promise<Json> {
@@ -143,7 +142,7 @@ export class PublicRecoveryClient {
         signal: AbortSignal.timeout(Math.max(this.timeoutMs, 120000)),
       });
       if (!response.ok) {
-        const failure = await response.text().catch(() => "");
+        const failure = await readResponseObject(response,"30d.team download");
         throw new Error(`30d.team download returned HTTP ${response.status}: ${safeError(failure)}`);
       }
       const bytes = new Uint8Array(await response.arrayBuffer());
@@ -160,7 +159,11 @@ export class PublicRecoveryClient {
         valuesPrinted: false,
       };
     } catch (error) {
-      await unlink(temporary).catch(() => undefined);
+      try { await unlink(temporary); }
+      catch (cleanupError) {
+        const code = (cleanupError as NodeJS.ErrnoException).code;
+        if (code !== "ENOENT") throw new Error(`${safeError(error)}. Download cleanup failed (${code ?? "IO"})`,{cause:error});
+      }
       throw error;
     }
   }

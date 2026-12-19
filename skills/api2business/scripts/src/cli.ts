@@ -11,7 +11,9 @@ import { observabilityHelp, configureObservability, compactObservation, checkObs
 import { configureEconomics } from "./configure-economics";
 import { configureIdleProbes } from './configure-idle-probes';
 import { configureRankingInternalUsers } from './configure-ranking-internal-users';
-import { runWebScreenshot, webScreenshotHelp } from "./web-screenshot";
+import { runWebScreenshot } from "./web-screenshot";
+import { printReview, runWebReview } from "./web-review";
+import { printWebPerformance, webPerformanceSummary } from "./web-performance-summary";
 import { historicalBalanceHelp, nativeHelp, operationHelp, priorityHistoryHelp, upstreamsUsageHelp } from "./operation-help";
 import { measureQuotaMonitor } from './quota-monitor-measure';
 import { sampleQuotaMonitor } from './quota-monitor-sample';
@@ -58,7 +60,6 @@ interface Parsed {
   confirm: boolean;
   check: boolean;
   includeRecords: boolean;
-  overApi: boolean;
   overApiUrl: string | null;
   json: boolean;
   cacheOnly: boolean;
@@ -277,13 +278,15 @@ export function normalizeCliArgs(args: string[], defaultConfigPath: string | nul
 }
 
 export function parseArgs(args: string[]): Parsed {
+  if (args.filter(item => item === "--over-api").length > 1) throw new Error("--over-api 不能重复指定");
   const overApiUrl = value(args, "--over-api");
   if (value(args, "--target") !== null) throw new Error("--target 已退役；使用 --over-api <绝对 http(s) URL>");
   if (overApiUrl !== null) {
     let selected: URL;
     try { selected = new URL(overApiUrl); }
     catch { throw new Error("--over-api 必须是绝对 http(s) URL"); }
-    if (!["http:", "https:"].includes(selected.protocol) || selected.username || selected.password || selected.hash || selected.search) {
+    if (!/^https?:\/\/[^/\s]/iu.test(overApiUrl) || /[?#\\\s]/u.test(overApiUrl)
+      || !["http:", "https:"].includes(selected.protocol) || selected.username || selected.password || selected.hash || selected.search) {
       throw new Error("--over-api 必须是无凭据、查询或片段的绝对 http(s) URL");
     }
   }
@@ -301,18 +304,27 @@ export function parseArgs(args: string[]): Parsed {
     if (item.startsWith("--")) throw new Error(`unknown option ${item}`);
     command.push(item);
   }
-  if (command.join(" ") === "observability web-performance" && args.includes("--profile")
-      && (value(args,"--profile") !== "cpu" || args.includes("--start") || args.includes("--end"))) {
-    throw new Error("网页即时采样使用 --profile cpu，不带历史起止时间");
+  const action = command.join(" ");
+  if (command[0] === "native" && overApiUrl !== null)
+    throw new Error("native 只操作本机配置的实例，请移除 --over-api");
+  if (action === "observability web-performance" && args.includes("--profile")
+      && (value(args,"--profile") !== "cpu" || args.includes("--start") || args.includes("--end") || args.includes("--summary"))) {
+    throw new Error("网页即时采样使用 --profile cpu，不带历史起止时间或 --summary");
   }
-  if (args.includes("--screen") && (command.join(" ") !== "web screenshot" || !["mobile", "desktop"].includes(value(args,"--screen") ?? "")))
-    throw new Error("--screen 仅用于 web screenshot，取值 mobile 或 desktop");
+  if (args.includes("--screen") && (!["web screenshot","web review"].includes(action) || !["mobile", "desktop"].includes(value(args,"--screen") ?? "")))
+    throw new Error("--screen 仅用于 web screenshot 或 web review，取值 mobile 或 desktop");
+  if (action === "web review" || action === "observability web-performance") {
+    const allowed = new Set(["--config", "--over-api", "--profile", "--json",
+      ...(action === "web review" ? ["--scope","--screen","--rounds","--days","--output","--resume"] : ["--start","--end","--summary"])]);
+    for (const arg of args) if (arg.startsWith("--") && !allowed.delete(arg))
+      throw new Error(`${action} 不支持或重复指定了 ${arg}，请查看 ${action} --help`);
+  }
   if (args.includes("--wait") && (command.join(" ") !== "scores pool-quality-refresh" || !overApiUrl))
     throw new Error("--wait 仅用于 scores pool-quality-refresh --over-api <绝对 http(s) URL>");
   if (args.includes("--brief") && (!["observability patrol","observability followup"].includes(command.join(" ")) ||
     !args.includes("--json") || args.includes("--summary"))) throw new Error("--brief 仅用于 observability patrol/followup --json，不与 --summary 合用");
-  if (command.join(" ") !== "observability followup" && ["--resume","--workflow-id","--only"].some(flag=>args.includes(flag)))
-    throw new Error("--resume、--workflow-id 和 --only 仅适用于 observability followup");
+  if (action !== "observability followup" && (args.includes("--workflow-id") || args.includes("--only") || (args.includes("--resume") && action !== "web review")))
+    throw new Error("--workflow-id 和 --only 仅适用于 observability followup，--resume 也适用于 web review");
   if (command.join(" ") === "scores rank" && value(args, "--scope") !== null) {
     throw new Error("scores rank 不支持 --scope；请改用 --group/--account，或用 upstream-scheduling-v2 snapshot --scope <scope>");
   }
@@ -347,7 +359,6 @@ export function parseArgs(args: string[]): Parsed {
     confirm: args.includes("--confirm"),
     check: args.includes("--check"),
     includeRecords: args.includes("--include-records"),
-    overApi: args.includes("--over-api"),
     overApiUrl,
     json: args.includes("--json"),
     cacheOnly: args.includes("--cache-only"),
@@ -456,7 +467,8 @@ function help(): Record<string, unknown> {
       "records list|delete",
       "credit test",
       "api smoke --over-api <absolute-http(s)-URL>",
-      "web screenshot [--profile <owning smoke profile>] [--screen mobile|desktop] [--days 7|30] [--scope <enabled scope>] [--selector <css>] [--click-selector <css>] [--full-page] [--session-ttl-seconds N] [--burst-count 1..30] [--burst-interval 200ms..10s] [--manifest <absolute path>] --over-api <absolute-http(s)-URL>",
+      "web screenshot --help (单页、连拍、局部截图)",
+      "web review --help (全站首屏、指定页面、同窗遥测和失败续采)",
       "workflow status --id <workflow-id> --over-api <absolute-http(s)-URL>",
       "priority history --over-api <absolute-http(s)-URL> [--scope <configured-scope>] [--account <positive-id>]",
       "accounts import --file <json|ndjson|zip> --unit-cost-cny <CNY> [--plan-type k12|plus|team|free] [--priority 1 --capacity 3 --rate-multiplier 1000 --groups 2,3 --proxy-id 0] [--confirm] --over-api <absolute-http(s)-URL>",
@@ -847,6 +859,7 @@ function bindRuntimeCommands<T>(value: T, canonicalUrl: string): T {
 }
 
 function emit(value: Record<string, unknown>, json: boolean): void {
+  if (value.ok === false) process.exitCode = 1;
   if (json) {
     console.log(JSON.stringify(value, null, 2));
     return;
@@ -1089,12 +1102,17 @@ async function embedded(parsed: Parsed, config: ReturnType<typeof loadConfig>, t
 }
 
 async function remote(parsed: Parsed, config: ReturnType<typeof loadConfig>, target: HttpCliTarget): Promise<unknown> {
+  if (parsed.command.join(" ") === "web screenshot") return runWebScreenshot(parsed,config,target);
+  if (parsed.command.join(" ") === "web review") return runWebReview(parsed,config,target);
   const client = new AdminHttpClient(config, target);
   if (parsed.command[0] === "observability") {
     if (["report", "consumption-stalls", "costs", "web-performance"].includes(parsed.command[1] ?? "")) {
       assertObservabilityWindowPair(parsed.start, parsed.end);
     }
-    if (parsed.command[1] === "web-performance") return await client.webPerformance(parsed.start, parsed.end, parsed.profile === "cpu");
+    if (parsed.command[1] === "web-performance") {
+      const report = await client.webPerformance(parsed.start, parsed.end, parsed.profile === "cpu");
+      return !parsed.profile && (!parsed.json || parsed.summary) ? webPerformanceSummary(report) : report;
+    }
     if (parsed.command[1] === "verify") return await verifyObservationWindow(client, config);
     if (parsed.command[1] === "followup") {
       if (parsed.start || parsed.end) throw new Error("followup 仅使用 --id 的报告窗口");
@@ -1124,7 +1142,6 @@ async function remote(parsed: Parsed, config: ReturnType<typeof loadConfig>, tar
     throw new Error("observability requires patrol, followup, report, web-performance, consumption-stalls, costs, probe-costs, get --id, check, verify or configure --file");
   }
   const [group, action] = parsed.command;
-  if (group === "web" && action === "screenshot") return await runWebScreenshot(parsed, config, target);
   if (group === "bugteam" && action === "cost-monitor") {
     const phase = parsed.command[2];
     if (phase === "get") {
@@ -1860,7 +1877,6 @@ export async function runCli(args: string[]): Promise<void> {
     if (wantsHelp && args.includes("native")) return emit(nativeHelp(args[args.indexOf("native") + 1]), wantsJson);
     if (wantsHelp && args.some((item, index) => item === "upstreams" && args[index + 1] === "usage")) return emit(upstreamsUsageHelp(), wantsJson);
     if (wantsHelp && args.some((item, index) => item === "upstreams" && args[index + 1] === "usage-cache" && args[index + 2] === "restore")) return emit(historicalBalanceHelp(), wantsJson);
-    if (wantsHelp && args.includes("web") && args[args.indexOf("web") + 1] === "screenshot") return emit(webScreenshotHelp(), wantsJson);
     if (wantsHelp && args.includes("gateway")) return emit({ ok: true,
       commands: ["gateway service-policy [--confirm] --over-api <absolute-http(s)-URL> [--json]"],
       behavior: "默认预览；--confirm 提交异步作业，再用 workflow status 查询终态。--json 展开分组。",
@@ -1884,8 +1900,8 @@ export async function runCli(args: string[]): Promise<void> {
       throw new Error("--refresh/--cache-only 只适用于 upstream-scheduling-v2 snapshot");
     }
     const summaryCommand = parsed.command.join(" ");
-    if (parsed.summary && !(parsed.command[0] === "upstream-scheduling-v2" && parsed.command[1] === "snapshot") && summaryCommand !== "scores rank" && summaryCommand !== "upstreams status" && summaryCommand !== "upstreams usage-cache" && summaryCommand !== "observability followup") {
-      throw new Error("--summary 只适用于 upstream-scheduling-v2 snapshot、scores rank、upstreams usage-cache、upstreams status 或 observability followup");
+    if (parsed.summary && !["upstream-scheduling-v2 snapshot","scores rank","upstreams status","upstreams usage-cache","observability followup","observability web-performance"].includes(summaryCommand)) {
+      throw new Error("--summary 只适用于 upstream-scheduling-v2 snapshot、scores rank、upstreams usage-cache、upstreams status、observability followup 或 observability web-performance");
     }
     if (parsed.command.join(" ") === "observability configure") {
       if (!parsed.file) throw new Error("observability configure requires --file");
@@ -1893,23 +1909,23 @@ export async function runCli(args: string[]): Promise<void> {
     }
     const config = loadConfig(parsed.configPath);
     if (parsed.command.join(" ") === "config web-profiles") {
-      if (parsed.overApi) throw new Error("config web-profiles targets the local owning YAML");
+      if (parsed.overApiUrl) throw new Error("config web-profiles targets the local owning YAML");
       return emit(configureWebProfiles(parsed.configPath, parsed.confirm), parsed.json);
     }
     if (parsed.command.join(" ") === "config add-scope") {
-      if (!parsed.file || !parsed.scope || parsed.overApi) throw new Error("config add-scope requires --scope and --file and targets the local owning YAML");
+      if (!parsed.file || !parsed.scope || parsed.overApiUrl) throw new Error("config add-scope requires --scope and --file and targets the local owning YAML");
       return emit(addSchedulingScope(parsed.configPath, parsed.file, parsed.scope, parsed.confirm), parsed.json);
     }
     if (parsed.command.join(" ") === "config economics") {
-      if (!parsed.file || parsed.overApi) throw new Error("config economics requires local --file");
+      if (!parsed.file || parsed.overApiUrl) throw new Error("config economics requires local --file");
       return emit(configureEconomics(parsed.configPath, parsed.file, parsed.confirm), parsed.json);
     }
     if (parsed.command.join(' ') === 'config idle-probes') {
-      if (!parsed.file || parsed.overApi) throw new Error('config idle-probes requires --file and targets the local owning YAML');
+      if (!parsed.file || parsed.overApiUrl) throw new Error('config idle-probes requires --file and targets the local owning YAML');
       return emit(configureIdleProbes(parsed.configPath,parsed.file,parsed.confirm),parsed.json);
     }
     if (parsed.command.join(' ') === 'config ranking-internal-users') {
-      if (!parsed.file || parsed.overApi) throw new Error('config ranking-internal-users requires --file and targets the local owning YAML');
+      if (!parsed.file || parsed.overApiUrl) throw new Error('config ranking-internal-users requires --file and targets the local owning YAML');
       return emit(configureRankingInternalUsers(parsed.configPath, parsed.file, parsed.confirm), parsed.json);
     }
     if (parsed.command.join(" ") === "config validate") return emit({
@@ -1938,7 +1954,10 @@ export async function runCli(args: string[]): Promise<void> {
         throw new Error(`unknown native action ${action ?? ""}`);
       }
       if (parsed.component === null || parsed.component === "all") {
-        return emit(nativeAll(config, action, parsed.tail ?? 40, noBuild), parsed.json);
+        const all = nativeAll(config, action, parsed.tail ?? 40, noBuild);
+        if (action === "logs" && !parsed.json && Array.isArray(all.components))
+          all.components = all.components.map(row => boundedNativeLogs(row));
+        return emit(all, parsed.json);
       }
       const result = action === "start" ? nativeStart(config, parsed.component, undefined, noBuild)
         : action === "stop" ? nativeStop(config, parsed.component)
@@ -1947,6 +1966,7 @@ export async function runCli(args: string[]): Promise<void> {
       return emit(action === "logs" && !parsed.json ? boundedNativeLogs(result) : result, parsed.json);
     }
     const nativeReadCommand = (
+      parsed.command[0] === "web" ||
       parsed.command[0] === "gateway" ||
       parsed.command.join(' ') === 'accounts idle-probe verify' ||
       parsed.command.join(' ') === 'accounts idle-probe review' ||
@@ -1986,7 +2006,9 @@ export async function runCli(args: string[]): Promise<void> {
     const routedResult = target.mode === "http" ? bindRuntimeCommands(result, target.baseUrl) : result;
     const output: Record<string, unknown> = { target: targetId, canonicalUrl: target.mode === "http" ? target.baseUrl : null, transport: target.mode === "embedded" ? "local-dispatcher" : "http", ...routedResult as Record<string, unknown> };
     if (output.ok === false) process.exitCode = 1;
-    if (parsed.json && ["observability patrol","observability followup"].includes(summaryCommand)) console.log(parsed.brief?formatPatrolBrief(output):JSON.stringify(output));
+    if (!parsed.json && summaryCommand === "web review") printReview(result as Awaited<ReturnType<typeof runWebReview>>);
+    else if (!parsed.json && summaryCommand === "observability web-performance" && !parsed.profile) printWebPerformance(result as ReturnType<typeof webPerformanceSummary>);
+    else if (parsed.json && ["observability patrol","observability followup"].includes(summaryCommand)) console.log(parsed.brief?formatPatrolBrief(output):JSON.stringify(output));
     else if (parsed.command.join(" ") === "scores rank") emitScoreRanking(output, parsed.json, parsed.summary);
     else if (parsed.command.join(' ') === 'accounts idle-probe verify' && !parsed.json) printProbeVerification(output);
     else if (summaryCommand === "upstream-scheduling-v2 verify" && !parsed.json) {

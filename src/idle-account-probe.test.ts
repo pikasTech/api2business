@@ -3,6 +3,7 @@ import type { AppConfig } from "./config";
 import { loadConfig } from "./config";
 import { IdleAccountProbeService, idleProbeCandidatesSql, idleProbeCoverageSql, idleProbeRequestJitterMs, idleProbeRollingUsageSql, PROBE_COMPACT_CACHE_MIN_KNOWN_SAMPLES, selectIdleProbeModel, selectIdleProbeModels, selectProbeCacheMode } from "./idle-account-probe";
 import type { Sub2ApiReadClient } from "./sub2api-read-executor";
+import { errorResponse } from "./http";
 
 const config = {
   sub2api: {
@@ -37,6 +38,48 @@ function reads(rows: Array<Record<string, unknown>>, queries: unknown[][] = []):
     status: () => ({}) as ReturnType<Sub2ApiReadClient["status"]>,
   };
 }
+
+test("unknown, disabled and blank scope are input errors, never default or server failures", async () => {
+  const settings = loadConfig("config/api2business.example.yaml");
+  const scheduling = settings.operations.upstreamSchedulingV2!;
+  scheduling.enabled = true;
+  scheduling.scopes.disabled = { ...scheduling.scopes.codex!, enabled: false };
+  const queries: unknown[][] = [];
+  const service = new IdleAccountProbeService(settings, reads([], queries), null);
+  for (const scope of ["unknown", "disabled", "", "  ", "__proto__", "x".repeat(90)]) {
+    for (const query of [() => service.coverage(120, "manual", scope), () => service.plan([], "manual", scope)]) {
+      const error = await query().then(() => null, (reason: unknown) => reason);
+      expect(error).toBeInstanceOf(Error);
+      const response = errorResponse(error);
+      expect(response.status).toBe(400);
+      expect(await response.json()).toMatchObject({ ok: false, code: "idle_probe_scope_unavailable" });
+    }
+  }
+  expect(queries).toEqual([]);
+});
+
+test("valid scope uses its configured filters and real query errors remain server errors", async () => {
+  const settings = loadConfig("config/api2business.example.yaml");
+  const scheduling = settings.operations.upstreamSchedulingV2!;
+  scheduling.enabled = true;
+  const base = Object.values(scheduling.scopes)[0]!;
+  scheduling.scopes.check = { ...base, enabled: true, eligibleGroupIds: [17, 18], idleProbeModels: ["chosen"] };
+  const queries: unknown[][] = [];
+  const service = new IdleAccountProbeService(settings, reads([
+    { account_id: 1, coverage_required: true, model_mapping_keys: ["other"] },
+    { account_id: 2, coverage_required: true, model_mapping_keys: ["chosen"], record_count: 2 },
+    { account_id: 3, coverage_required: true, model_mapping_keys: ["chosen"], record_count: 0 },
+  ], queries), null);
+  expect(await service.coverage(120, "manual", "check")).toMatchObject({
+    ok: false, targetCount: 2, coveredCount: 1, missingCount: 1, modelSkippedAccountIds: [1],
+  });
+  expect(queries).toEqual([[120,"17,18",base.platform]]);
+  const broken = new IdleAccountProbeService(settings, {
+    ...reads([]), query: async () => { throw new Error("idle probe scope is unavailable: downstream"); },
+  }, null);
+  const failure = await broken.coverage(120,"manual","check").catch((error: unknown) => error);
+  expect(errorResponse(failure).status).toBe(500);
+});
 
 test("idle probe selects only normal schedulable API-key accounts", async () => {
   expect(idleProbeCandidatesSql).toContain("LOWER(TRIM(COALESCE(a.type, ''))) <> 'oauth'");

@@ -1,3 +1,6 @@
+import { webReviewHelp } from "./web-review-plan";
+import { webScreenshotHelp } from "./web-screenshot";
+
 const entry = "bun skills/api2business/scripts/api2business-cli.ts";
 
 const configOption = "可选；Api2Business 仓库根自动读取 config/api2business.yaml，其他 cwd 必须显式传入 owning YAML；查看帮助不加载配置";
@@ -46,14 +49,15 @@ export function nativeHelp(action?: string): Record<string, unknown> {
   return {
     ok: true,
     command: `native${selected ? ` ${selected}` : ""}`,
-    usage: `${entry} --config <owning-YAML> native ${selected ?? "start|stop|status|logs"} [--component all|api|worker|web]${!selected || selected === "logs" ? " [--tail N]" : ""} [--json]`,
+    usage: `${entry} [--config <owning-YAML>] native ${selected ?? "start|stop|status|logs"} [--component all|api|worker|web]${!selected || selected === "start" ? " [--no-build]" : ""}${!selected || selected === "logs" ? " [--tail N]" : ""} [--json]`,
     options: {
-      "--config": "必填；实际执行时从 owning YAML 解析唯一实例，不按环境回退",
+      "--config": "仓库根自动读取 config/api2business.yaml，其他目录显式传 owning YAML。",
+      ...(!selected || selected === "start" ? { "--no-build": "Compose 仅使用已构建镜像，仍需检查实际运行版本。" } : {}),
       "--component": "all、api、worker 或 web；省略时为 all",
       ...(!selected || selected === "logs" ? { "--tail": "日志尾部行数；省略时为 40" } : {}),
       "--json": "输出结构化回执",
     },
-    behavior: "生命周期操作只作用于 YAML 选中的实例；Compose 模式 start 构建并启动，status 和 logs 只读。查看帮助不加载配置、不启动服务。",
+    behavior: "仅作用于 YAML 选中的实例。Compose 聚合启动后回读同项目状态。状态缺失、未运行或健康检查未通过时返回非零。无健康检查的组件显示 health=null，需经正式入口核验。",
   };
 }
 
@@ -693,6 +697,20 @@ export function errorsCommitStageHelp(): Record<string, unknown> {
 }
 
 export function observabilityActionHelp(action: string): Record<string, unknown> {
+  if (action === "web-performance") return {
+    ok: true, command: "observability web-performance",
+    usage: `${entry} observability web-performance [--start ISO --end ISO | --profile cpu] --over-api <absolute-http(s)-URL> [--summary] [--json]`,
+    options: {
+      "--config": configOption, "--over-api": overApiOption,
+      "--start": "与 --end 成对使用，含时区，默认过去 24 小时。",
+      "--end": "截止时刻不含在内，使用带时区的 ISO 时间。",
+      "--profile": "仅 cpu，对当前 API 单次采样约 20 秒，不带时间窗或 --summary。",
+      "--summary": "汇总浏览器实访、验收样本数，分页面、版本、初始尺寸列出首屏 P50、P95 和样本数。",
+      "--json": "默认返回完整历史分组。加 --summary 仅返回主要指标和计数。",
+    },
+    behavior: "默认只读网页遥测，不生成巡检报告，也不采集页面。即时 CPU 采样单独执行。",
+    verification: "先核对时间窗和来源。数字实绘只读 summaryPaintMs，首屏就绪读 firstViewMs。无样本时不做推断。",
+  };
   const common = {
     "--config": configOption,
     "--over-api": overApiOption,
@@ -808,6 +826,8 @@ export function observabilityActionHelp(action: string): Record<string, unknown>
 
 export function operationHelp(args: string[]): Record<string, unknown> | null {
   const position = (first: string, second?: string): number => args.findIndex((item, index) => item === first && (second === undefined || args[index + 1] === second));
+  if (position("web", "review") >= 0) return webReviewHelp();
+  if (position("web", "screenshot") >= 0) return webScreenshotHelp();
   const actionAfter = (start: number, actions: readonly string[]): string | undefined => args.slice(start + 1).find((item) => actions.includes(item));
   if (position("scores", "pool-quality") >= 0 || position("scores", "pool-quality-refresh") >= 0) {
     const refresh = position("scores", "pool-quality-refresh") >= 0;
@@ -835,8 +855,8 @@ export function operationHelp(args: string[]): Record<string, unknown> | null {
   if (position('config','idle-probes') >= 0) return {ok:true, command:'config idle-probes', usage:'config idle-probes --file <scope-policy.json> [--confirm]', behavior:'只修改本地 owning YAML。输入为作用域到 {mode?, enabled?, intervalSeconds?} 的对象，默认预览；未列出的字段和作用域保持原状。周期修改后重启 worker，并核对自动调度间隔。'};
   if (position('config','web-profiles') >= 0) return {
     ok:true, command:'config web-profiles', usage:`${entry} --config <owning-YAML> config web-profiles [--confirm] [--json]`,
-    behavior:'预览示例 YAML 中的页面验收配置。--confirm 补齐缺少的页面和附加视口，同步同路径页面的就绪选择器，保留已有视口、登录配置和自定义路径。',
-    verification:'再次预览，确认 changes 为空。使用 web screenshot 核对数据及截图。'
+    behavior:'预览示例 YAML 中的页面验收配置。--confirm 补齐缺少的页面和附加视口，同步同路径页面的就绪选择器，清理已退役的内置独立毛利页。保留已有视口、登录配置和自定义路径。',
+    verification:'再次预览，确认 changes 为空。使用 web review 核对首屏和截图。'
   };
   if (position('config','ranking-internal-users') >= 0) return {ok:true, command:'config ranking-internal-users', usage:'bun skills/api2business/scripts/api2business-cli.ts --config <owning-YAML> config ranking-internal-users --file <identities.json> [--confirm] [--json]', behavior:'输入是用户名、完整邮箱或邮箱本地部分组成的 JSON 字符串数组，也可用 {identities, relayApiKeyIds} 排除中转密钥的重复用量；默认预览，--confirm 通过唯一受控入口写入 ranking.internalIdentities。身份值不出现在回执中。', verification:'预览和变更回执只披露账号数量，不输出身份。确认写入后按项目 CLI 重启 API 并核验新配置生效。'};
   if (position("accounts", "combo-probe") >= 0) return {

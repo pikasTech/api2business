@@ -483,6 +483,8 @@ test("template application writes Grok rules without touching another platform",
 test("template application separates converted DeepSeek from ordinary DeepSeek", async () => {
   const config = loadConfig("config/api2business.example.yaml");
   const rules = config.operations.upstreamManagement.failoverRulesByPlatform.deepseek;
+  let convertedRules: unknown = [];
+  let regularRules: unknown = rules;
   const calls: Array<{ ids: number[]; platform?: string; policy?: { converted?: boolean; poolMode?: boolean; tempUnschedulableEnabled?: boolean; rules?: unknown[] } }> = [];
   const readResult = {
     queueDurationMs: 0,
@@ -498,8 +500,8 @@ test("template application separates converted DeepSeek from ordinary DeepSeek",
       ...readResult,
       rows: String(input.kind).includes("verify")
         ? [
-          { id: 480, pool_mode: false, temp_enabled: true, temp_rules: rules },
-          { id: 1554, pool_mode: true, temp_enabled: false, temp_rules: [] },
+          { id: 480, pool_mode: false, temp_enabled: true, temp_rules: regularRules },
+          { id: 1554, pool_mode: true, temp_enabled: false, temp_rules: convertedRules },
         ]
         : [
           { id: 480, platform: "deepseek", base_url: "https://api.deepseek.com" },
@@ -544,6 +546,14 @@ test("template application separates converted DeepSeek from ordinary DeepSeek",
       policy: expect.objectContaining({ converted: true, poolMode: true, tempUnschedulableEnabled: false, rules: [] }),
     }),
   ]));
+  regularRules = JSON.stringify(rules.map(rule => ({ ...rule, scope:"model" })));
+  for (const [invalid,reason] of [["{private-invalid","invalid-template-json"],["null","invalid-template-shape"],
+    [{}, "invalid-template-shape"],[[null],"invalid-template-shape"]]) {
+    convertedRules = invalid;
+    const readback = await service.applyTemplate([480,1554]);
+    expect(readback).toMatchObject({ok:false, verified:[480], misaligned:[{accountId:1554,reason,rulesAligned:false}]});
+    expect(JSON.stringify(readback)).not.toContain("private-invalid");
+  }
 });
 
 test("updating a converted DeepSeek account restores pool mode and disables temporary scheduling", async () => {

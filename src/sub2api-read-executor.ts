@@ -50,6 +50,8 @@ export interface Sub2ApiReadStatus {
   queueTimeouts: number;
   queryTimeouts: number;
   connectionRecycles: number;
+  cleanupFailures?: number;
+  lastCleanupError?: { at: string; reason: string } | null;
   failedQueries: number;
   maximumObservedDatabaseConcurrency: number;
   lastCompletedAt: string | null;
@@ -143,6 +145,8 @@ export class SingleConnectionSub2ApiReadExecutor implements Sub2ApiReadClient {
     queueTimeouts: 0,
     queryTimeouts: 0,
     connectionRecycles: 0,
+    cleanupFailures: 0,
+    lastCleanupError: null,
     failedQueries: 0,
     maximumObservedDatabaseConcurrency: 0,
     lastCompletedAt: null,
@@ -231,9 +235,10 @@ export class SingleConnectionSub2ApiReadExecutor implements Sub2ApiReadClient {
     });
     const shared = promise as Promise<Sub2ApiReadResult<Record<string, unknown>>>;
     this.inFlight.set(input.key, shared);
-    void shared.finally(() => {
+    const release = () => {
       if (this.inFlight.get(input.key) === shared) this.inFlight.delete(input.key);
-    }).catch(() => undefined);
+    };
+    void shared.then(release,release);
     void this.drain();
     return promise.then(result => {
       recordPhase("broker_queue_max", result.queueDurationMs);
@@ -414,7 +419,7 @@ export class SingleConnectionSub2ApiReadExecutor implements Sub2ApiReadClient {
         } catch (error) {
           const watchdogExpired = error instanceof Error
             && error.name === "sub2api_read_query_timeout";
-          if (watchdogExpired) void databaseOperation.catch(() => undefined);
+          // Promise.race already observes late rejections of databaseOperation.
           if (watchdogExpired || isRecoverableDatabaseConnectionError(error)) {
             await this.recycleDatabase();
           }
@@ -476,9 +481,26 @@ export class SingleConnectionSub2ApiReadExecutor implements Sub2ApiReadClient {
     if (this.databaseOverride) return;
     const expired = this.database;
     this.database = this.createDatabase(this.databaseUrl);
-    await Promise.race([
-      expired.close({ timeout: 1 }).catch(() => undefined),
-      Bun.sleep(1500),
-    ]);
+    const reason = await closeRecycledDatabase(expired);
+    if (reason) {
+      this.metrics.cleanupFailures = (this.metrics.cleanupFailures ?? 0) + 1;
+      this.metrics.lastCleanupError = { at: new Date().toISOString(), reason };
+      console.warn(JSON.stringify({component:"sub2api-read-broker",phase:"recycle-close",reason}));
+    }
   }
+}
+
+// Cleanup must not mask a query failure or prevent retry on the replacement
+// connection. Keep a safe classification separate from the query error.
+export async function closeRecycledDatabase(database: Pick<ScoreDatabaseLike,"close">, budgetMs=1500) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const timeout = new Promise<string>(resolve => {
+      timer = setTimeout(()=>resolve("close-timeout"),budgetMs);
+    });
+    return await Promise.race([database.close({timeout:1}).then(()=>null),timeout]);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException | null)?.code;
+    return typeof code === "string" && /^[A-Z0-9_]{2,45}$/u.test(code) ? "close-failed/"+code : "close-failed";
+  } finally { clearTimeout(timer); }
 }

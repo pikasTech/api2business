@@ -12,6 +12,12 @@ export function configureWebProfiles(path: string, confirm: boolean) {
   const profiles = document.getIn(['webProbe', 'smokeProfiles'])
   if (document.errors.length || !isMap(profiles) || !profiles.range) throw new Error('webProbe.smokeProfiles must be a YAML mapping')
   const changes = []
+  // The retired standalone page moved into ranking. Keep local paths and selectors.
+  if (!template.webProbe.smokeProfiles.profit && profiles.getIn(['profit','path']) === '/profit'
+    && profiles.getIn(['profit','readySelector']) === '#profit-window[data-ready="true"]') {
+    profiles.delete('profit')
+    changes.push({ name:'profit', action:'remove-retired-page' })
+  }
   for (const [name, profile] of Object.entries(template.webProbe.smokeProfiles)) {
     if (!profiles.has(name)) {
       profiles.set(name, document.createNode(profile))
