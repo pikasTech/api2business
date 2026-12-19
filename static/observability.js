@@ -125,7 +125,10 @@ async function load(fresh=false) {
         globalThis.__a2bView?.finish('error')
         if (!hasData) $('ob-cards').replaceChildren()
       }
-      if (target === $('ob-probe-state')) globalThis.__a2bView?.detail('probeCosts', true)
+      if (target === $('ob-probe-state')) {
+        globalThis.__a2bView?.detail('probeCosts', true)
+        if (!hasData) $('ob-probe-summary').replaceChildren()
+      }
       target.textContent = '读取失败：' + error.message + (hasData ? ' · 保留原数据' : '')
     } finally { target.removeAttribute('aria-busy') }
   }
@@ -179,7 +182,7 @@ const perfFields = {
   proxySendMs: '代理至发出请求', toHandlerMs: '代理至应用开始处理', returnWaitMs: '处理后至代理收到响应头',
   loopMaxMs: '应用近期最大事件循环延迟', proxyMs: '代理至应用往返', proxyWaitMs: '代理往返扣除应用处理', serverMs: '服务端处理', cacheReadMs: '读缓存', cacheWriteMs: '写缓存', computeMs: '刷新计算',
   operationsMaxMs: '经营库最长读取', queueMaxMs: '用量排队最长等待', queryMaxMs: '用量最长查询', afterApiMs: '接收后至可见',
-  blockingMs: '主线程阻塞', errorMs: '错误显示',
+  blockingMs: '主线程阻塞', errorMs: '错误显示', firstScriptErrorMs: '首次脚本错误', shiftStartMs: '首次布局偏移',
 }
 const metricValue = (value, key) => value == null ? '—' : key === 'cls' ? number(value,3)
     : key === 'scriptCount' ? number(value, 1)
@@ -196,11 +199,16 @@ function timingTable(timings, heading) {
 function perfDetails(row) {
   const success = { ...row.timings }
   delete success.errorMs
+  const shifts = [['shiftHeader','导航'],['shiftCards','指标卡'],['shiftChart','图表'],['shiftTable','表格'],
+    ['shiftForm','表单'],['shiftOther','其他']].filter(([key]) => success[key]?.count)
+    .map(([key,title]) => title+' '+success[key].count).join(' · ')
   return `
     <p class="section-state">版本 ${escape(row.revision)} · ${time(row.latest)} · 成功 ${row.ready} · 失败 ${row.errors} · 提前离开 ${row.abandoned} · 脚本错误 ${row.scriptErrors}</p>
     <p class="section-state">首屏读取异常访问数 · 网络 ${row.networkErrors ?? 0} · 超时 ${row.readTimeouts ?? 0} · HTTP ${row.httpErrors ?? 0} · 响应异常 ${row.responseErrors ?? 0}</p>
     <p class="section-state">随文档返回 ${row.prefilled ?? 0} · 内存命中 ${row.memory} · 持久缓存或快照命中 ${row.hits} · 缓存缺失 ${row.misses} · 网络重试 ${row.retried ?? 0} 次访问</p>
     <p class="section-state">入口脚本重试 ${row.assetRetries ?? 0} · 成功恢复 ${row.assetsRecovered ?? 0} · 样式重试 ${row.styleRetries ?? 0} · 样式失败 ${row.styleErrors ?? 0}${row.page === 'upstream-scheduling-v2' ? ' · 沿用上次快照 ' + (row.previousSnapshots ?? 0) : row.page === 'ranking' ? ' · 沿用当日汇总 ' + (row.alternateDaily ?? 0) : ''}</p>
+    <p class="section-state">脚本运行失败 ${row.runtimeErrors ?? 0} · 异步异常 ${row.rejections ?? 0} · 脚本下载失败 ${row.assetErrors ?? 0} · 尺寸观察警告 ${row.resizeWarnings ?? 0} · 指标库加载失败 ${row.vitalsErrors ?? 0} · 遥测重试 ${row.beaconRetries ?? 0}</p>
+    ${shifts ? '<p class="section-state">首次偏移涉及的区域 · '+shifts+'</p>' : ''}
     ${timingTable(success,'首屏成功')}
     ${timingTable(row.failureTimings,'首屏失败')}
     ${timingTable(row.exitTimings,'提前离开')}

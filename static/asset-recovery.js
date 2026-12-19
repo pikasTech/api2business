@@ -48,7 +48,7 @@
     const payload = { id: crypto.randomUUID(), revision: build, viewport,
       page: globalThis.__a2bPerformanceOnly ? 'web-performance' : page, source: navigator.webdriver ? 'probe' : 'browser',
       outcome, final: true, metrics: { ...metrics, documentMs: nav?.responseEnd,
-        ...(outcome === 'error' ? { jsErrors: 1, errorMs: end } : { leftMs: end }) } }
+        ...(outcome === 'error' ? { jsErrors: 1, assetErrors: 1, firstScriptErrorMs: end, errorMs: end } : { leftMs: end }) } }
     void fetch('/api/observability/web-performance', { method: 'POST', keepalive: true, cache: 'no-store',
       referrerPolicy: 'no-referrer', headers:{ 'content-type':'application/json' }, body: JSON.stringify(payload) })
       .then(response => { if (!response.ok && response.status !== 401) console.warn('未能记录首屏脚本错误') })

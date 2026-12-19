@@ -37,7 +37,10 @@ export const probeCostSql = `WITH ${observedRateEventsSql}, probe_keys AS (
     COALESCE(NULLIF(TRIM(u.requested_model),''),NULLIF(TRIM(u.model),''),'unknown') AS model
   FROM usage_logs u
   WHERE u.created_at >= $1::timestamptz AND u.created_at < $2::timestamptz
-    AND (u.api_key_id IN (SELECT id FROM probe_keys) OR u.group_id IN (SELECT id FROM probe_groups))
+    -- Two array probes let PostgreSQL combine the existing (identity, time)
+    -- indexes. OR keeps a request matching both identities counted once.
+    AND (u.api_key_id = ANY(ARRAY(SELECT id FROM probe_keys))
+      OR u.group_id = ANY(ARRAY(SELECT id FROM probe_groups)))
 ), rate_intervals AS MATERIALIZED (
   SELECT account_id,at,rate_cny,wallet_rate_cny,
     LEAD(at) OVER (PARTITION BY account_id ORDER BY at,rate_cny) AS next_at
@@ -82,7 +85,10 @@ export const probeCostSql = `WITH ${observedRateEventsSql}, probe_keys AS (
 ), account_rows AS (
   SELECT id,name,platform,type,RTRIM(COALESCE(credentials->>'base_url',''),'/') AS base_url,
     deleted_at IS NULL AS active
-  FROM accounts WHERE (deleted_at IS NULL AND type='apikey') OR id IN (SELECT account_id FROM probe_costs)
+  FROM accounts a
+  LEFT JOIN (SELECT DISTINCT account_id FROM probe_costs WHERE account_id IS NOT NULL) used
+    ON used.account_id=a.id
+  WHERE (a.deleted_at IS NULL AND a.type='apikey') OR used.account_id IS NOT NULL
 ), group_rows AS (
   SELECT id,name FROM groups WHERE id IN (SELECT group_id FROM probe_costs WHERE group_id IS NOT NULL)
 )

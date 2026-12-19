@@ -118,6 +118,9 @@ test.skipIf(!process.env.TEST_OPERATIONS_POOL)("PostgreSQL preserves late vital 
       const start = new Date(Date.now()-1000).toISOString();
       const visit = { ...sample, id: crypto.randomUUID(), revision: crypto.randomUUID().slice(0,8) };
       await store.observeWeb(visit);
+      const action = {...visit, metrics:{...visit.metrics,monthViewMs:251,autoViewMs:1320,beaconRetries:1}};
+      await store.observeWeb(action);
+      await store.observeWeb({...action,metrics:{...action.metrics,monthViewMs:999,rejections:1,jsErrors:1}});
       const final = {...visit, final:true, metrics:{...visit.metrics,inpMs:16,cls:0.018}};
       await store.observeWeb(final);
       await store.observeWeb(visit);
@@ -131,6 +134,9 @@ test.skipIf(!process.env.TEST_OPERATIONS_POOL)("PostgreSQL preserves late vital 
       const visits = rows.find(row=>row.source==="browser" && row.viewport==="mobile");
       expect(visits).toMatchObject({visits:4,ready:2,abandoned:1,errors:1,httpErrors:0,networkErrors:1,readTimeouts:1,responseErrors:0});
       expect(visits.timings.firstViewMs).toEqual({count:2,p50:270,p95:405});
+      expect(visits.timings.monthViewMs).toEqual({count:1,p50:251,p95:251});
+      expect(visits.timings.autoViewMs.p50).toBe(1320);
+      expect(visits).toMatchObject({beaconRetries:1,rejections:1,scriptErrors:1});
       expect(visits.assetRetries).toBe(1);
       expect(visits.timings.fcpMs).toEqual({count:1,p50:40,p95:40});
       expect(visits.failureTimings.fcpMs).toEqual({count:1,p50:70,p95:70});

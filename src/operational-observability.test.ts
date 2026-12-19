@@ -228,7 +228,8 @@ test('success SLO requires strictly above 95 without rounding; historical compar
 test('concurrent probe cost views share reads and a failed read releases the window', async () => {
   let requests=0;
   const store={observedCostRates:async()=>[],getUpstreamUsageCache:async()=>[]};
-  const reads={query:async()=>{
+  const reads={query:async(input:{setupStatements?:string[]})=>{
+    expect(input.setupStatements).toEqual(["SET LOCAL jit = off"]);
     requests++;
     if (requests===1) throw Error('fixture unavailable');
     return {rows:[{facts:{days:[],probeCosts:[]}}]};

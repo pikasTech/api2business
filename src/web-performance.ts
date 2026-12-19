@@ -2,7 +2,9 @@
 // exception strings and user/session identities do not belong in telemetry.
 const pages = ["upstream-scheduling-v2", "quota-monitor", "observability", "ranking", "lottery",
   "operations", "web-performance", "oauth-cost", "bugteam-cost", "account-import", "upstreams", "login"];
-const metrics = ["assetRetryMs", "assetRecoveryMs", "styleRetries", "styleErrors", "previousSnapshot",
+const metrics = ["runtimeErrors", "rejections", "resizeWarnings", "assetErrors", "vitalsErrors", "beaconRetries",
+  "firstScriptErrorMs", "shiftStartMs","shiftTable","shiftCards","shiftHeader","shiftChart","shiftForm","shiftOther",
+  "assetRetryMs", "assetRecoveryMs", "styleRetries", "styleErrors", "previousSnapshot",
   "alternateDaily", "weekViewMs", "weekErrorMs", "monthViewMs", "monthErrorMs", "autoViewMs", "autoErrorMs",
   "autoServerMs", "autoRatesMaxMs", "autoQueueMaxMs", "autoQueryMaxMs",
   "headerMs", "documentDownloadMs", "cardsBeforeEndMs", "leftMs", "moduleMs", "documentMs", "ttfbMs", "fcpMs", "lcpMs", "cls", "inpMs", "blockingMs",
@@ -66,6 +68,12 @@ WITH views AS MATERIALIZED (
     COUNT(*) FILTER (WHERE metrics ? 'alternateDaily')::int AS "alternateDaily",
     COUNT(*) FILTER (WHERE metrics ? 'previousSnapshot')::int AS "previousSnapshots",
     COUNT(*) FILTER (WHERE metrics ? 'jsErrors')::int AS "scriptErrors",
+    COUNT(*) FILTER (WHERE metrics ? 'runtimeErrors')::int AS "runtimeErrors",
+    COUNT(*) FILTER (WHERE metrics ? 'rejections')::int AS "rejections",
+    COUNT(*) FILTER (WHERE metrics ? 'resizeWarnings')::int AS "resizeWarnings",
+    COUNT(*) FILTER (WHERE metrics ? 'assetErrors')::int AS "assetErrors",
+    COUNT(*) FILTER (WHERE metrics ? 'vitalsErrors')::int AS "vitalsErrors",
+    COUNT(*) FILTER (WHERE metrics ? 'beaconRetries')::int AS "beaconRetries",
     COUNT(*) FILTER (WHERE metrics ? 'readTimeouts')::int AS "readTimeouts",
     COUNT(*) FILTER (WHERE metrics ? 'httpErrors')::int AS "httpErrors",
     COUNT(*) FILTER (WHERE metrics ? 'networkErrors')::int AS "networkErrors",
