@@ -29,6 +29,13 @@
 - 核对浏览器标记与首屏真实数据。发现延迟先区分请求启动晚、后端排队、
   响应下载或主线程绘制慢。对比前后固定页面、视口和缓存状态。
 
+- 先按页面、初始屏宽和版本定位，缺少真实访问样本时另列验收探测。
+  需要确认主线程长时间占用时，可由管理 CLI 单次运行
+  `observability web-performance --profile cpu --over-api <绝对 http(s) URL> --json`。
+  按 20 毫秒间隔采样约 20 秒，不带历史窗口。
+  用 `started`、`elapsedMs` 与 `recentLoopMaxMs` 对齐时间段，
+  核对 `top`、`seconds` 的文件、函数和命中数。空闲时样本很少，不能反推请求耗时。
+
 ## 最短操作
 
 - [巡检执行与交付](../../../docs/specs/operational-observability.md#自动巡检执行与交付)

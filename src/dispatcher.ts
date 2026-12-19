@@ -15,7 +15,7 @@ export async function dispatchDirect(services: DispatcherServices, command: AppC
   if (command.kind === "scores.refresh") return await services.scores.refresh();
   if (command.kind === "scores.rank") return await services.scores.rank(command.recentCallLimit, command.accountSelector, command.groupSelector);
   if (command.kind === "ranking.get") return await services.lottery.ranking(new Date(), command);
-  if (command.kind === "lottery.publicState") return await services.lottery.publicState();
+  if (command.kind === "lottery.publicState") return await services.lottery.publicState(command.summary);
   if (command.kind === "lottery.publicDraw") return await services.lottery.publicDraw();
   if (command.kind === "lottery.status") return await services.lottery.status(false);
   if (command.kind === "lottery.draw") return { ok: true, record: await services.lottery.draw() };

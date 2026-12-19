@@ -9,7 +9,7 @@ export const observabilityHelp={ok:true,commands:[
   'observability followup --id UUID --scope NAME[,NAME...] [--resume] [--workflow-id ID] [--only SOURCE[,SOURCE...]] [--summary] --over-api <absolute-http(s)-URL> --json [--brief] (复用报告 ID 补查)',
   'observability patrol --scope NAME[,NAME...] --start ISO --end ISO --over-api <absolute-http(s)-URL> --json [--brief] (固定窗口报告、快照、七日探活成本)',
   'observability report [--start ISO --end ISO] --over-api <absolute-http(s)-URL> [--include-records] (default: last 2 hours)',
-  'observability web-performance [--start ISO --end ISO] --over-api <absolute-http(s)-URL> --json (默认最近 24 小时，浏览器与验收探测分组统计)',
+  'observability web-performance [--start ISO --end ISO | --profile cpu] --over-api <absolute-http(s)-URL> --json (默认最近 24 小时，浏览器与验收探测分组统计)',
   'observability consumption-stalls [--start ISO --end ISO] --over-api <absolute-http(s)-URL> (只读两窗消耗停滞与独立告警读模型)',
   'observability costs [--start ISO --end ISO] --over-api <absolute-http(s)-URL> [--include-records] (默认过去七天逐日实际成本、共享钱包余额及缺失记录)',
   'observability probe-costs [--days 1..90] [--end ISO] --over-api <absolute-http(s)-URL> [--json] (默认七天；按配置时区统计探活额度、成本覆盖和分布)',

@@ -301,6 +301,10 @@ export function parseArgs(args: string[]): Parsed {
     if (item.startsWith("--")) throw new Error(`unknown option ${item}`);
     command.push(item);
   }
+  if (command.join(" ") === "observability web-performance" && args.includes("--profile")
+      && (value(args,"--profile") !== "cpu" || args.includes("--start") || args.includes("--end"))) {
+    throw new Error("网页即时采样使用 --profile cpu，不带历史起止时间");
+  }
   if (args.includes("--screen") && (command.join(" ") !== "web screenshot" || !["mobile", "desktop"].includes(value(args,"--screen") ?? "")))
     throw new Error("--screen 仅用于 web screenshot，取值 mobile 或 desktop");
   if (args.includes("--wait") && (command.join(" ") !== "scores pool-quality-refresh" || !overApiUrl))
@@ -1090,7 +1094,7 @@ async function remote(parsed: Parsed, config: ReturnType<typeof loadConfig>, tar
     if (["report", "consumption-stalls", "costs", "web-performance"].includes(parsed.command[1] ?? "")) {
       assertObservabilityWindowPair(parsed.start, parsed.end);
     }
-    if (parsed.command[1] === "web-performance") return await client.webPerformance(parsed.start, parsed.end);
+    if (parsed.command[1] === "web-performance") return await client.webPerformance(parsed.start, parsed.end, parsed.profile === "cpu");
     if (parsed.command[1] === "verify") return await verifyObservationWindow(client, config);
     if (parsed.command[1] === "followup") {
       if (parsed.start || parsed.end) throw new Error("followup 仅使用 --id 的报告窗口");

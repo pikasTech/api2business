@@ -534,11 +534,12 @@ export class AdminHttpClient {
     if (period) query.set("period", period);
     return this.request(`/api/operations/ledger?${query.toString()}`, {}, 60000);
   }
-  webPerformance(start?: string | null, end?: string | null): Promise<Record<string, unknown>> {
+  webPerformance(start?: string | null, end?: string | null, cpu = false): Promise<Record<string, unknown>> {
     const query = new URLSearchParams();
     if (start) query.set("start",start);
     if (end) query.set("end",end);
-    return this.request("/api/observability/web-performance" + (query.size ? "?" + query : ""), {}, 60000);
+    if (cpu) query.set("profile", "cpu");
+    return this.request("/api/observability/web-performance" + (query.size ? "?" + query : ""), {}, cpu ? 90000 : 60000);
   }
   observationReport(start?: string | null, end?: string | null): Promise<Record<string, unknown>> {
     const query=new URLSearchParams();

@@ -878,7 +878,7 @@ async function lotteryPage() {
   const update = async (result = '') => {
     refresh.disabled = button.disabled = true
     try {
-      renderLottery(await requestJson('/api/lottery', { refresh: true }))
+      renderLottery(await requestJson('/api/lottery?view=summary', { refresh: true }))
       $('#lottery-mode').dataset.ready = 'true'
       globalThis.__a2bView?.finish()
     } catch (error) {
