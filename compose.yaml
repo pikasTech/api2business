@@ -65,7 +65,9 @@ services:
       retries: 3
       start_period: 30s
   web:
-    build: .
+    build:
+      context: .
+      target: web
     restart: unless-stopped
     network_mode: host
     env_file:
@@ -76,7 +78,7 @@ services:
     environment:
       API2BUSINESS_CONFIG_PATH: ${API2BUSINESS_CONFIG_PATH:-config/api2business.yaml}
       API2BUSINESS_RUNTIME_ID: compose
-    command: ["bunx", "vite", "--config", "vite.config.ts"]
+    command: ["bunx", "vite", "preview", "--config", "vite.config.ts"]
     mem_limit: 2g
     memswap_limit: 3g
     pids_limit: 256

@@ -13,9 +13,8 @@ const config = loadConfig(configPath);
 const target = config.runtime.serverTargets[runtimeId];
 if (!target) throw new Error(`runtime.serverTargets.${runtimeId} does not exist`);
 
-// This web server is the authenticated production entry, not a build artifact CDN.
-// Vite otherwise marks query-versioned modules immutable, which can keep old UI code
-// in a browser or reverse proxy after a deployment.
+// HTML and source URLs may change between deploys. Only compiled files with
+// content hashes are safe to reuse without a network round trip.
 const frontendNoStoreHeaders = {
   "Cache-Control": "private, no-store, max-age=0, must-revalidate",
   Pragma: "no-cache",
@@ -56,22 +55,53 @@ const pageRoutePlugin: Plugin = {
   },
 };
 
+const listener = {
+  host: target.webListenHost,
+  port: target.webListenPort,
+  allowedHosts: target.webAllowedHosts,
+  strictPort: true,
+  proxy: {
+    "/api": { target: target.webApiBaseUrl, changeOrigin: true },
+    "/health": { target: target.webApiBaseUrl, changeOrigin: true },
+  },
+};
+
+const builtPages: Plugin = {
+  name: "api2business-built-pages",
+  configurePreviewServer(server) {
+    // Limit both route rewrites and browser caching to real build outputs.
+    const dist = resolve(server.config.root, "dist");
+    const pages = new Set(readdirSync(dist).filter(name => name.endsWith(".html")).map(name => "/" + name.slice(0, -5)));
+    const assets = new Set(readdirSync(join(dist, "assets")).map(name => "/assets/" + name));
+    server.middlewares.use((request, response, next) => {
+      const url = request.url ?? "/";
+      const path = url.split("?", 1)[0];
+      if (assets.has(path)) {
+        response.setHeader("Cache-Control", "private, max-age=31536000, immutable");
+      } else if (!path.startsWith("/api/") && path !== "/health") {
+        for (const [name, value] of Object.entries(frontendNoStoreHeaders)) response.setHeader(name, value);
+        if (path === "/" && (request.method === "GET" || request.method === "HEAD")) {
+          response.writeHead(302, { Location: "/upstream-scheduling-v2" + url.slice(1) });
+          response.end();
+          return;
+        }
+        if (pages.has(path)) request.url = path + ".html" + url.slice(path.length);
+      }
+      next();
+    });
+  },
+};
+
 export default defineConfig({
-  plugins: [frontendRevisionPlugin, pageRoutePlugin],
+  appType: "mpa",
+  plugins: [frontendRevisionPlugin, pageRoutePlugin, builtPages],
   root: "static",
   server: {
     headers: frontendNoStoreHeaders,
-    host: target.webListenHost,
-    port: target.webListenPort,
-    allowedHosts: target.webAllowedHosts,
-    strictPort: true,
+    ...listener,
     // The HTTP file boundary is the frontend, not the workspace containing config.
     fs: { strict: true, allow: [resolve(process.cwd(), "static")] },
     watch: { usePolling: true, interval: 300 },
-    proxy: {
-      "/api": { target: target.webApiBaseUrl, changeOrigin: true },
-      "/health": { target: target.webApiBaseUrl, changeOrigin: true },
-    },
   },
-  preview: { headers: frontendNoStoreHeaders },
+  preview: listener,
 });

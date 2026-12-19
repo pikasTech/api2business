@@ -1,3 +1,4 @@
+import { configureWebProfiles } from './configure-web-profiles';
 import { samplePoolQuality } from "./sample-workflow";
 import {formatPatrolBrief} from "./patrol-brief";
 import {summarizeWorkflowStatus} from "./workflow-status-summary";
@@ -417,7 +418,7 @@ function help(): Record<string, unknown> {
     ok: true,
     usage: "bun skills/api2business/scripts/api2business-cli.ts --config config/api2business.example.yaml [--over-api <absolute-http(s)-URL>] <command>",
     commands: [
-      "config validate | config economics --file <json> [--confirm] | config add-scope --scope <name> --file <YAML> [--confirm] | config idle-probes --file <scope-policy.json> [--confirm] | config ranking-internal-users --file <identities.json> [--confirm]",
+      "config validate | config web-profiles [--confirm] | config economics --file <json> [--confirm] | config add-scope --scope <name> --file <YAML> [--confirm] | config idle-probes --file <scope-policy.json> [--confirm] | config ranking-internal-users --file <identities.json> [--confirm]",
       "backend check",
       "scores get|refresh|rank [--calls N] [--account <id-or-name>] [--group <id-or-exact-name>]|aggregate-smoke",
       "scores pool-quality-refresh [--wait --scope <configured-scope>] --over-api <absolute-http(s)-URL>",
@@ -1882,6 +1883,10 @@ export async function runCli(args: string[]): Promise<void> {
       return emit(configureObservability(parsed.configPath,parsed.file,parsed.confirm),parsed.json);
     }
     const config = loadConfig(parsed.configPath);
+    if (parsed.command.join(" ") === "config web-profiles") {
+      if (parsed.overApi) throw new Error("config web-profiles targets the local owning YAML");
+      return emit(configureWebProfiles(parsed.configPath, parsed.confirm), parsed.json);
+    }
     if (parsed.command.join(" ") === "config add-scope") {
       if (!parsed.file || !parsed.scope || parsed.overApi) throw new Error("config add-scope requires --scope and --file and targets the local owning YAML");
       return emit(addSchedulingScope(parsed.configPath, parsed.file, parsed.scope, parsed.confirm), parsed.json);

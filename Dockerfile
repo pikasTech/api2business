@@ -6,7 +6,7 @@ RUN go mod download
 COPY go-worker/ ./
 RUN CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o /out/api2business-temporal-worker ./cmd/api2business-temporal-worker
 
-FROM oven/bun:1.3.13-slim
+FROM oven/bun:1.3.13-slim AS runtime
 
 WORKDIR /app
 
@@ -24,6 +24,12 @@ COPY skills ./skills
 COPY src ./src
 COPY static ./static
 COPY vite.config.ts ./vite.config.ts
+# Build once for the Web image, never on a browser request.
+FROM runtime AS web
+RUN bun scripts/web-build.ts
+CMD ["bunx", "vite", "preview", "--config", "vite.config.ts"]
+
+FROM runtime AS service
 COPY --from=temporal-worker-builder /out/api2business-temporal-worker /usr/local/bin/api2business-temporal-worker
 
 ENV NODE_ENV=production

@@ -14,7 +14,7 @@
 <body data-page="login" class="login-page">
   <main class="login-layout">
     <section class="login-brand" aria-label="Api2Business">
-      <span class="brand-mark">AS</span>
+      <span class="brand-mark" aria-hidden="true"></span>
       <p>SUB2API OPERATIONS</p>
       <h1>Api2Business</h1>
       <div class="signal-line"><i></i><span>ACCOUNT QUALITY</span></div>
@@ -22,8 +22,8 @@
     <section class="login-panel">
       <form id="login-form" autocomplete="on">
         <header><p class="eyebrow">CONTROL ROOM ACCESS</p><h2>运维登录</h2></header>
-        <label>用户名<input id="username" name="username" autocomplete="username" required /></label>
-        <label>密码<input id="password" name="password" type="password" autocomplete="current-password" required /></label>
+        <label>用户名<input id="username" name="username" autocapitalize="none" spellcheck="false" autocomplete="username" required /></label>
+        <label for="password">密码</label><div class="password-field"><input id="password" name="password" type="password" autocomplete="current-password" required /><button type="button" class="text-command" id="toggle-password" aria-controls="password">显示</button></div>
         <p id="login-error" class="form-error" role="alert"></p>
         <button class="primary-command" type="submit">登录</button>
       </form>

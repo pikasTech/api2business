@@ -12,14 +12,14 @@ export function finiteChartValue(value) {
   return Number.isFinite(parsed) ? parsed : null
 }
 
-export function historyChartMarkup(points, { series, valueFormatter, timeFormatter = null, pointDetails = null, unit = '', ariaLabel = '历史趋势', yMin = null, yMax = null, missingKey = null, plotLeft: requestedPlotLeft = 64, plotRight: requestedPlotRight = 986, chartWidth = 1000, chartHeight = 180 }) {
+export function historyChartMarkup(points, { series, valueFormatter, timeFormatter = null, unit = '', ariaLabel = '历史趋势', yMin = null, yMax = null, missingKey = null, plotLeft: requestedPlotLeft = 64, plotRight: requestedPlotRight = 986, chartWidth = 1000, chartHeight = 180, interactiveTrack = false }) {
   if (points.length < 2) return `<text x="${chartWidth / 2}" y="78" text-anchor="middle" class="chart-empty">至少需要两个采样点</text>`
   const chartPoints = points
   const values = series.flatMap(({ key }) => chartPoints
     .filter((point) => point[key] !== null && point[key] !== undefined)
     .map((point) => Number(point[key])).filter(Number.isFinite))
   if (values.length < 2) return `<text x="${chartWidth / 2}" y="78" text-anchor="middle" class="chart-empty">当前指标暂无有效曲线</text>`
-  const rawMin = Math.min(...values), rawMax = Math.max(...values)
+  const rawMin = values.reduce((a, b) => Math.min(a, b)), rawMax = values.reduce((a, b) => Math.max(a, b))
   const configuredMin = Number(yMin), configuredMax = Number(yMax)
   const lowerBound = yMin !== null && Number.isFinite(configuredMin) ? configuredMin : null
   const upperBound = yMax !== null && Number.isFinite(configuredMax) ? configuredMax : null
@@ -61,12 +61,7 @@ export function historyChartMarkup(points, { series, valueFormatter, timeFormatt
     const clippedLow = lowerBound === null ? '' : valid.filter(({ value }) => value < lowerBound).map(({ index, value }) => `<path class="${className} chart-clipped-point" d="M ${x(index) - 4} ${plotBottom - 7} L ${x(index)} ${plotBottom - 1} L ${x(index) + 4} ${plotBottom - 7} Z"><title>${escapeHtml(label ?? key)}：${escapeHtml(formatValue(value))}${unit ? ` ${escapeHtml(unit)}` : ''}（低于图表下限 ${escapeHtml(formatValue(lowerBound))}）</title></path>`).join('')
     const polylines = missingKey === null
       ? segments.map((values) => `<polyline class="${className}" points="${values.map(({ index, value }) => `${x(index)},${y(value)}`).join(' ')}"/>`).join('')
-      : valuesByPoint.slice(1).map((value, index) => {
-          const previous = valuesByPoint[index]
-          if (previous === null || value === null) return ''
-          const missing = Boolean(chartPoints[index]?.[missingKey] || chartPoints[index + 1]?.[missingKey])
-          return `<line class="${className} chart-series-segment${missing ? ' chart-missing-segment' : ''}" x1="${x(previous.index)}" y1="${y(previous.value)}" x2="${x(value.index)}" y2="${y(value.value)}"/>`
-        }).join('')
+      : historyPaths(valuesByPoint, chartPoints, missingKey, className, x, y)
     const currentMissing = current && missingKey !== null && Boolean(chartPoints[current.index]?.[missingKey])
     const currentPoint = current === null || current === undefined ? '' : `<circle class="${className} chart-latest-point${currentMissing ? ' chart-missing-point' : ''}" cx="${x(current.index)}" cy="${y(current.value)}" r="3"><title>${escapeHtml(label ?? key)}：${escapeHtml(formatValue(current.value))}${unit ? ` ${escapeHtml(unit)}` : ''}${currentMissing ? '（缺数据，沿用最近值）' : ''}</title></circle>`
     return `${polylines}${currentPoint}${clippedHigh}${clippedLow}`
@@ -76,46 +71,77 @@ export function historyChartMarkup(points, { series, valueFormatter, timeFormatt
   const hasMissing = missingKey !== null && chartPoints.some((point) => Boolean(point[missingKey]))
   const legend = `${series.map(({ className, label: seriesLabel }) => `<span class="history-chart-legend-item ${className}">${escapeHtml(seriesLabel ?? '')}</span>`).join('')}${hasMissing ? '<span class="history-chart-legend-item chart-missing-legend">缺数据沿用</span>' : ''}`
   const hoverWidth = (plotRight - plotLeft) / Math.max(1, chartPoints.length - 1)
-  const hoverTargets = chartPoints.map((point, index) => {
-    const at = new Date(point.sampledAt)
-    const details = series.map(({ key, label: seriesLabel }) => {
-      const value = Number(point[key])
-      return `${seriesLabel ?? key}：${point[key] == null || !Number.isFinite(value) ? '无数据' : `${formatValue(value)}${unit ? ` ${unit}` : ''}`}`
-    }).join('\n') + (pointDetails ? `\n${pointDetails(point)}` : '') + (missingKey !== null && point[missingKey] ? '\n缺数据，沿用最近值' : '')
-    const left = Math.max(plotLeft, x(index) - hoverWidth / 2)
-    const right = Math.min(plotRight, x(index) + hoverWidth / 2)
-    return `<g class="chart-hover-column" data-tooltip="${escapeHtml(`${label(at)}\n${details}`)}"><line x1="${x(index)}" y1="${plotTop}" x2="${x(index)}" y2="${plotBottom}"/><rect x="${left}" y="${plotTop}" width="${Math.max(8, right - left)}" height="${plotBottom - plotTop}"/></g>`
-  }).join('')
+  const hoverTargets = interactiveTrack
+    ? `<g class="chart-hover-column"><line x1="0" x2="0" y1="${plotTop}" y2="${plotBottom}"/><rect x="${plotLeft}" y="${plotTop}" width="${plotRight - plotLeft}" height="${plotBottom - plotTop}"/></g>`
+    : chartPoints.map((point, index) => {
+        const left = Math.max(plotLeft, x(index) - hoverWidth / 2)
+        const right = Math.min(plotRight, x(index) + hoverWidth / 2)
+        return `<g class="chart-hover-column"><line x1="${x(index)}" y1="${plotTop}" x2="${x(index)}" y2="${plotBottom}"/><rect x="${left}" y="${plotTop}" width="${right - left}" height="${plotBottom - plotTop}"/></g>`
+      }).join('')
   const capLabels = `${upperBound === null ? '' : `<text x="${plotRight}" y="${plotTop + 10}" text-anchor="end" class="chart-cap-label">展示上限 ${escapeHtml(formatValue(upperBound))}</text>`}${lowerBound === null ? '' : `<text x="${plotRight}" y="${plotBottom - 5}" text-anchor="end" class="chart-cap-label">展示下限 ${escapeHtml(formatValue(lowerBound))}</text>`}`
   return `<title>${escapeHtml(ariaLabel)}</title>${grid}${lines}${hoverTargets}${capLabels}<text x="${plotLeft}" y="${chartHeight - 4}" class="chart-axis">${label(first)}</text><text x="${plotRight}" y="${chartHeight - 4}" text-anchor="end" class="chart-axis">${label(last)}</text><foreignObject x="${plotLeft}" y="1" width="${plotRight - plotLeft}" height="${chartHeight === 180 ? 16 : 36}"><div xmlns="http://www.w3.org/1999/xhtml" class="history-chart-meta"><span>${escapeHtml(unit)}</span><span class="history-chart-legend">${legend}</span></div></foreignObject>`
 }
 
-export function bindHistoryChartTooltip(svg) {
-  if (!svg) return
-  const host = svg.parentElement
-  if (!host) return
-  let tooltip = host.querySelector('.history-chart-tooltip')
-  if (!tooltip) {
-    tooltip = document.createElement('div')
-    tooltip.className = 'history-chart-tooltip'
-    host.append(tooltip)
+// Two paths, regardless of sample count. Start a subpath at every gap or
+// style change so missing intervals are never connected by a solid stroke.
+function historyPaths(values, points, missingKey, className, x, y) {
+  const paths = ['', '']
+  let previousKind = null
+  for (let i = 1; i < values.length; i++) {
+    if (!values[i] || !values[i - 1]) { previousKind = null; continue }
+    const kind = points[i][missingKey] || points[i - 1][missingKey] ? 1 : 0
+    if (kind !== previousKind) paths[kind] += `M${x(i - 1)},${y(values[i - 1].value)}`
+    paths[kind] += `L${x(i)},${y(values[i].value)}`
+    previousKind = kind
   }
-  tooltip.style.display = 'none'
-  svg.querySelectorAll('.chart-hover-column').forEach((column) => {
-    const position = (event) => {
-      const hostBounds = host.getBoundingClientRect()
-      const bounds = tooltip.getBoundingClientRect()
-      tooltip.style.left = `${Math.max(8, Math.min(event.clientX - hostBounds.left + 12, hostBounds.width - bounds.width - 8))}px`
-      tooltip.style.top = `${Math.max(8, Math.min(event.clientY - hostBounds.top + 12, hostBounds.height - bounds.height - 8))}px`
+  return paths.map((path, kind) => !path ? '' : `<path class="${className} chart-series-segment${kind ? ' chart-missing-segment' : ''}" d="${path}"/>`).join('')
+}
+
+export function historyTooltip(point, { series, valueFormatter, timeFormatter, unit, missingKey, pointDetails }) {
+  const format = valueFormatter ?? (value => number(value, 2))
+  const lines = [(timeFormatter ?? axisClock.format)(new Date(point.sampledAt))]
+  for (const { key, label } of series) {
+    const value = finiteChartValue(point[key])
+    lines.push(`${label ?? key}：${value === null ? '无数据' : format(value) + (unit ? ' ' + unit : '')}`)
+  }
+  if (pointDetails) lines.push(pointDetails(point))
+  if (missingKey && point[missingKey]) lines.push('缺数据，沿用最近值')
+  return lines.join('\n')
+}
+
+export function renderHistoryChart(svg, points, options) {
+  const host = svg.parentElement
+  svg.innerHTML = historyChartMarkup(points, { ...options, interactiveTrack: true })
+  let tooltip = host.querySelector('.history-chart-tooltip')
+  if (tooltip) tooltip.style.display = 'none'
+  const track = svg.querySelector('.chart-hover-column rect')
+  if (!track) return
+  const marker = track.previousElementSibling
+  let selected = -1
+  const move = event => {
+    const bounds = track.getBoundingClientRect()
+    if (!bounds.width || !track.isConnected) return
+    const last = points.length - 1
+    const i = Math.max(0, Math.min(last, Math.round((event.clientX - bounds.left) * last / bounds.width)))
+    if (i === selected) return
+    selected = i
+    if (!tooltip) {
+      tooltip = document.createElement('div')
+      tooltip.className = 'history-chart-tooltip'
+      host.append(tooltip)
     }
-    column.addEventListener('pointerenter', (event) => {
-      tooltip.textContent = column.dataset.tooltip ?? ''
-      tooltip.style.display = 'block'
-      position(event)
-    })
-    column.addEventListener('pointermove', (event) => {
-      if (tooltip.style.display === 'block') position(event)
-    })
-    column.addEventListener('pointerleave', () => { tooltip.style.display = 'none' })
-  })
+    marker.setAttribute('transform', `translate(${track.x.baseVal.value + i * track.width.baseVal.value / last},0)`)
+    tooltip.textContent = historyTooltip(points[i], options)
+    tooltip.style.display = 'block'
+    const box = host.getBoundingClientRect()
+    const size = tooltip.getBoundingClientRect()
+    const left = bounds.left - box.left + i * bounds.width / last
+    tooltip.style.left = `${Math.max(8, Math.min(left + 12, box.width - size.width - 8))}px`
+    tooltip.style.top = `${Math.max(8, Math.min(event.clientY - box.top + 12, box.height - size.height - 8))}px`
+  }
+  track.onpointerenter = track.onpointermove = move
+  track.onpointerleave = () => {
+    selected = -1
+    if (tooltip) tooltip.style.display = 'none'
+  }
 }

@@ -32,7 +32,7 @@ async function renderer() {
     decimal, fullTime,
     document: { querySelector: node }, balanceNumber, buildSupplierQualityAssets,
     historyChartMarkup, sampleTimeDisplay, sortTableRows,
-    renderDonut: () => {}, bindHistoryChartTooltip: () => {}, updateTableSortHeaders: () => {},
+    renderDonut: () => {}, renderHistoryChart: (svg: any, points: any[], options: any) => { svg.innerHTML = historyChartMarkup(points, options) }, updateTableSortHeaders: () => {},
   };
   runInNewContext(source.replace(/^import .*$/gm, "").replace("export async function", "async function")
     + "\nthis.render = { state, renderQuota, renderAccounts, accountSortValue };", context);
