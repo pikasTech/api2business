@@ -15,7 +15,19 @@ test('resolved preview keeps page cache policy separate from hash assets and API
     expect(resolved.server.headers?.['Cache-Control']).toContain('no-store')
     expect(resolved.preview.headers).toEqual({})
     expect(resolved.preview.host).toEqual('127.0.0.1')
-    expect(resolved.preview.proxy?.['/api']).toBeDefined()
+    const api = resolved.preview.proxy?.['/api']
+    if (typeof api !== 'object' || !api.bypass || !api.configure) throw Error('missing API timing')
+    const req = {}, unknown = {}
+    const response = {headers:{'server-timing':'app;dur=2, cache;desc=memory'}}
+    let receive!: (res:unknown, req:unknown) => void
+    Reflect.apply(api.configure, {}, [{on:(name:string, fn:typeof receive)=>{if(name==='proxyRes') receive=fn}}])
+    Reflect.apply(api.bypass, {}, [req])
+    receive(response,unknown)
+    expect(response.headers['server-timing']).toEqual('app;dur=2, cache;desc=memory')
+    receive(response, req)
+    expect(response.headers['server-timing']).toMatch(/^app;dur=2, cache;desc=memory, proxy;dur=\d+\.\d$/)
+    receive(response, req)
+    expect(response.headers['server-timing'].split('proxy;')).toHaveLength(2)
     mkdirSync(join(temp, 'dist/assets'), {recursive:true})
     writeFileSync(join(temp, 'dist/assets/app-hash.js'), '')
     writeFileSync(join(temp, 'dist/ranking.html'), '')

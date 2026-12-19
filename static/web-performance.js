@@ -47,6 +47,8 @@ export function watchFirstView(page) {
       metrics.documentMs = nav.responseEnd
       if (nav.requestStart > 0) metrics.ttfbMs = nav.responseStart - nav.requestStart
     }
+    const summary = performance.getEntriesByName('a2b:summary-view', 'mark')[0]
+    if (summary) metrics.summaryMs = summary.startTime
     const fcp = performance.getEntriesByName('first-contentful-paint')[0]
     if (fcp) metrics.fcpMs = fcp.startTime
     if (observer) { metrics.blockingMs = longTasks; observer.disconnect() }
@@ -58,16 +60,23 @@ export function watchFirstView(page) {
     metrics.apiMs = last.duration
     metrics.transferBytes = entries.reduce((n, entry) => n + entry.transferSize, 0)
     if (last.requestStart > 0 && last.responseStart >= last.requestStart) {
+      metrics.apiDispatchMs = Math.max(0, last.requestStart - last.startTime)
       metrics.apiWaitMs = last.responseStart - last.requestStart
       metrics.downloadMs = last.responseEnd - last.responseStart
     }
     const read = reads.get(last.name)
     cache = read.cache
-    for (const [phase, key] of Object.entries({ app: 'serverMs', cache_read: 'cacheReadMs',
+    for (const [phase, key] of Object.entries({ proxy: 'proxyMs', app: 'serverMs', cache_read: 'cacheReadMs',
       cache_write: 'cacheWriteMs', compute: 'computeMs', ops_max: 'operationsMaxMs',
       broker_query_max: 'queryMaxMs', broker_queue_max: 'queueMaxMs' })) {
       const match = read.timing.split(',').map(p => p.trim()).find(p => p.startsWith(phase + ';dur='))
       if (match) metrics[key] = Number(match.split('=')[1])
+    }
+    if (metrics.proxyMs != null && metrics.serverMs != null) {
+      metrics.proxyWaitMs = Math.max(0, metrics.proxyMs - metrics.serverMs)
+    }
+    if (metrics.apiWaitMs != null && metrics.proxyMs != null) {
+      metrics.edgeWaitMs = Math.max(0, metrics.apiWaitMs - metrics.proxyMs)
     }
     if (metrics.firstViewMs != null) metrics.afterApiMs = Math.max(0, metrics.firstViewMs - last.responseEnd)
   }

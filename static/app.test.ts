@@ -3,7 +3,7 @@ import { expect, test } from "bun:test";
 async function read(name: string) { return await Bun.file(new URL(name, import.meta.url)).text(); }
 
 test("navigation exposes V2 as the only scheduling entry", async () => {
-  const app = await read("./app.js");
+  const app = await read("./navigation.js");
   const http = await read("../src/http.ts");
   expect(app).toContain("['upstream-scheduling-v2', '/upstream-scheduling-v2', '上游调度 V2']");
   expect(app).not.toContain("'/scores'");
@@ -56,7 +56,7 @@ test("retired scheduling commands are absent from the CLI", async () => {
 test("shared navigation remains horizontally scrollable", async () => {
   const app = await read("./app.js");
   const css = await read("./styles.css");
-  expect(app).toContain('class="primary-nav" aria-label="主导航"');
+  expect(await read("./navigation.js")).toContain('class="primary-nav" aria-label="主导航"');
   const source = app.slice(app.indexOf("const revealActive ="),app.indexOf("if (typeof ResizeObserver === 'function') new ResizeObserver(revealActive)"));
   const nav = {scrollLeft:0,scrollWidth:940,clientWidth:960,getBoundingClientRect:()=>({left:0,right:nav.clientWidth})};
   const link = {getBoundingClientRect:()=>({left:800-nav.scrollLeft,right:880-nav.scrollLeft})};

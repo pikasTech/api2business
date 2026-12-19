@@ -18,7 +18,7 @@ function start(page:string, search='', status=200) {
     }
   }
   runInNewContext(warm,context)
-  return {calls, redirects, request: runInNewContext(fetchCode+'\nrequestJson', context)}
+  return {calls, context, redirects, request: runInNewContext(fetchCode+'\nrequestJson', context)}
 }
 
 test('the first ranking response is consumed once and manual actions never take the early request',async()=>{
@@ -68,7 +68,7 @@ function journey(page='ranking',visible=true) {
     document:{body:{dataset:{page}},readyState:'loading',visibilityState:visible?'visible':'hidden',addEventListener:on,
       querySelector:()=>({outerHTML:'<script src="/assets/app-test_ab0.js"></script>'})},
     location:{origin:'https://test.demo',href:'https://test.demo/ranking'},addEventListener:on,
-    performance:{mark:(name:string)=>marks.push(name),now:()=>204,getEntriesByName:()=>[],
+    performance:{mark:(name:string)=>marks.push(name),now:()=>204,getEntriesByName:(name:string)=>name==='a2b:summary-view'?[{startTime:176}]:[],
       getEntriesByType:(key:string)=>key==='navigation'?[{requestStart:1,responseStart:43,responseEnd:54}]:
         [{name:href,startTime:65,requestStart:70,responseStart:147,responseEnd:149,duration:84,transferSize:1213}]},
     fetch:async(url:string,init:any)=>{reports.push(JSON.parse(init.body));return {ok:true}},
@@ -80,7 +80,7 @@ function journey(page='ranking',visible=true) {
 
 test('first business paint is separate from shell, reports request and server time without exposing a URL or billing values',()=>{
   const {view,frames,reports,events,marks,href}=journey()
-  view.read(href, new Response('',{headers:{'server-timing':'app;dur=30.5, cache_read;dur=5.1',
+  view.read(href, new Response('',{headers:{'server-timing':'app;dur=30.5, cache_read;dur=5.1, proxy;dur=42.5',
     'x-api2business-cache':'hit','x-api2business-cache-layer':'memory'}}),{username:'private'})
   view.finish()
   view.finish('error')
@@ -89,7 +89,7 @@ test('first business paint is separate from shell, reports request and server ti
   expect(reports).toEqual([])
   frames.shift()!()
   expect(reports[0]).toMatchObject({outcome:'ready',viewport:'mobile',cache:'memory',source:'probe',revision:'test_ab0',
-    metrics:{firstViewMs:204,ttfbMs:42,serverMs:30.5,cacheReadMs:5.1,apiWaitMs:77,downloadMs:2,afterApiMs:55}})
+    metrics:{summaryMs:176, firstViewMs:204,proxyMs:42.5,proxyWaitMs:12,edgeWaitMs:34.5,apiDispatchMs:5,ttfbMs:42,serverMs:30.5,cacheReadMs:5.1,apiWaitMs:77,downloadMs:2,afterApiMs:55}})
   expect(JSON.stringify(reports)).not.toContain('private')
   expect(marks).toEqual(['a2b:module','a2b:data-dom','a2b:first-view'])
   events.pagehide()
@@ -112,4 +112,45 @@ test('background visits and unauthenticated login do not send samples, and leavi
   expect(login.reports).toHaveLength(0)
   login.view.login()
   expect(login.reports[0]).toMatchObject({page:'login',outcome:'ready'})
+})
+
+test('the separate scheduling reader claims the initial response and reports its own server timing',async()=>{
+  const {calls,context}=start('upstream-scheduling-v2','?scope=deepseek')
+  const seen:string[]=[]
+  context.__a2bView={read:(url:string)=>seen.push(url)}
+  const module=await Bun.file(new URL('upstream-scheduling-v2.js',import.meta.url)).text()
+  const fn=module.slice(module.indexOf("async function requestJson"),module.indexOf("function renderScopeSwitch"))
+  const read=runInNewContext(fn+'\nrequestJson',context)
+  const urls=calls.map(r=>r.url)
+  for(const url of urls) await read(url)
+  expect(calls.map(r=>r.url)).toEqual(urls)
+  expect(seen).toEqual(urls)
+  await read(urls[1],{refresh:true})
+  expect(calls).toHaveLength(3)
+  expect(calls[2].refresh).toBeTrue()
+})
+
+test('inlined ranking and regular rendering share one JSON body, including a handoff while parsing',async()=>{
+  for (const late of [false,true]) {
+    const {calls,context,request}=start('login')
+    const data={ok:true,ranking:{activeUsers:5}}
+    let parse=0
+    let finish!:Function
+    const response=new Response()
+    const consumed=new Promise(resolve=>{finish=resolve})
+    response.json=async()=>{parse++; await consumed; return data}
+    context.document.currentScript.dataset.page="ranking"
+    context.fetch=async (url:string)=>{calls.push(url);return response}
+    runInNewContext(warm,context)
+    const renders:any[]=[]
+    const early=context.__a2bOnSummary((...args:any[])=>renders.push(args))
+    await Bun.sleep(1)
+    const main=late?request(calls[0]):null
+    finish()
+    await early
+    expect(await (main??request(calls[0]))).toEqual(data)
+    expect(renders).toEqual(late?[]:[[data.ranking,7,true]])
+    expect(calls).toHaveLength(1)
+    expect(parse).toBe(1)
+  }
 })

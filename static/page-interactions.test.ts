@@ -57,7 +57,7 @@ test('quota retrieval overlaps independent reads, skips raw billing cache and do
 test('draw acknowledgement survives a failed follow-up read and retry never redraws', async () => {
   const env = harness()
   let draws = 0, reads = 0
-  const open = runInNewContext(selection('function creditLabel', 'export function cny')+'\nlotteryPage',{
+  const open = runInNewContext(selection('function creditLabel', 'export function operatingDay')+'\nlotteryPage',{
     ...env,requestJson:async (url:string) => {
       if (url.endsWith('draw')) { draws++;return {record:{winnerDisplayName:'winner'}} }
       if (++reads===2) throw new Error('offline')

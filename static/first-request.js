@@ -26,7 +26,22 @@
   }
   if (page === 'ranking') {
     const days = query.get('days') ?? '7'
-    if (days === '7' || days === '30') start('/api/ranking?days=' + days + '&excludeInternal=' + (query.get('excludeInternal') !== 'false'), false, 60000)
+    if (days !== '7' && days !== '30') return
+    const exclude = query.get('excludeInternal') !== 'false'
+    const url = '/api/ranking?days=' + days + '&excludeInternal=' + exclude
+    start(url, false, 60000)
+    // Called after the cards have been parsed. The main module takes ownership
+    // when it consumes the GET. Even a slow JSON body is only decoded once.
+    globalThis.__a2bOnSummary = async render => {
+      const first = pending.get(url)
+      if (!first) return
+      const { response } = await first.result
+      if (!response?.ok || !pending.has(url)) return
+      const body = response.json()
+      globalThis.__a2bFirstJson = new WeakMap([[response, body]])
+      const data = await body
+      if (pending.has(url) && data?.ok) render(data.ranking, Number(days), exclude)
+    }
   } else if (page === 'upstream-scheduling-v2') {
     const scope = query.get('scope')
     start('/api/v2/upstream-scheduling/scopes')

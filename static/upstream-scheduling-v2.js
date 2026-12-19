@@ -112,7 +112,8 @@ async function requestJson(path, options = {}) {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), 20000)
   try {
-    const response = await fetch(path, { signal: controller.signal, headers: options.refresh ? { 'x-api2business-refresh': '1' } : {}, cache: 'no-store' })
+    const early = globalThis.__a2bFirstRead?.(path, options.refresh === true, controller.signal)
+    const response = await (early ?? fetch(path, { signal: controller.signal, headers: options.refresh ? { 'x-api2business-refresh': '1' } : {}, cache: 'no-store' }))
     if (response.status === 401) {
       location.replace('/login')
       throw new Error('登录状态已失效')
@@ -122,6 +123,7 @@ async function requestJson(path, options = {}) {
     if (body) {
       try { data = JSON.parse(body) } catch { /* 非 JSON 正文在下方作为有界诊断保留。 */ }
     }
+    globalThis.__a2bView?.read(path, response, data)
     if (response.ok && data?.ok) return data
     const bodyDetail = body.slice(0, 1000).replace(/\s+/gu, ' ').slice(0, 300)
     const detail = typeof data?.error === 'string' ? data.error : bodyDetail

@@ -97,12 +97,18 @@
   `a2b:first-view` 在数据写入后经历两次动画帧回调触发，近似主要内容可见的上界。
   用量页要求汇总、毛利、曲线和列表已填入，巡检页以主报告卡片为准，
   经营页以收支记录为准。登录页以可操作表单为准，成功登录后才上报。
+  用量页另记 `a2b:summary-view`，显示有效的当天用量及毛利卡片后单独取样。
+  初始化和提前渲染共用同一次授权读取及同一套格式化逻辑，禁止复用别次登录的数据。
 - 接口失败、提前离开单列，后台加载不计入前台耗时。
   P50、P95 按实际收到的每项有效值分别汇总。无交互或浏览器不支持时对应项留空。
   FCP、LCP、CLS 和 INP 采用 [web-vitals](https://github.com/GoogleChrome/web-vitals) 的浏览器定义。
 - 按 [Resource Timing](https://www.w3.org/TR/resource-timing/) 拆分文档、请求等待和下载。
   首屏请求以最早启动和最后完成为边界，服务端耗时取最后完成请求的
   [Server-Timing](https://www.w3.org/TR/server-timing/)。
+  `apiDispatchMs` 记录浏览器启动读取到实际发出请求的等待。
+  `proxy` 包含 Web 代理转发至收到上游响应头的时间。
+  扣除 `app` 后的差值含转发和应用接收前的等待。浏览器等待首字节再减去
+  `proxy` 仅能估算外段耗时，缺少代理计时时留空，不能据此认定为数据库慢。
   `app` 是处理时长，`compute`、`cache_read`、`cache_write` 分别标记刷新和缓存读写。
   `ops_max`、`broker_queue_max`、`broker_query_max` 取请求内同类最大值，阶段可能重叠。
   只读镜像限于同一原生 API 已确认持久化的固定查询键，刷新以数据库返回的最新行为准。
