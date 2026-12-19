@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
+import { withTestConfig } from "./config-test-fixture";
 import { join, resolve } from "node:path";
 import { parse } from "yaml";
 import { loadConfig } from "./config";
@@ -41,13 +42,10 @@ type ExampleConfig = {
 function loadExampleWithMutation(mutator: (raw: ExampleConfig) => void) {
   const raw = parse(readFileSync(join(configDir, "api2business.example.yaml"), "utf8")) as ExampleConfig;
   mutator(raw);
-  const path = join(configDir, `.platform-validation-${process.pid}-${Date.now()}.yaml`);
-  writeFileSync(path, JSON.stringify(raw), { mode: 0o600 });
-  try {
+  return withTestConfig(path => {
+    writeFileSync(path, JSON.stringify(raw), { mode: 0o600 });
     return loadConfig(path);
-  } finally {
-    rmSync(path, { force: true });
-  }
+  });
 }
 
 test("gateway service policy accepts only unique positive integer group IDs", () => {

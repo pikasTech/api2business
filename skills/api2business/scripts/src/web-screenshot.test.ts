@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { screenshotLabel } from "./web-capture-profile";
 import { viewportList, rankingScreenshotDays, ensureManifestParent, parseWebProbeOutput, retainScreenshotCopies } from "./web-screenshot";
 
 test("web-probe output keeps the terminal JSON after progress lines", () => {
@@ -43,6 +44,17 @@ test("screenshot copies are kept per scope and ignore deleted probe directories"
   });
   expect(retained.probe.manifest).toMatchObject({ localPath: "/tmp/web-probe-screenshot-summary.json" });
   expect(retained.probe.outside).toMatchObject({ localPath: "/root/secret.png" });
+});
+
+test("single screenshots carry the viewport, element or round even if WebProbe omitted the size", () => {
+  const retained = (viewport:string, round:number, element:boolean) => retainScreenshotCopies({
+    viewport, screenshot:{localPath:"/tmp/web-probe-example.png"},
+  }, {
+    profile:screenshotLabel("ranking",30,round,element),scope:null,directory:"/tmp/captures",copyFile:()=>{},
+  }).retainedScreenshots[0];
+  expect(retained("390x844",1,false)).toBe("/tmp/captures/ranking-30d-default-390x844.png");
+  expect(retained("1920x1080",1,true)).toBe("/tmp/captures/ranking-30d-element-default-1920x1080.png");
+  expect(retained("390x844",2,false)).toBe("/tmp/captures/ranking-30d-r2-default-390x844.png");
 });
 
 test("manifest parent is created by the product screenshot command", () => {

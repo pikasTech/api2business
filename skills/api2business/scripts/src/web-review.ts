@@ -9,16 +9,19 @@ import { readWebCatalog, type WebCatalog } from "./web-capture-profile";
 import { record, type Row } from "./web-capture-evidence";
 import { reviewPlan, selection, type ReviewCase, type ReviewOptions, type ReviewSelection } from "./web-review-plan";
 import { webPerformanceSummary, type WebPerformanceSummary } from "./web-performance-summary";
+import { recoverFinishedCapture } from "./web-review-recovery";
 
 type Capture = Pick<Awaited<ReturnType<typeof runWebScreenshot>>, "ok"|"error"|"measurement"|"diagnostics"|"retainedScreenshots"|"process"|"evidenceError">;
 type Measured = Pick<Capture,"measurement"|"diagnostics"|"retainedScreenshots"|"process"|"evidenceError">;
-interface Attempt extends Partial<Measured> {
+interface Attempt extends Partial<Omit<Measured,"process">> {
+  process?: Measured["process"] | ReturnType<typeof recoverFinishedCapture>["process"];
   status: "running" | "interrupted" | "failed" | "captured";
   startedAt: string;
   finishedAt?: string;
   directory: string;
   error?: string | null;
   screenshotDigests?: string[];
+  recoveredFrom?: "manifest";
 }
 interface Entry extends ReviewCase { attempts: Attempt[] }
 interface ObservedWindow {
@@ -61,7 +64,7 @@ function digests(files: string[], directory: string) {
   });
 }
 
-function resume(file: string, catalog: WebCatalog, config: AppConfig) {
+function resume(file: string, catalog: WebCatalog, config: AppConfig, progress: ReviewIO["progress"]) {
   const text = readFileSync(file, "utf8");
   let value: Row | null;
   try { value = record(JSON.parse(text)); }
@@ -71,6 +74,7 @@ function resume(file: string, catalog: WebCatalog, config: AppConfig) {
     throw new Error("原采集进度无效或 --over-api 与原入口不一致");
   const plan = reviewPlan(value.selection as ReviewSelection,catalog,config);
   if (value.entries.length !== plan.length) throw new Error("页面集合有变动，请开始新一轮采集");
+  let restored = 0;
   const entries = value.entries.map((entry: unknown, i: number) => {
     const row = record(entry);
     const item = plan[i]!;
@@ -81,7 +85,18 @@ function resume(file: string, catalog: WebCatalog, config: AppConfig) {
         || !Number.isFinite(Date.parse(attempt.startedAt)) || typeof attempt.directory !== "string"
         || resolve(attempt.directory, "..") !== resolve(file, ".."))
         throw new Error(`第 ${i+1} 项的采集状态无效`);
-      if (attempt.status === "running") attempt.status = "interrupted";
+      if (attempt.status === "running") {
+        attempt.status = "interrupted";
+        if (attempt !== row.attempts.at(-1)) continue;
+        try {
+          Object.assign(attempt,recoverFinishedCapture(attempt.directory,attempt.startedAt,item,catalog,config.monitor.cli.timeoutMs));
+          restored++;
+        } catch (error) {
+          attempt.error = (error as NodeJS.ErrnoException)?.code === "ENOENT"
+            ? "采集中断，未保留完整报告或截图" : safeMessage(error);
+          progress?.(`case=${i+1} status=interrupted error=${attempt.error}`);
+        }
+      }
     }
     const previous = row.attempts.at(-1);
     if (previous?.status === "captured") {
@@ -114,6 +129,7 @@ function resume(file: string, catalog: WebCatalog, config: AppConfig) {
     const end = Math.max(start+1,...missing.map(a => Date.parse(a.finishedAt ?? a.startedAt)+1));
     windows.push({ start:new Date(start).toISOString(), end:new Date(end).toISOString() });
   }
+  if (restored) progress?.(`restoredFromManifest=${restored}`);
   return { action: "web-review", canonicalUrl: catalog.baseUrl, entries,
     selection: value.selection as ReviewSelection, windows } satisfies State;
 }
@@ -128,7 +144,7 @@ function overview(entries: Entry[]) {
   const captured = entries.filter(row => row.attempts.at(-1)?.status === "captured");
   const attempted = entries.filter(row => row.attempts.length);
   const attention = entries.filter(row => anomalies(row.attempts.at(-1)));
-  const recovered = captured.filter(row => row.attempts.length > 1);
+  const recovered = captured.filter(row => row.attempts.length > 1 || row.attempts.at(-1)?.recoveredFrom);
   return {
     planned: entries.length, captured: captured.length, pending: entries.length - attempted.length,
     failed: attempted.length - captured.length, recovered: recovered.length,
@@ -157,7 +173,7 @@ export async function collectReview(input: ReviewOptions, catalog: WebCatalog, c
     mkdirSync(resolve(directory, ".."), { recursive: true, mode: 0o700 });
     mkdirSync(directory,{mode:0o700});
   }
-  const state: State = input.resume ? resume(file,catalog,config) : {
+  const state: State = input.resume ? resume(file,catalog,config,io.progress) : {
     action: "web-review", canonicalUrl: catalog.baseUrl, selection: selection(input), windows: [],
     entries: plan.map(item => ({...item,attempts:[]})),
   };
@@ -224,7 +240,7 @@ export async function runWebReview(input: ReviewOptions, config: AppConfig, targ
     capture: (item,directory) => runWebScreenshot({
       configPath: input.configPath, overApiUrl: input.overApiUrl, profile:item.profile, scope:item.scope,
       days:item.days, screen:item.screen, manifest:join(directory,"manifest.json"),
-    },config,target,{directory,catalog,session,includeAdditional:item.layoutViewports.length>0}),
+    },config,target,{directory,catalog,session,round:item.round,includeAdditional:item.layoutViewports.length>0}),
     observe: (start,end) => new AdminHttpClient(config,target).webPerformance(start,end),
     progress: message => process.stderr.write(`API2BUSINESS WEB REVIEW ${message}\n`),
   });

@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
-import { readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
-import { randomUUID } from 'node:crypto'
+import { readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { withTestConfig } from '../../../../src/config-test-fixture'
 import { parse } from 'yaml'
 import { configureWebProfiles } from './configure-web-profiles'
 
@@ -17,8 +17,7 @@ test('all pages have smoke paths and updating them preserves other YAML and loca
     expect(template[name].path).toBe('/' + name)
     expect(template[name].readySelector).not.toBe('body')
   }
-  const path = new URL('config/' + randomUUID() + '.yaml', root).pathname
-  try {
+  withTestConfig(path => {
     const modified = input.replace('    lottery:\n','    local-lottery:\n')
       .replace('      additionalViewports: ["1920x1080", "960x600"]\n', '')
       .replace(/(    upstream-scheduling-v2:\n(?:      .*\n)*?      additionalViewports: )\["960x600"\]/, '$1["900x600"]')
@@ -33,14 +32,13 @@ test('all pages have smoke paths and updating them preserves other YAML and loca
     expect(parse(result).webProbe.smokeProfiles['upstream-scheduling-v2'].additionalViewports).toEqual(['900x600'])
     expect(parse(result).webProbe.smokeProfiles.ranking.viewport.width).toBe(1300)
     expect(configureWebProfiles(path, false).changes).toEqual([])
-  } finally { rmSync(path, {force:true}) }
+  })
 })
 
 test('retired profit capture is removed without touching custom routes or selectors', () => {
   const root = new URL('../../../../', import.meta.url)
   const input = readFileSync(new URL('config/api2business.example.yaml', root),'utf8')
-  const path = new URL('config/' + randomUUID() + '.yaml',root).pathname
-  try {
+  withTestConfig(path => {
     const selector='#profit-window[data-ready="true"]'
     for (const [route,ready] of [['/profit',selector],['/custom',selector],['/profit','#local']]) {
       const modified = input.replace('    ranking:\n', `    profit:\n      path: ${route}\n      readySelector: '${ready}'\n    ranking:\n`)
@@ -53,5 +51,5 @@ test('retired profit capture is removed without touching custom routes or select
       expect(result).toEqual(changes.length ? undefined : {path:route,readySelector:ready})
       expect(configureWebProfiles(path,false).changes).toEqual([])
     }
-  } finally { rmSync(path,{force:true}) }
+  })
 })

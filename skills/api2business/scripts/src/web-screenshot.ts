@@ -4,9 +4,9 @@ import type { AppConfig, HttpCliTarget } from "../../../../src/config";
 import { readSecret } from "../../../../src/secrets";
 import { runBoundedProcess, type BoundedProcessResult } from "../../../../src/bounded-process";
 import { createSessionCookie } from "../../../../src/web-auth";
-import { lookupProfile, readWebCatalog, type WebCatalog } from "./web-capture-profile";
+import { captureTarget, readWebCatalog, screenshotFile, screenshotLabel, type WebCatalog } from "./web-capture-profile";
 import { pageDiagnostics, readCapture, record, type Row, type WebMeasurement } from "./web-capture-evidence";
-export { viewportList } from "./web-capture-profile";
+export { viewportList, rankingScreenshotDays } from "./web-capture-profile";
 
 export function webScreenshotHelp(): Record<string, unknown> {
   return {
@@ -99,6 +99,7 @@ export function captureLogin(config: AppConfig, target: HttpCliTarget) {
 }
 
 export interface CaptureContext {
+  round?: number;
   catalog: WebCatalog;
   directory: string;
   session: () => Promise<string>;
@@ -126,27 +127,14 @@ export async function runWebScreenshot(
   const catalog = context?.catalog ?? readWebCatalog(parsed.configPath, parsed.overApiUrl, target);
   const profileName = parsed.profile ?? catalog.defaultName;
   if (!profileName) throw new Error("webProbe.defaultSmokeProfile is required");
-  const profile = lookupProfile(catalog, profileName);
-  const { url, readySelector, settleMs } = profile;
+  const profile = captureTarget(catalog, profileName, parsed);
+  const { url, readySelector, settleMs, days } = profile;
   if (parsed.screen != null && !["desktop","mobile"].includes(parsed.screen)) throw new Error("--screen 需要 mobile 或 desktop");
-  if (parsed.scope !== null && !["/","/upstream-scheduling-v2"].includes(url.pathname))
-    throw new Error("--scope 只适用于调度页和首页");
-  if ((parsed.id || parsed.account) && url.pathname !== "/observability")
-    throw new Error("--id 或 --account 只适用于巡检页");
   const initialViewport = parsed.screen === "mobile" ? profile.mobile : profile.desktop;
   const viewports = context?.includeAdditional
     ? profile.viewports.filter(size => size === initialViewport || size !== profile.mobile)
     : profile.viewports;
   const single = burstCount > 1 || (parsed.screen && !context?.includeAdditional);
-  if (url.pathname === "/observability") {
-    if (parsed.id) url.searchParams.set("report",parsed.id);
-    if (parsed.account) url.searchParams.set("account",parsed.account);
-  }
-  if (parsed.scope !== null) {
-    url.searchParams.set("scope", parsed.scope);
-  }
-  const days = rankingScreenshotDays(profileName, parsed.days);
-  if (days !== null) url.searchParams.set("days", String(days));
 
   const anonymous = url.pathname === "/login";
   if (anonymous && sessionTtlSeconds !== null) throw new Error("登录页不使用 --session-ttl-seconds");
@@ -175,8 +163,7 @@ export async function runWebScreenshot(
     "--settle-ms", String(settleMs),
     ...(Number.isSafeInteger(profile.timeout)
       ? ["--command-timeout-seconds", String(profile.timeout)] : []),
-    ...(days !== null ? ["--wait-for-selector", `#ranking-trend-chart[data-days="${days}"]`]
-      : readySelector ? ["--wait-for-selector", readySelector] : []),
+    ...(readySelector ? ["--wait-for-selector", readySelector] : []),
     "--json",
   ], {
     cwd: config.monitor.cli.workDir,
@@ -189,7 +176,7 @@ export async function runWebScreenshot(
   if (cookieValue && (probe.stdout.includes(cookieValue) || probe.stderr.includes(cookieValue))) {
     throw new Error("WebProbe output contained session material and was blocked");
   }
-  const captured = captureResult(probe, { profile: days === null ? profileName : `ranking-${days}d`,
+  const captured = captureResult(probe, { profile: screenshotLabel(profileName, days, context?.round, !!parsed.selector),
     scope: parsed.scope, directory: context?.directory,
     expected: burstCount > 1 ? burstCount : single ? 1 : viewports.length });
   return {
@@ -266,7 +253,10 @@ export function retainScreenshotCopies(
       if (key === "localPath" && typeof child === "string" && isRetainableScreenshot(child)) {
         let destination = copied.get(child);
         if (!destination) {
-          const name = retainedScreenshotName(input.profile, input.scope, child);
+          const suffix = /(\d+x\d+)\.png$/u.exec(basename(child))?.[1];
+          const size = typeof probe.viewport === "string" && /^\d+x\d+$/u.test(probe.viewport)
+            ? probe.viewport : basename(child, ".png");
+          const name = screenshotFile(input.profile, input.scope, suffix ?? size);
           destination = join(input.directory, name);
           if ([...copied.values()].includes(destination)) destination = join(input.directory, `${copied.size + 1}-${name}`);
           input.copyFile(child, destination);
@@ -289,12 +279,6 @@ function isRetainableScreenshot(path: string): boolean {
   return path.startsWith("/tmp/") && path.endsWith(".png") && !path.includes("..");
 }
 
-function retainedScreenshotName(profile: string, scope: string | null, source: string): string {
-  const viewport = /(\d+x\d+)\.png$/u.exec(basename(source))?.[1] ?? basename(source, ".png");
-  const safe = (value: string) => value.replace(/[^a-z0-9._-]+/giu, "-");
-  return `${safe(profile)}-${safe(scope ?? "default")}-${safe(viewport)}.png`;
-}
-
 export function parseWebProbeOutput(stdout: string): Record<string, unknown> | null {
   // WebProbe 的进度行与终态 JSON 可以共存；终态也可以是多行格式。
   const lines = stdout.trim().split(/\r?\n/u);
@@ -306,10 +290,4 @@ export function parseWebProbeOutput(stdout: string): Record<string, unknown> | n
     } catch { /* 继续寻找完整终态，不把进度事件当结果。 */ }
   }
   return null;
-}
-
-export function rankingScreenshotDays(profile: string, days?: number | null) {
-  if (days == null) return null;
-  if (profile !== "ranking" || ![7, 30].includes(days)) throw new Error("--days 仅支持 --profile ranking --days 7|30");
-  return days;
 }

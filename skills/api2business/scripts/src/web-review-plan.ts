@@ -1,6 +1,5 @@
 import type { AppConfig } from "../../../../src/config";
-import { lookupProfile, type CaptureScreen, type WebCatalog } from "./web-capture-profile";
-import { rankingScreenshotDays } from "./web-screenshot";
+import { lookupProfile, rankingScreenshotDays, type CaptureScreen, type WebCatalog } from "./web-capture-profile";
 
 export interface ReviewOptions {
   configPath: string;
@@ -91,7 +90,7 @@ export function webReviewHelp() {
       "--days": "直接打开用户用量的 7 或 30 天曲线，等待对应时间窗。省略页面时只测用户用量。",
       "--rounds": "每个组合独立导航的次数，默认 1，范围 1 到 30。单页连拍用 web screenshot。",
       "--output": "新建本次采集的绝对目录，省略时自动分配。进度及报告见目录内 review.json。",
-      "--resume": "搭配 --output 原目录，接续未完成和失败的采集。不重复成功项，不重写旧截图。",
+      "--resume": "搭配 --output 原目录，核验中断后完成的报告和截图，只补缺失、失败或损坏项。",
       "--json": "返回逐项记录、汇总、异常和时窗遥测。默认显示简表。",
     },
     behavior: "只读正式入口。依次采集，临时登录仅在内存中复用。每次落盘，最后读取同窗网页遥测。不会提交业务操作或发邮件。",

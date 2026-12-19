@@ -1,10 +1,11 @@
 import { afterEach, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadConfig, type HttpCliTarget } from "../../../../src/config";
 import { operationHelp } from "./operation-help";
-import { lookupProfile, profileUrl, readWebCatalog } from "./web-capture-profile";
+import { captureTarget, lookupProfile, profileUrl, readWebCatalog } from "./web-capture-profile";
 import { pageDiagnostics, projectCapture } from "./web-capture-evidence";
 import { CaptureLoginError, runWebScreenshot } from "./web-screenshot";
 import { reviewPlan, type ReviewOptions } from "./web-review-plan";
@@ -133,6 +134,80 @@ test("interrupted attempts resume without losing the prior observation interval"
   partial.entries[0].viewport="123x456";
   writeFileSync(first.index,JSON.stringify(partial));
   await expect(run({output,resume:true})).rejects.toThrow("配置不一致");
+});
+async function lateManifest() {
+  const output = newFolder();
+  const first = await run({output,profile:"home",screen:"mobile"});
+  const partial = JSON.parse(readFileSync(first.index,"utf8"));
+  partial.windows = [];
+  const entry = partial.entries[0];
+  const { directory,startedAt } = entry.attempts[0];
+  entry.attempts = [{ directory,startedAt,status:"running" }];
+  writeFileSync(first.index,JSON.stringify(partial));
+  const probe = mkdtempSync("/tmp/web-probe-screenshot-test-");
+  temps.push(probe);
+  const artifact = (name:string, bytes:Buffer) => {
+    const localPath = join(probe,name);
+    writeFileSync(localPath,bytes);
+    return { localPath, verified:true, sha256:createHash("sha256").update(bytes).digest("hex"), bytes:bytes.length };
+  };
+  const report = {performance:{navigation:[{}],resources:[],marks:[{name:"a2b:first-view",startTimeMs:100}]}};
+  const manifest = {
+    kind:"web-probe-screenshot-manifest", generatedAt:new Date().toISOString(), ok:true, valuesRedacted:true,
+    result:{exitCode:0,timedOut:false,signal:null,elapsedMs:641},
+    page:{ok:true,fullPage:false,waitForSelector:lookupProfile(catalog,entry.profile).readySelector},
+    url:lookupProfile(catalog,entry.profile).url.href,viewport:entry.viewport,viewports:[entry.viewport],
+    captureReport:artifact("report.json",Buffer.from(JSON.stringify(report))),
+    screenshots:[{...artifact("mobile.png",Buffer.from("89504e470d0a1a0a","hex")),dimensions:{width:390,height:844}}],
+  };
+  return {output,manifest,file:join(directory,"manifest.json")};
+}
+test("resume checks the late WebProbe result before opening another browser",async()=>{
+  const {output,manifest,file}=await lateManifest();
+  writeFileSync(file,JSON.stringify(manifest));
+  const messages:string[]=[];
+  const progress=(message:string)=>messages.push(message);
+  const result=await run({output,resume:true},{progress});
+  expect(result).toMatchObject({ok:true,executed:0,totals:{recovered:1,attempts:1,captured:1}});
+  const restored=result.entries[0]!.attempts[0]!;
+  expect(restored).toMatchObject({recoveredFrom:"manifest",finishedAt:manifest.generatedAt,
+    measurement:{firstViewMs:100},screenshotDigests:[manifest.screenshots[0]!.sha256]});
+  expect(restored.retainedScreenshots![0]).not.toBe(manifest.screenshots[0]!.localPath);
+  expect(result.windows[0]?.end).toBe(new Date(Date.parse(manifest.generatedAt)+1).toISOString());
+  rmSync(manifest.screenshots[0]!.localPath);
+  expect(await run({output,resume:true},{progress})).toMatchObject({ok:true,executed:0,windows:result.windows});
+  expect(messages.filter(m=>m.startsWith("restoredFromManifest="))).toEqual(["restoredFromManifest=1"]);
+  expect(restored.process?.stdoutTruncated).toBeNull();
+});
+test("incomplete or unrelated late manifests keep an explicit cause and retry only the interrupted case",async()=>{
+  type Manifest = Awaited<ReturnType<typeof lateManifest>>["manifest"];
+  const changes: ((m:Manifest)=>void)[]=[
+    m=>{m.url+="other";},m=>{m.result.timedOut=true;},m=>{m.generatedAt=new Date(0).toISOString();},
+    m=>{m.viewport="1440x900";},m=>{m.page.fullPage=true;},m=>{m.captureReport.sha256="0".repeat(64);},
+    m=>{m.screenshots[0]!.sha256="0".repeat(64);},m=>{m.screenshots[0]!.dimensions.width=800;},
+    m=>{m.screenshots.length=0;},m=>{m.valuesRedacted=false;},m=>{m.page.ok=false;},
+    m=>{m.page.waitForSelector="#stale";},
+  ];
+  for (const change of changes) {
+    const {output,manifest,file}=await lateManifest();
+    change(manifest);
+    writeFileSync(file,JSON.stringify(manifest));
+    const result=await run({output,resume:true});
+    expect(result).toMatchObject({ok:true,executed:1,totals:{attempts:2}});
+    const first=result.entries[0]!.attempts[0]!;
+    expect(first.status).toBe("interrupted");
+    expect(first.error).toBeTruthy();
+  }
+});
+test("capture and recovery resolve the same route, parameters and readiness selector",()=>{
+  const ranking=captureTarget(catalog,"ranking",{scope:null,days:30});
+  expect(ranking.url.search).toBe("?days=30");
+  expect(ranking.readySelector).toBe('#ranking-trend-chart[data-days="30"]');
+  expect(captureTarget(catalog,"observability",{scope:null,id:"abc",account:"42"}).url.search)
+    .toBe("?report=abc&account=42");
+  expect(captureTarget(catalog,"home",{scope:"codex"}).url.search).toBe("?scope=codex");
+  expect(()=>captureTarget(catalog,"ranking",{scope:"codex"})).toThrow("--scope");
+  expect(()=>captureTarget(catalog,"home",{scope:null,id:"bad"})).toThrow("--id");
 });
 test("a missing first-view marker or incomplete report fails even if the capture child exited zero",async()=>{
   const result=await run({output:newFolder(),profile:"ranking",screen:"mobile"},{capture:async(item,dir)=>({
