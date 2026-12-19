@@ -49,6 +49,11 @@ async function fetchText(url) {
 
 const pageUrl = `${baseUrl}/upstream-scheduling-v2`;
 const page = await fetchText(pageUrl);
+const home = await fetchText(baseUrl + "/");
+check("home-one-round-trip", home.response.ok && !home.response.redirected &&
+  home.body.includes('data-page="upstream-scheduling-v2"'), "首页直接返回调度页面");
+check("public-no-user-data", !home.body.includes('data-filled="1"') && !home.body.includes('id="page-initial"'),
+  "未登录首页无私有数据");
 check("page-http", page.response.ok && /text\/html/iu.test(page.response.headers.get("content-type") ?? ""), `HTTP ${page.response.status} ${page.response.headers.get("content-type") ?? "unknown"}`);
 check("probe-cache-summary", page.body.includes('id="v2-probe-cache-title"') && page.body.includes("probe-cache-overview"), "探活缓存命中摘要卡存在");
 check("probe-cache-triggers", page.body.includes('data-trigger="automatic"') && page.body.includes('data-trigger="manual"'), "自动与手动探活分组存在");
@@ -62,6 +67,8 @@ check("first-data-request", page.body.includes('data-page="upstream-scheduling-v
 check("critical-styles", page.body.includes('rel="preload"') && page.body.includes('as="style"')
   && page.body.includes('class="primary-nav"'), "首屏样式内联且导航随文档返回");
 const ranking = await fetchText(baseUrl + "/ranking");
+check("public-ranking-no-user-data", !ranking.body.includes('data-filled="1"') && !ranking.body.includes('id="page-initial"'),
+  "未登录用量不内嵌私有数据");
 check("early-summary", ranking.response.ok && ranking.body.includes("a2b:summary-view") &&
   ranking.body.indexOf("a2b:summary-view") < ranking.body.indexOf('class="ranking-trend"'),
   "用量摘要可以先于图表和列表显示");

@@ -1,3 +1,5 @@
+import { quotaDashboard } from "./quota-dashboard";
+import { schedulingDashboard } from "./scheduling-dashboard";
 import { webSample } from "./web-performance";
 import { FirstViewCache, isFirstViewKey, type ApiCacheRow } from "./first-view-cache";
 import { timed, withRequestTiming } from "./request-timing";
@@ -331,6 +333,7 @@ export function createHandler(
       if ((request.method === "GET" || request.method === "HEAD") && url.pathname === "/app.js") return await staticFile("app.js", "text/javascript; charset=utf-8");
       if ((request.method === "GET" || request.method === "HEAD") && url.pathname === "/navigation.js") return await staticFile("navigation.js", "text/javascript; charset=utf-8");
       if ((request.method === "GET" || request.method === "HEAD") && url.pathname === "/ranking-summary.js") return await staticFile("ranking-summary.js", "text/javascript; charset=utf-8");
+      if ((request.method === "GET" || request.method === "HEAD") && url.pathname === "/scheduling-summary.js") return await staticFile("scheduling-summary.js", "text/javascript; charset=utf-8");
       if ((request.method === "GET" || request.method === "HEAD") && url.pathname === "/web-performance.js") return await staticFile("web-performance.js", "text/javascript; charset=utf-8");
       if ((request.method === "GET" || request.method === "HEAD") && url.pathname === "/format.js") return await staticFile("format.js", "text/javascript; charset=utf-8");
       if ((request.method === "GET" || request.method === "HEAD") && url.pathname === "/upstream-scheduling-v2.js") return await staticFile("upstream-scheduling-v2.js", "text/javascript; charset=utf-8");
@@ -377,7 +380,9 @@ export function createHandler(
             return json(upstreamSchedulingV2.listScopes());
           }
           if (request.method === "GET" && url.pathname === "/api/v2/upstream-scheduling/snapshot") {
-            return json(await upstreamSchedulingV2.snapshot(scope, request.headers.get("x-api2business-refresh") === "1"));
+            const snapshot = await upstreamSchedulingV2.snapshot(scope, request.headers.get("x-api2business-refresh") === "1");
+            return json(url.searchParams.get("view") === "dashboard"
+              ? schedulingDashboard(snapshot, upstreamSchedulingV2.listScopes()) : snapshot);
           }
           if (request.method === "GET" && url.pathname === "/api/v2/upstream-scheduling/plan") {
             return json(await upstreamSchedulingV2.plan(scope));
@@ -474,7 +479,8 @@ export function createHandler(
           const amount = Number.isFinite(rate) && rate > 0 ? rate : null;
           if (Number.isSafeInteger(accountId) && accountId > 0 && amount !== null) providerRateByAccount.set(accountId, amount);
         }
-        return json(await upstreams.quotaMonitorUsage(accountIds, providerRateByAccount));
+        const usage = await upstreams.quotaMonitorUsage(accountIds, providerRateByAccount);
+        return json(!accountIds.length && url.searchParams.get("view") === "dashboard" ? quotaDashboard(usage) : usage);
       }
       if (request.method === "GET" && url.pathname === "/api/upstreams/wallet-flow") {
         const days = Number(url.searchParams.get("days") ?? 7);

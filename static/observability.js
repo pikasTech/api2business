@@ -157,7 +157,7 @@ const perfFields = {
   htmlReadMs: '文档内读取数据', htmlRenderMs: '服务端生成摘要', afterDocumentMs: '文档接收后至可见',
   htmlSkipMs: '未命中当日摘要', htmlTimeoutMs: '摘要等候超时', htmlErrorMs: '摘要生成失败',
   probeCostsMs: '探活成本就绪', probeErrorMs: '探活成本报错',
-  summaryPaintMs: '活跃人数实际绘制', summaryDomMs: '用量数字写入', summaryMs: '用量数字可见（估算）', firstViewMs: '首屏数据', ttfbMs: '文档等待', fcpMs: '首次内容绘制', lcpMs: '最大内容绘制', inpMs: '交互延迟', cls: '布局偏移',
+  summaryPaintMs: '首屏关键数字实际绘制', summaryDomMs: '用量数字写入', summaryMs: '用量数字可见（估算）', firstViewMs: '首屏数据', ttfbMs: '文档等待', fcpMs: '首次内容绘制', lcpMs: '最大内容绘制', inpMs: '交互延迟', cls: '布局偏移',
   moduleMs: '脚本开始执行', apiStartMs: '开始读取数据', apiMs: '最后完成的请求', apiWaitMs: '请求等待', downloadMs: '响应下载',
   apiDispatchMs: '浏览器发出前等待', apiEndMs: '接收完成', edgeWaitMs: '浏览器至代理往返（估算）',
   proxySendMs: '代理至发出请求', toHandlerMs: '代理至应用开始处理', returnWaitMs: '处理后至代理收到响应头',
@@ -234,10 +234,16 @@ $('perf-width').onchange = renderPerformance
 $('perf-revision').onchange = renderPerformance
 $('perf-reload').onclick = loadPerformance
 if (location.hash === '#web-performance') perfPanel.open = true
-$('perf-direct').addEventListener('click', e => {
+for (const link of [$('perf-direct'), $('directory-performance')]) link?.addEventListener('click', e => {
   // A fragment change alone would not load the independent view.
   if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && e.button === 0 && !location.search) {
     e.preventDefault()
+    if (performanceOnly) {
+      $('page-directory')?.close()
+      perfPanel.open = true
+      $('perf-browser').focus()
+      return
+    }
     history.replaceState(null, '', '/observability#web-performance')
     location.reload()
   }

@@ -37,6 +37,7 @@ test('resolved preview keeps page cache policy separate from hash assets and API
     const template = readFileSync(new URL('../static/ranking.html',import.meta.url), 'utf8')
       .replace('</head>', '<script data-page="ranking"></script></head>')
     writeFileSync(join(temp, 'dist/ranking.html'), template)
+    writeFileSync(join(temp, 'dist/upstream-scheduling-v2.html'), 'dashboard')
     const plugin = resolved.plugins.find(p => p.name === 'api2business-built-pages')
     const configure = plugin?.configurePreviewServer
     if (typeof configure !== 'function') throw Error('missing built-pages middleware')
@@ -94,7 +95,7 @@ test('resolved preview keeps page cache policy separate from hash assets and API
     expect(get('/assets/missing.js').cache).toContain('no-store')
     expect(get('/api/ranking?days=30').cache).toBeNull()
     expect(get('/health').cache).toBeNull()
-    expect(get('/?scope=codex').location).toBe('/upstream-scheduling-v2?scope=codex')
+    expect(get('/?scope=codex')).toMatchObject({url:'/upstream-scheduling-v2.html?scope=codex',location:null,cache:expect.stringContaining('no-store')})
   } finally {
     for (const [i,key] of ['API2BUSINESS_CONFIG_PATH','API2BUSINESS_RUNTIME_ID'].entries()) {
       if (save[i] === undefined) delete process.env[key]

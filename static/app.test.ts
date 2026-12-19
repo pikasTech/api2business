@@ -16,12 +16,12 @@ test("quota monitor reads usage and summary without downloading unused per-accou
   const app = await read("./app.js");
   const html = await read("./quota-monitor.html");
   expect(app).not.toContain("/api/upstreams/usage-cache");
-  expect(app).toContain("requestJson('/api/upstreams/quota-monitor-usage',");
+  expect(app).toContain("requestJson('/api/upstreams/quota-monitor-usage?view=dashboard',");
   expect(app).toContain("requestJson('/api/upstreams/quota-summary',");
   expect(app).toContain("quotaMonitorExcludedWallets");
   expect(app).toContain("已过滤");
   expect(app).not.toContain("/api/upstreams?page=1&pageSize=100");
-  expect(app).toContain("const [{ accounts, rows }, summary] = await Promise.all(");
+  expect(app).toContain("const [{ accounts, rows, asOf }, summary] = await Promise.all(");
   expect((await read("../src/http.ts"))).toContain("pageSize must be from 1 to 100");
   expect(html).toContain('id="quota-monitor-refresh-interval"');
   expect(html).toContain('id="quota-monitor-range"');

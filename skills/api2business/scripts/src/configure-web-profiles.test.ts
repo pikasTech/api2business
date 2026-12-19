@@ -8,6 +8,8 @@ test('all pages have smoke paths and updating them preserves other YAML and loca
   const root = new URL('../../../../', import.meta.url)
   const input = readFileSync(new URL('config/api2business.example.yaml', root), 'utf8')
   const template = parse(input).webProbe.smokeProfiles
+  expect(template.home.path).toBe('/')
+  expect(template.home.readySelector).toBe(template['upstream-scheduling-v2'].readySelector)
   for (const file of readdirSync(new URL('static/',root))) {
     if (!file.endsWith('.html') || file === 'index.html') continue
     const name = file.slice(0,-5)
@@ -19,7 +21,7 @@ test('all pages have smoke paths and updating them preserves other YAML and loca
   try {
     const modified = input.replace('    lottery:\n','    local-lottery:\n')
       .replace('      additionalViewports: ["1920x1080", "960x600"]\n', '')
-      .replace('      additionalViewports: ["960x600"]', '      additionalViewports: ["900x600"]')
+      .replace(/(    upstream-scheduling-v2:\n(?:      .*\n)*?      additionalViewports: )\["960x600"\]/, '$1["900x600"]')
       .replace('width: 1440', 'width: 1300').replace('#cash-page[data-ready=true]', '#retired-element')
     writeFileSync(path, modified)
     expect(configureWebProfiles(path, false).changes.length).toBe(3)

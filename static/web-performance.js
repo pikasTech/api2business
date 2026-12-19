@@ -29,19 +29,7 @@ export function watchFirstView(page) {
     })
     observer.observe({ type: 'longtask', buffered: true })
   }
-  // Only an authenticated document contains this attribute. Measuring the
-  // original empty placeholder would conflate shell paint and business data.
-  function captureElements(entries) {
-    for (const entry of entries) if (entry.identifier === 'usage-total' && entry.renderTime > 0) {
-      metrics.summaryPaintMs ??= entry.renderTime
-      elementObserver?.disconnect()
-      break
-    }
-  }
-  if (page === 'ranking' && globalThis.__a2bFilled && globalThis.PerformanceObserver?.supportedEntryTypes?.includes('element')) {
-    elementObserver = new PerformanceObserver(list => captureElements(list.getEntries()))
-    elementObserver.observe({type: 'element', buffered: true})
-  }
+  elementObserver = globalThis.__a2bElementObserver
   const metricsFor = (metric, key) => { metrics[key] = metric.value }
   // The vital observers use buffered entries. Keep their code out of the
   // critical bundle and register before the user backgrounds the document.
@@ -124,8 +112,12 @@ export function watchFirstView(page) {
     if (!outcome && !final) return
     if (!firstSent) timings()
     if (elementObserver) {
-      captureElements(elementObserver.takeRecords())
-      if (final) elementObserver.disconnect()
+      const key = page === 'ranking' ? 'usage-total' : 'quality-score'
+      const first = elementObserver.takeRecords().find(e => e.identifier === key && e.renderTime > 0)
+      const paint = globalThis.__a2bElementPaint ?? first?.renderTime
+      metrics.elementSupported = 1
+      if (paint > 0) metrics.summaryPaintMs ??= paint
+      if (final || paint > 0) elementObserver.disconnect()
     }
     if (final) ended = true
     firstSent = true

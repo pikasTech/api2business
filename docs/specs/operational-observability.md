@@ -101,7 +101,8 @@
   用量页另记 `a2b:summary-view`，显示有效的当天用量及毛利卡片后单独取样。
   [随文档返回的用量摘要](user-usage.md#展示与交互)另记文档读取与生成时间。
   支持 [Element Timing](https://www.w3.org/TR/element-timing/) 时，
-  `summaryPaintMs` 只记录活跃人数实际首次绘制的时刻，不记录人数。
+  `summaryPaintMs` 只记录用量页活跃人数、调度页综合评分实际首次绘制的时刻。
+  只采集时间，不上传卡片内容。
   没有绘制事件时留空，不以动画帧估算值补齐。
   `html_read` 和 `html_render` 分别统计读取与渲染。浏览器未发起额外请求时，
   不计算接口往返时长。回退区分未命中、超时和生成失败。

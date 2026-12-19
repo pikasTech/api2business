@@ -1,3 +1,4 @@
+import { scopeLabel, scopeButtons, renderQualitySummary, renderProbeCacheSummary } from './scheduling-summary.js'
 import { decimal, fullTime } from './format.js'
 import { renderDonut, poolParticipationColors } from './score-visuals.js'
 import { buildSupplierQualityAssets } from './upstream-quality-assets.js?v=signed-balance-v1'
@@ -34,12 +35,12 @@ function cny(value) { return value == null ? '—' : `¥${balanceNumber(value, 2
 function usd(value) { return value == null ? '—' : `$${balanceNumber(value, 3)}` }
 function time(value) { if (!value) return '—'; const date = new Date(value); return Number.isFinite(date.getTime()) ? fullTime(date) : '—' }
 function age(seconds) { const value = Number(seconds); if (!Number.isFinite(value) || value < 0) return '—'; if (value < 60) return `${Math.round(value)} 秒`; if (value < 3600) return `${Math.round(value / 60)} 分钟`; return `${number(value / 3600, 1)} 小时` }
-function scopeLabel(scope) { return scope === 'ultrafast' ? 'UltraFast' : scope === 'claude' ? 'Claude' : scope === 'codex' ? 'Codex' : scope === 'grok' ? 'Grok' : scope === 'deepseek' ? 'DeepSeek' : String(scope ?? '') }
 function enabledScope(scope) { return state.scopes.find((item) => item.enabled && item.name === scope)?.name ?? null }
 function scopeFromLocation(fallback) { return enabledScope(new URLSearchParams(location.search).get('scope')) ?? fallback }
 function updateScopeDeepLink(scope, navigation = 'replace') {
   if (!scope || typeof history?.[`${navigation}State`] !== 'function') return
   const url = new URL(location.href)
+  if (url.pathname === '/') url.pathname = '/upstream-scheduling-v2'
   url.searchParams.set('scope', scope)
   const next = `${url.pathname}${url.search}${url.hash}`
   const current = `${location.pathname}${location.search}${location.hash}`
@@ -117,7 +118,12 @@ async function requestJson(path, options = {}) {
     response = await (early ?? fetch(path, { signal: controller.signal, headers: options.refresh ? { 'x-api2business-refresh': '1' } : {}, cache: 'no-store' }))
     if (response.status === 401) {
       location.replace('/login')
-      throw new Error('登录状态已失效')
+      throw Object.assign(new Error('登录状态已失效'), {status: 401})
+    }
+    const seed = await globalThis.__a2bFirstJson?.get(response)
+    if (seed?.data?.ok) {
+      globalThis.__a2bView?.read(path, response, seed.data)
+      return seed.data
     }
     const body = (await response.text()).trim()
     let data = null
@@ -140,16 +146,13 @@ async function requestJson(path, options = {}) {
 
 function renderScopeSwitch() {
   const target = $('#v2-scope-switch'); if (!target) return
-  target.innerHTML = state.scopes.length ? state.scopes.map((scope) => `<button class="profile-tab${scope.name === state.activeScope ? ' is-active' : ''}" type="button" role="tab" aria-selected="${scope.name === state.activeScope}" data-v2-scope="${escapeHtml(scope.name)}"${scope.enabled ? '' : ' disabled'}>${escapeHtml(scopeLabel(scope.name))}${scope.enabled ? '' : '（待启用）'}</button>`).join('') : '<span class="section-state">没有启用的作用域</span>'
+  target.innerHTML = scopeButtons(state.scopes, state.activeScope)
   target.querySelectorAll('[data-v2-scope]').forEach((button) => button.addEventListener('click', () => { if (!button.disabled && button.dataset.v2Scope && button.dataset.v2Scope !== state.activeScope) { clearAutoRefresh(); state.activeScope = button.dataset.v2Scope; resetScopePaging(); updateScopeDeepLink(state.activeScope, 'push'); renderScopeSwitch(); void loadScope() } }))
 }
 
 function renderQuality(quality, scope) {
-  const score = quality?.score == null ? NaN : Number(quality.score); const grade = String(quality?.grade ?? 'insufficient'); const label = scopeLabel(scope)
-  $('#v2-quality-title').textContent = `${label} 综合质量`; $('#v2-quality-state').textContent = `最近 ${number(quality?.recentCallLimit)} 次被动调用 · 评分采样 ${time(quality?.sampledAt)}${quality?.sampleStale ? '（陈旧）' : ''} · 排除语音和内部探活`
-  $('#v2-quality-score').textContent = Number.isFinite(score) ? score.toFixed(1) : '—'; $('#v2-quality-grade').textContent = grade === 'insufficient' ? '证据不足' : `${grade} 级`; $('#v2-quality-score').closest('.pool-quality-score').dataset.grade = grade
-  $('#v2-quality-outcomes').textContent = `${number(quality?.rawSuccessRequests ?? quality?.successRequests)} / ${number(quality?.rawFailureRequests ?? quality?.failureRequests)}`; $('#v2-quality-failure-rate').textContent = `失败率 ${percent(quality?.failureRate)}`
-  $('#v2-quality-failover').textContent = `${number(quality?.rawFailoverRecovered ?? quality?.failoverRecovered)} / ${number(quality?.rawFailoverRequests ?? quality?.failoverRequests)}`; $('#v2-quality-ttft').textContent = quality?.ttftP95Ms == null ? '暂无样本' : `${number(Math.round(Number(quality.ttftP95Ms)))} ms`; $('#v2-quality-ttft-samples').textContent = `首 token 样本 ${number(quality?.rawFirstTokenSamples ?? quality?.firstTokenSamples)}`
+  const label = scopeLabel(scope)
+  $('#v2-quality-score').closest('.pool-quality-score').dataset.grade = renderQualitySummary($, quality, scope)
   const history = Array.isArray(quality?.history) ? quality.history : []
   renderHistoryChart($('#v2-quality-chart'), history, { series: [{ key: 'score', className: 'chart-pool-quality', label: '当前采样' }, { key: 'rollingScore', className: 'chart-pool-quality-rolling', label: '100 点滚动' }], valueFormatter: (value) => number(value, 1), unit: '质量分 / 100', ariaLabel: `${label} 最近一百个采样点综合质量评分`, yMin: 0, yMax: 100 })
   const participation = Array.isArray(quality?.participation) ? quality.participation : []
@@ -313,31 +316,6 @@ function renderScopeFeatures(features = {}, automation) { const write = features
 
 function probeStatusLabel(status) { return ({ succeeded: '成功', partial: '部分成功', failed: '失败', skipped: '跳过' })[status] ?? String(status ?? '—') }
 
-function probeTokenSummary(value, knownCount) {
-  return value == null ? '未知' : `${number(value)}（${number(knownCount)} 条）`
-}
-
-function renderProbeCacheSummary(summary = {}) {
-  for (const [key, prefix] of [['automatic', 'auto'], ['manual', 'manual']]) {
-    const card = summary?.[key] ?? {}
-    const known = Number(card.knownCount ?? 0)
-    const requestCount = Number(card.requestCount ?? 0)
-    const noRequests = requestCount === 0
-    const allUnknown = !noRequests && known === 0
-    $(`#v2-probe-${prefix}-rate`).textContent = noRequests ? '无请求' : known > 0 ? percent(card.hitRate, 0) : '未知'
-    const compact = Number(card.compactPrefixCount ?? 0)
-    $(`#v2-probe-${prefix}-denom`).textContent = noRequests
-      ? '本页无探活请求'
-      : `已知 ${number(known)} 条 · 分母 ${number(known)}${allUnknown ? ` · 全部未知 ${number(card.unknownCount)} 条` : ''}${compact > 0 ? ` · 紧凑前缀 ${number(compact)} 条` : ''}`
-    $(`#v2-probe-${prefix}-hit`).textContent = noRequests ? '—' : number(card.hitCount)
-    $(`#v2-probe-${prefix}-miss`).textContent = noRequests ? '—' : number(card.missCount)
-    $(`#v2-probe-${prefix}-unknown`).textContent = noRequests ? '—' : number(card.unknownCount)
-    $(`#v2-probe-${prefix}-tokens`).textContent = noRequests
-      ? '本页无探活请求'
-      : `缓存读取 ${probeTokenSummary(card.cacheReadTokens, card.cacheReadKnownCount)} · 重新计费 ${probeTokenSummary(card.rebilledInputTokens, card.rebilledKnownCount)}`
-  }
-}
-
 function prepareProbeTable() {
   const table = $('#v2-probe-table')
   if (!table) return
@@ -459,8 +437,9 @@ function renderSnapshot(data) {
 async function loadScope(forceRefresh = false, initialRead = null) {
   if (!state.activeScope) return loadScopes()
   clearAutoRefresh()
-  if (state.snapshot?.scope !== state.activeScope) {
-    document.body.dataset.scopePending = 'true'
+  const fromDocument = !state.snapshot && initialRead && globalThis.__a2bFilled
+  if (state.snapshot?.scope !== state.activeScope && !fromDocument) {
+    if (state.snapshot) document.body.dataset.scopePending = 'true'
     $('#v2-data-detail').textContent = '正在读取 ' + scopeLabel(state.activeScope)
     $('#v2-snapshot-time').textContent = '等待快照'
     $('#v2-snapshot-detail').textContent = ''
@@ -477,8 +456,9 @@ async function loadScope(forceRefresh = false, initialRead = null) {
     if (requestId !== state.scopeRequestId || state.activeScope !== scope) return
     if (initial?.error) throw initial.error
     const data = initial?.data?.scope === scope ? initial.data
-      : await requestJson(`/api/v2/upstream-scheduling/snapshot?scope=${encodeURIComponent(scope)}`, { refresh: forceRefresh })
+      : await requestJson(`/api/v2/upstream-scheduling/snapshot?view=dashboard&scope=${encodeURIComponent(scope)}`, { refresh: forceRefresh })
     if (requestId !== state.scopeRequestId || state.activeScope !== scope) return
+    if (data.scope !== scope) throw new Error('返回平台与当前选择不一致，请刷新重试')
     renderSnapshot(data)
     delete document.body.dataset.scopePending
     globalThis.__a2bView?.finish(data.data?.status === 'ready' ? 'ready' : 'error')
@@ -537,10 +517,13 @@ async function loadScopes() {
     // The server resolves an omitted scope against its own configured default.
     // Only display the response after checking the enabled directory and the current URL.
     const requested = new URLSearchParams(location.search).get('scope')
-    const directory = requestJson('/api/v2/upstream-scheduling/scopes')
-    const initialRead = requestJson('/api/v2/upstream-scheduling/snapshot' +
-      (requested ? '?scope=' + encodeURIComponent(requested) : '')).then(data => ({ data }), error => ({ error }))
-    const data = await directory
+    const initialRead = requestJson('/api/v2/upstream-scheduling/snapshot?view=dashboard' +
+      (requested ? '&scope=' + encodeURIComponent(requested) : '')).then(data => ({ data }), error => ({ error }))
+    // Successful reads already carry the matching directory. Even if an old
+    // link points to a disabled scope, keep the other platforms reachable.
+    const result = await initialRead
+    if (result?.error?.status === 401) throw result.error
+    const data = result.data?.directory ?? await requestJson('/api/v2/upstream-scheduling/scopes')
     state.scopes = Array.isArray(data.scopes) ? data.scopes : []
     const fallback = enabledScope(data.defaultScope) ?? state.scopes.find(scope => scope.enabled)?.name ?? null
     state.activeScope = scopeFromLocation(fallback)

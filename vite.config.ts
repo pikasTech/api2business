@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { loadConfig } from "./src/config";
+import { schedulingDocument } from "./src/scheduling-document";
 import { rankingDocument } from "./src/ranking-document";
 import { createGzip } from "node:zlib";
 
@@ -104,6 +105,9 @@ const builtPages: Plugin = {
     const filledRanking = pages.has("/ranking") ? rankingDocument(
       readFileSync(join(dist, "ranking.html"), "utf8"), target.webApiBaseUrl, config.webAuth.cookieName,
     ) : null;
+    const filledDashboard = pages.has("/upstream-scheduling-v2") ? schedulingDocument(
+      readFileSync(join(dist, "upstream-scheduling-v2.html"), "utf8"), target.webApiBaseUrl, config.webAuth.cookieName,
+    ) : null;
     const assets = new Set(readdirSync(join(dist, "assets")).map(name => "/assets/" + name));
     server.middlewares.use((request, response, next) => {
       const url = request.url ?? "/";
@@ -112,15 +116,14 @@ const builtPages: Plugin = {
         response.setHeader("Cache-Control", "private, max-age=31536000, immutable");
       } else if (!path.startsWith("/api/") && path !== "/health") {
         for (const [name, value] of Object.entries(frontendNoStoreHeaders)) response.setHeader(name, value);
-        if (path === "/" && (request.method === "GET" || request.method === "HEAD")) {
-          response.writeHead(302, { Location: "/upstream-scheduling-v2" + url.slice(1) });
-          response.end();
-          return;
-        }
-        if (pages.has(path)) request.url = path + ".html" + url.slice(path.length);
-        if (path === "/ranking" && request.method === "GET" && request.headers?.cookie && filledRanking) {
+        // Serve the home document on the first round trip. The browser
+        // normalises its address after validating the selected platform.
+        const page = path === "/" ? "/upstream-scheduling-v2" : path;
+        if (pages.has(page)) request.url = page + ".html" + url.slice(path.length);
+        const fill = page === "/ranking" ? filledRanking : page === "/upstream-scheduling-v2" ? filledDashboard : null;
+        if (fill && request.method === "GET" && request.headers?.cookie) {
           const params = new URLSearchParams(url.slice(path.length));
-          void filledRanking(params, request.headers.cookie).then(result => {
+          void fill(params, request.headers.cookie).then(result => {
             if (response.destroyed) return;
             if (result) response.setHeader("Server-Timing", result.timing);
             if (!result?.html) return next();
