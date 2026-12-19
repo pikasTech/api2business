@@ -1,5 +1,6 @@
 // One formatter for the authenticated document and every subsequent refresh.
 import { decimal, fullTime, escapeHtml } from './format.js'
+import { cardNumber } from './display-values.js'
 
 function number(value, digits = 0) { const parsed = Number(value); return Number.isFinite(parsed) ? decimal(digits).format(parsed) : '—' }
 function percent(value, digits = 1) { const parsed = Number(value); return Number.isFinite(parsed) ? `${(parsed * 100).toFixed(digits)}%` : '—' }
@@ -36,10 +37,13 @@ export function renderQualitySummary($, quality, scope) {
   const label = scopeLabel(scope)
   $('#v2-quality-title').textContent = `${label} 综合质量`
   $('#v2-quality-state').textContent = `最近 ${number(quality?.recentCallLimit)} 次被动调用 · 评分采样 ${time(quality?.sampledAt)}${quality?.sampleStale ? '（陈旧）' : ''} · 排除语音和内部探活`
-  if (Number.isFinite(score) && globalThis.document?.body && !document.body.dataset.firstView) {
-    $('#v2-quality-score').setAttribute('elementtiming', 'quality-score')
-  }
-  $('#v2-quality-score').textContent = Number.isFinite(score) ? score.toFixed(1) : '—'
+  const node = $('#v2-quality-score')
+  const formatted = Number.isFinite(score) ? score.toFixed(1) : '—'
+  // Preserve the server-rendered text block. On a cold read Chromium has
+  // already painted the dash, so the first real score needs its own block.
+  if (globalThis.document?.body && !document.body.dataset.firstView && !node.hasAttribute('elementtiming')) {
+    cardNumber(node, score, formatted, false, 'quality-score')
+  } else if (node.textContent !== formatted) node.textContent = formatted
   $('#v2-quality-grade').textContent = grade === 'insufficient' ? '证据不足' : `${grade} 级`
   $('#v2-quality-outcomes').textContent = `${number(quality?.rawSuccessRequests ?? quality?.successRequests)} / ${number(quality?.rawFailureRequests ?? quality?.failureRequests)}`
   $('#v2-quality-failure-rate').textContent = `失败率 ${percent(quality?.failureRate)}`

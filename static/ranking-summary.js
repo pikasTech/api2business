@@ -1,5 +1,5 @@
 import { time, coveragePercent } from './format.js'
-import { number, usd, compact, cny } from './display-values.js'
+import { number, usd, compact, cny, markSummary } from './display-values.js'
 
 export function marginMoney(value) { return Number.isFinite(value) ? cny(value) : '—' }
 export function marginPercent(value) { return Number.isFinite(value) ? number(value * 100, 1) + '%' : '—' }
@@ -39,18 +39,7 @@ export function renderRankingSummary($, ranking, preparing = false, includeTrend
   if (includeTrend && trend?.startDate && trend.endDate) {
     $('#ranking-trend-state').textContent = `最近 ${trend.days} 天 · ${trend.startDate} 至 ${trend.endDate} · ${trend.timezone} · 今日尚未结束 · 自用不计入收入和毛利 · 列表${ranking.excludeInternal ? '已排除内部测试账号' : '包含内部测试账号'}`
   }
-  markRankingSummary()
-}
-
-export function markRankingSummary() {
-  if (typeof requestAnimationFrame === 'function' && globalThis.performance?.mark && !globalThis.__a2bSummaryPending) {
-    globalThis.__a2bSummaryPending = true
-    performance.mark('a2b:summary-dom')
-    requestAnimationFrame(() => requestAnimationFrame(() => {
-      globalThis.__a2bSummaryPainted = true
-      performance.mark('a2b:summary-view')
-    }))
-  }
+  markSummary()
 }
 
 export const rankingToday = trend => new Intl.DateTimeFormat('sv-SE', { timeZone: trend.timezone }).format(new Date())

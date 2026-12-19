@@ -100,7 +100,7 @@ test('missing quota is not a zero or an Element Timing sample',async()=>{
 
 test('only the initial OAuth runtime read can mark a delayed value after the cost table is ready',async()=>{
   const text = await Bun.file(new URL('display-values.js',import.meta.url)).text()
-  const src = text.slice(text.indexOf('export function cardNumber')).replace('export ','')
+  const src = text.slice(text.indexOf('export function markSummary')).replaceAll('export ','')
   for (const [phase,initial,expected] of [['ready',true,true],['ready',false,false],['error',true,false]] as const) {
     const {context,finish,marks,select} = visit('oauth-cost',{ok:true,apiKeySchedulableCount:0})
     context.document.body.dataset.firstView = phase
@@ -110,5 +110,32 @@ test('only the initial OAuth runtime read can mark a delayed value after the cos
     expect(marks).toEqual(expected?['a2b:summary-dom','a2b:summary-view']:[])
     expect(node.firstElementChild?.elementtiming==='primary-total').toBe(expected)
     finish()
+  }
+})
+
+test('only an authenticated document with a real score or count records the first summary, once', async()=>{
+  const output = await Bun.build({
+    entrypoints:[fileURLToPath(new URL('first-mark.js',import.meta.url))],
+    target:'browser',format:'iife',minify:true,splitting:false,
+  })
+  expect(output.success).toBeTrue()
+  const script=await output.outputs[0]!.text()
+  for (const [filled,kind] of [[false,'usage-total'],[true,null],[true,'quality-score'],[true,'usage-total']] as const) {
+    const marks:string[]=[]
+    const frames:Function[]=[]
+    const context={
+      __a2bFilled:filled,
+      document:{querySelector:(s:string)=>kind && s.includes(kind) ? {} : null},
+      requestAnimationFrame:(fn:Function)=>frames.push(fn),
+      performance:{mark:(name:string)=>marks.push(name)},
+    }
+    runInNewContext(script,context)
+    runInNewContext(script,context)
+    expect(marks).toEqual(filled && kind ? ['a2b:summary-dom'] : [])
+    if (filled && kind) {
+      frames.shift()!();frames.shift()!()
+      expect(marks).toEqual(['a2b:summary-dom','a2b:summary-view'])
+    }
+    expect(frames).toHaveLength(0)
   }
 })

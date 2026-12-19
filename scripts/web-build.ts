@@ -3,7 +3,7 @@ import { resolve } from 'node:path'
 import { createHash } from 'node:crypto'
 import { brotliCompressSync, constants } from 'node:zlib'
 import { build } from 'vite'
-import Beasties from 'beasties'
+import { criticalStyles } from './web-critical'
 import { navigation } from '../static/navigation.js'
 
 // Every HTML page is a real entry. Strip old source-only revision suffixes so
@@ -71,6 +71,9 @@ await build({
           if (!header.includes('</main>')) throw new Error('Missing card anchor for ' + page)
           return header.replace('</main>', () => '</main><script data-cards>' + preview + '</script>')
         }
+        if (page === 'upstream-scheduling-v2') {
+          return header.replace('<section class="probe-cache-overview"', tag => '<script>' + mark + '</script>' + tag)
+        }
         if (page !== 'ranking') return header
         return header.replace('<section class="ranking-trend"', tag =>
           '<script>' + mark + '</script><script data-cold="1">' + summary + '</script>' + tag)
@@ -99,20 +102,6 @@ await build({
 // Extract only styles matching each page. Retain the immutable, full stylesheet
 // for dynamic components and later navigation, without blocking first paint.
 const dist = resolve(root, 'dist')
-// Reserve the geometry of dynamic rows that can arrive before the full CSS.
-const rowStyles = new Map([
-  ['upstreams.html', /\.upstream-(?:id-cell|groups|row|table|balance|cost-cell|url-link|status)/],
-  ['ranking.html', /\.ranking-(?:user|rank|number|recharge|table)/],
-  ['observability.html', /\.perf-row/],
-])
-const criticalStyles = (name: string, html: string) => new Beasties({
-  path: dist, publicPath: '/', remote: false, fonts: false, preload: 'swap',
-  mergeStylesheets: false, reduceInlineStyles: false, pruneSource: false,
-  allowRules: [/\.usd-/, /\.profit-(?:positive|negative)/, /\.is-active/,
-    ...(html.includes('table-wrap') ? [/\.table-scroll/] : []),
-    ...(rowStyles.has(name) ? [rowStyles.get(name)!] : [])],
-  logLevel: 'warn',
-}).process(html)
 // The JS entry alone misses HTML-only or inline stylesheet changes. Use one
 // deterministic revision across all documents, including preloaded modules.
 const pages = readdirSync(dist).filter(name => name !== 'index.html' && name.endsWith('.html')).sort()
@@ -127,7 +116,7 @@ for (const name of pages) {
   const digest = createHash('sha256').update(code).digest('hex').slice(0,16)
   const path = 'assets/rescue-' + digest + '.js'
   writeFileSync(resolve(dist,path),code)
-  const html = await criticalStyles(name, readFileSync(resolve(dist, name), 'utf8'))
+  const html = await criticalStyles(dist, name, readFileSync(resolve(dist, name), 'utf8'))
   if (!html.includes('<style') || !html.includes('rel="preload"')) throw new Error('Missing critical styles: ' + name)
   const output = html
     .replace('<script type="module" crossorigin src=', '<script type="module" data-rescue="/' + path + '" fetchpriority="high" crossorigin src=')
