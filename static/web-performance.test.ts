@@ -588,3 +588,62 @@ test('an immediate report flushes late metrics and cancels the queued supplement
     if (!exit) expect(reports[1].metrics.probeCostsMs).toBe(351)
   }
 })
+
+test('pool switches separate runtime failures, historical queueing and execution without identifying a pool', () => {
+  const timers = new Map<number,Function>()
+  const {view, frames, context, events, reports} = journey('oauth-cost',true,{
+    setTimeout:(fn:Function)=>{timers.set(1,fn); return 1}, clearTimeout:(id:number)=>timers.delete(id),
+  })
+  const paint=()=>{frames.shift()!();frames.shift()!()}
+  const advance=(next:number)=>{context.performance.now=()=>next}
+  const current=()=>true
+  expect(view.switchView('scopeSwitch',current)).toBeUndefined()
+  expect(view.switchView('poolSwitch',current)).toBeUndefined()
+  const runtime=view.switchView('oauthRuntime',current)
+  runtime({profile:'private'})
+  paint()
+  view.finish()
+  advance(280)
+  paint()
+  expect(reports[0].metrics).toMatchObject({oauthRuntimeViewMs:204, firstViewMs:280})
+  const switched = view.switchView('poolSwitch',current)
+  view.switchView('poolSwitch',()=>false)({queryDurationMs:99})
+  paint()
+  const sample = view.switchView('poolRuntime',current)
+  advance(291)
+  sample(null)
+  paint()
+  advance(482)
+  switched({profile:'private',queryDurationMs:180,queueDurationMs:11,ignored:'private'})
+  paint()
+  expect(reports).toHaveLength(1)
+  expect(timers.size).toBe(1)
+  events.pagehide()
+  expect(timers.size).toBe(0)
+  expect(reports[1]).toMatchObject({id:reports[0].id,outcome:'ready',final:true,metrics:{
+    firstViewMs:280,poolRuntimeErrorMs:11,poolSwitchViewMs:202,poolSwitchQueryMs:180,poolSwitchQueueMs:11,
+  }})
+  expect(JSON.stringify(reports)).not.toContain('private')
+  expect(view.switchView('poolSwitch',current)).toBeUndefined()
+})
+
+test('only the current visible scheduling selection records a switch', () => {
+  const {view, frames, events, reports, context} = journey('upstream-scheduling-v2', true, {
+    setTimeout:()=>1,clearTimeout:()=>{},
+  })
+  const paint=()=>{frames.shift()!();frames.shift()!()}
+  view.finish()
+  paint()
+  expect(view.switchView('poolSwitch',()=>true)).toBeUndefined()
+  view.switchView('scopeSwitch',()=>false)(null)
+  paint()
+  const visible=view.switchView('scopeSwitch',()=>true)
+  context.performance.now=()=>297
+  visible({queryDurationMs:79, scope:'information-not-reported'})
+  paint()
+  events.pagehide()
+  expect(reports.at(-1).metrics.scopeSwitchViewMs).toBe(93)
+  expect(reports.at(-1).metrics.scopeSwitchErrorMs).toBeUndefined()
+  expect(reports.at(-1).metrics.poolSwitchQueryMs).toBeUndefined()
+  expect(JSON.stringify(reports)).not.toContain('information-not-reported')
+})

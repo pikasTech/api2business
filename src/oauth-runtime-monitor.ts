@@ -1,3 +1,6 @@
+import type { OperationsStore } from "./operations-store";
+import type { Sub2ApiReadClient } from "./sub2api-read-executor";
+
 export type OAuthRuntimeProfile = "codex" | "grok";
 
 export interface OAuthRuntimeSample {
@@ -156,4 +159,54 @@ export function oauthRuntimeHistory(
   if (!Number.isFinite(latestAt)) return [];
   const displayCutoff = latestAt - displayHours * 3_600_000;
   return history.filter((point) => Date.parse(point.sampledAt) >= displayCutoff);
+}
+
+export async function readOAuthRuntime(
+  profile: OAuthRuntimeProfile,
+  store: Pick<OperationsStore, "getOAuthRuntimeSamples">,
+  reads: Sub2ApiReadClient,
+  sampleIntervalSeconds: number,
+) {
+  const displayHours = 8;
+  const calculationWindowHours = 1;
+  // Submit the small live count before yielding. The broker has one
+  // connection and the page starts its historical pool query in parallel.
+  const [apiKeyCount, rows] = await Promise.all([
+    reads.query<{ schedulable_count: number }>({
+      key: "oauth-api-key-schedulable-count",
+      kind: "oauth-api-key-schedulable-count",
+      priority: "manual",
+      cacheMode: "bypass-cache",
+      sql: "SELECT COUNT(*)::int AS schedulable_count FROM accounts WHERE deleted_at IS NULL AND LOWER(platform) = 'openai' AND LOWER(type) = 'apikey' AND COALESCE(schedulable, false) = true",
+      parameters: [],
+    }),
+    store.getOAuthRuntimeSamples(profile, displayHours + calculationWindowHours),
+  ]);
+  const samples = (rows as Array<Record<string, unknown>>).map((row) => ({
+    sampledAt: new Date(String(row.sampled_at)).toISOString(),
+    profile,
+    apiAmountUsdTotal: Number(row.api_amount_usd_total),
+    expectedApiAmountUsd: row.expected_api_amount_usd == null ? null : Number(row.expected_api_amount_usd),
+    remainingExpectedApiAmountUsd: row.remaining_expected_api_amount_usd == null ? null : Number(row.remaining_expected_api_amount_usd),
+    accountCount: Number(row.account_count),
+    normalCount: Number(row.normal_count),
+    rateLimitedCount: Number(row.rate_limited_count),
+    errorCount: Number(row.error_count),
+  }));
+  return {
+    ok: true,
+    profile,
+    windowHours: calculationWindowHours,
+    displayHours,
+    sampleIntervalSeconds,
+    ...summarizeOAuthRuntimeSamples(samples, calculationWindowHours),
+    history: oauthRuntimeHistory(
+      samples,
+      calculationWindowHours,
+      displayHours,
+      sampleIntervalSeconds,
+    ),
+    apiKeySchedulableCount: Number(apiKeyCount.rows[0]?.schedulable_count ?? 0),
+    valuesPrinted: false,
+  };
 }

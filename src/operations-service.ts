@@ -64,8 +64,7 @@ import {
 import { buildQuotaSamples, carryForwardFailedQuotaBalances } from "./upstream-quota-monitor";
 import {
   buildOAuthRuntimeSample,
-  oauthRuntimeHistory,
-  summarizeOAuthRuntimeSamples,
+  readOAuthRuntime,
   type OAuthRuntimeProfile,
 } from "./oauth-runtime-monitor";
 import {
@@ -1032,44 +1031,7 @@ export class OperationsService {
   }
 
   async oauthRuntimeSummary(profile: OAuthRuntimeProfile) {
-    const displayHours = 8;
-    const calculationWindowHours = 1;
-    const rows = await this.store.getOAuthRuntimeSamples(profile, displayHours + calculationWindowHours) as Array<Record<string, unknown>>;
-    const samples = rows.map((row) => ({
-      sampledAt: new Date(String(row.sampled_at)).toISOString(),
-      profile,
-      apiAmountUsdTotal: Number(row.api_amount_usd_total),
-      expectedApiAmountUsd: row.expected_api_amount_usd == null ? null : Number(row.expected_api_amount_usd),
-      remainingExpectedApiAmountUsd: row.remaining_expected_api_amount_usd == null ? null : Number(row.remaining_expected_api_amount_usd),
-      accountCount: Number(row.account_count),
-      normalCount: Number(row.normal_count),
-      rateLimitedCount: Number(row.rate_limited_count),
-      errorCount: Number(row.error_count),
-    }));
-    const apiKeyCount = await this.reads.query<{ schedulable_count: number }>({
-      key: "oauth-api-key-schedulable-count",
-      kind: "oauth-api-key-schedulable-count",
-      priority: "manual",
-      cacheMode: "bypass-cache",
-      sql: "SELECT COUNT(*)::int AS schedulable_count FROM accounts WHERE deleted_at IS NULL AND LOWER(platform) = 'openai' AND LOWER(type) = 'apikey' AND COALESCE(schedulable, false) = true",
-      parameters: [],
-    });
-    return {
-      ok: true,
-      profile,
-      windowHours: calculationWindowHours,
-      displayHours,
-      sampleIntervalSeconds: this.config.operations.upstreamManagement.quotaSampleIntervalSeconds,
-      ...summarizeOAuthRuntimeSamples(samples, calculationWindowHours),
-      history: oauthRuntimeHistory(
-        samples,
-        calculationWindowHours,
-        displayHours,
-        this.config.operations.upstreamManagement.quotaSampleIntervalSeconds,
-      ),
-      apiKeySchedulableCount: Number(apiKeyCount.rows[0]?.schedulable_count ?? 0),
-      valuesPrinted: false,
-    };
+    return await readOAuthRuntime(profile, this.store, this.reads, this.config.operations.upstreamManagement.quotaSampleIntervalSeconds);
   }
 
   private yamlLedger() {

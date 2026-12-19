@@ -19,3 +19,15 @@ test('preloaded scheduling HTML reserves the final tab geometry even though the 
   expect(css).not.toContain('.oauth-compact-head .profile-tab')
   expect(result).toContain('rel="preload"')
 })
+
+test('desktop ledger reserves one page before the deferred sheet and releases it with the first response', async () => {
+  const name = 'operations.html'
+  const source = (await Bun.file(root + name).text()).replace(/styles\.css\?v=[^"]+/, 'styles.css')
+  const result = await criticalStyles(root,name,source)
+  const head = result.slice(0,result.indexOf('</head>'))
+  expect(head).toContain('#cash-pending td')
+  expect(head).toMatch(/height:\s*(?:calc\(10\s*\*\s*52px\)|520px)/)
+  expect(head).toMatch(/min-width:\s*760px/)
+  expect(result).toContain('<tbody id="cash-body"><tr id="cash-pending">')
+  expect(result).toContain('rel="preload"')
+})

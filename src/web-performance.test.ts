@@ -204,3 +204,10 @@ test("same-host timing and recent loop peak stay distinct from request duration"
   const none=await withRequestTiming(async()=>new Response(),performance.now(),"spoof");
   expect(none.headers.get("server-timing")).not.toContain("to_handler");
 });
+
+test("switch durations follow the web metric allowlist and discard selection values", () => {
+  const metrics={firstViewMs:318,oauthRuntimeViewMs:300,poolSwitchViewMs:402,poolSwitchQueueMs:6,
+    poolSwitchQueryMs:200,poolRuntimeErrorMs:880,scopeSwitchErrorMs:12};
+  expect(webSample({...sample,page:"oauth-cost",metrics:{...metrics,scope:"private",profile:"not-sent"}})?.metrics)
+    .toEqual(metrics);
+});

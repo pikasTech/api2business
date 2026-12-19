@@ -34,8 +34,8 @@
   }
   // Only a primary read can drive the early cards. The page module consumes
   // the same promise and wins any race with a changed filter or user action.
-  function primary(url, refresh = false) {
-    start(url, refresh, 20000, true)
+  function primary(url, refresh = false, timeoutMs = 20000) {
+    start(url, refresh, timeoutMs, true)
     globalThis.__a2bOnCards = async render => {
       const first = pending.get(url)
       if (!first) return
@@ -81,7 +81,7 @@
     primary('/api/upstreams/quota-summary')
     start('/api/upstreams/quota-monitor-usage?view=dashboard', false, 45000)
   } else if (page === 'oauth-cost') {
-    primary('/api/oauth/runtime-summary?profile=codex')
+    primary('/api/oauth/runtime-summary?profile=codex', false, 60000)
     start('/api/operations/oauth-cost?profile=codex&page=1&archivedPage=1', false, 60000)
   } else if (page === 'upstreams') {
     primary('/api/upstreams/quota-summary')

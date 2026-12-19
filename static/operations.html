@@ -9,6 +9,18 @@
   <link rel="apple-touch-icon" href="/favicon-192.png" />
   <title>经营管理 | Api2Business</title>
   <link rel="stylesheet" href="/styles.css?v=ranking-self-v1" />
+  <style>
+    /* Reserve the first ten rows before the async stylesheet and ledger arrive. */
+    #cash-pending td { color: var(--muted); }
+    @media screen and (min-width: 760px) {
+      #cash-pending td {
+        height: calc(10 * 52px);
+        vertical-align: top;
+        padding-block-start: 17px;
+        background: repeating-linear-gradient(transparent 0 51px, var(--line) 51px 52px);
+      }
+    }
+  </style>
   <script src="/operations.js?v=balance-cache-v1" type="module"></script>
 </head>
 <body data-page="operations">
@@ -31,7 +43,7 @@
         <label class="filter-field"><span>说明</span><input id="cash-description" required /></label>
         <button class="query-command" type="submit">新增记录</button>
       </form>
-      <div class="table-wrap"><table class="data-table"><thead><tr><th>来源</th><th>日期/月</th><th>方向</th><th>类别</th><th>金额</th><th>说明</th><th>状态</th><th>操作</th></tr></thead><tbody id="cash-body"></tbody></table></div>
+      <div class="table-wrap"><table class="data-table"><thead><tr><th>来源</th><th>日期/月</th><th>方向</th><th>类别</th><th>金额</th><th>说明</th><th>状态</th><th>操作</th></tr></thead><tbody id="cash-body"><tr id="cash-pending"><td colspan="8">正在读取收支明细…</td></tr></tbody></table></div>
     </section>
     <section class="table-section">
       <div class="table-toolbar"><h2>预算采购建议</h2><div class="table-toolbar-side"><form id="procurement-form" class="score-query-controls"><label class="filter-field"><span>预算 CNY</span><input id="procurement-budget" type="number" min="1" step="1" required /></label><button class="query-command" type="submit">计算建议</button></form><nav class="table-pagination" aria-label="采购建议分页"><button id="procurement-prev" disabled class="query-command" type="button">上一页</button><span id="procurement-page" class="section-state" aria-live="polite">1 / 1</span><button id="procurement-next" disabled class="query-command" type="button">下一页</button></nav></div></div>
