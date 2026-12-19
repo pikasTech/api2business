@@ -1,3 +1,4 @@
+import { coveragePercent } from "./format.js";
 import { expect, test } from "bun:test";
 import { runInNewContext } from "node:vm";
 
@@ -9,7 +10,7 @@ async function renderer(page = 1) {
     return nodes.get(selector)!;
   };
   const context: any = {
-    $: node, URL, URLSearchParams,
+    $: node, URL, URLSearchParams, coveragePercent,
     location: { search: `?page=${page}`, href: `https://api2business.test/ranking?page=${page}` },
     history: { replaceState: () => {} },
     number: String, compact: String, usd: String, cny: String, time: String, escapeHtml: String,
@@ -172,3 +173,43 @@ test("December 12 stays selected through refresh, resize and switching to 30 day
   expect(view.node("#trend-date").textContent).toBe("12-12");
   expect(view.node("#trend-profit").textContent).toBe("23");
 });
+
+test("coverage never rounds missing cost evidence up to a complete sample", () => {
+  expect(coveragePercent(100)).toBe("100%");
+  expect(coveragePercent(99.9823, 13)).toBe("99.98%");
+  expect(coveragePercent(99.9998, 1)).toBe("不足 100%");
+  expect(coveragePercent(100, 1)).toBe("不足 100%");
+  expect(coveragePercent(null)).toBe("未知");
+});
+
+test('a same-day month supplies the shorter window without mixing filters, changing the source or suppressing manual refresh', async () => {
+  const source = await Bun.file(new URL('app.js', import.meta.url)).text()
+  const fn = source.slice(source.indexOf('async function rankingResponse'), source.indexOf('async function refreshRankingPage'))
+  const url = '/api/ranking?days=7&excludeInternal=true'
+  const now = new Date()
+  const endDate = now.toISOString().slice(0, 10)
+  const points = Array.from({length: 30}, (_, i) => ({
+    date: new Date(+now - (29-i)*86400000).toISOString().slice(0,10), profitCny: i-2, selfCostCny: i,
+  }))
+  const month = {ranking:{activeUsers:1, rows:[], queryCompletedAt:now.toISOString(), costError:'',
+    trend:{timezone:'UTC', days:30, startDate:points[0].date, endDate, points}}}
+  const cache = new Map<string,any>([[url.replace('days=7', 'days=30'), month]])
+  const calls:string[] = []
+  const read = runInNewContext(fn+'\nrankingResponse', {rankingWindows:cache, requestJson:async (path:string, options:any)=>{
+    calls.push(path+(options.refresh ? ':manual' : ':cache'))
+    return {ranking:{...month.ranking, trend:{...month.ranking.trend, endDate, days:7, points:points.slice(-7)}}}
+  }})
+  const result = await read(url,7,false)
+  expect(result.ranking.trend).toEqual({...month.ranking.trend, days:7, startDate:points[23].date, points:points.slice(-7)})
+  expect(month.ranking.trend.points).toHaveLength(30)
+  expect(calls).toEqual([])
+  await read(url.replace('true','false'),7,false)
+  await read(url,7,true)
+  expect(calls).toEqual([url.replace('true','false')+':cache', url+':manual'])
+  month.ranking.trend.endDate = '2000-01-01'
+  await read(url,7,false)
+  month.ranking.trend.endDate = endDate
+  month.ranking.costError = 'missing'
+  await read(url,7,false)
+  expect(calls.slice(2)).toEqual([url+':cache',url+':cache'])
+})

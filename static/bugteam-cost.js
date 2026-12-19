@@ -148,7 +148,16 @@ function render(data) {
     currentUnitPrice = displayLatest.unitPriceCny === null ? null : Number(displayLatest.unitPriceCny)
   }
   updatePurchaseQuote()
-
+  $('.bugteam-cost-metrics').hidden = !latest
+  const hasData = chartPoints.some(point => [point.available, point.unitPriceCny, point.expectedCostCnyPerApiUsd, point.fillRateApiUsdPerHour]
+    .some(value => value != null && Number.isFinite(Number(value))))
+  const empty = $('#bugteam-history-empty')
+  empty.hidden = hasData
+  $('.bugteam-cost-charts').hidden = !hasData
+  if (!hasData) {
+    empty.textContent = windowText + '暂无有效采样。每分钟自动读取一次，也可以切换时间范围查看更早的记录。'
+    return
+  }
   drawChart('#bugteam-available-chart', chartPoints, {
     series: [{ key: 'available', className: 'chart-bugteam-stock', label: '未售' }],
     valueFormatter: (value) => number(value, 0), unit: '个', ariaLabel: 'BugTeam 剩余未售趋势', missingKey: 'chartMissing',

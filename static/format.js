@@ -26,3 +26,12 @@ const entities = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '
 export function escapeHtml(value) {
   return String(value ?? '').replace(/[&<>"']/gu, char => entities[char])
 }
+
+// Missing samples must never be reported as complete after rounding.
+export function coveragePercent(value, missing = 0) {
+  if (value == null || !Number.isFinite(Number(value))) return '未知'
+  const percent = Number(value)
+  if ((percent < 100 || missing > 0) && percent >= 99.995) return '不足 100%'
+  if (percent > 0 && percent < 0.005) return '不足 0.01%'
+  return decimal(2, 0).format(percent) + '%'
+}

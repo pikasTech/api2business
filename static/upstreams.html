@@ -22,6 +22,7 @@
         <div class="page-actions"><button id="upstream-usage-refresh-all" class="query-command" type="button"><span class="query-spinner" aria-hidden="true"></span><span>手动刷新</span></button><button id="upstream-create" class="query-command" type="button">新增上游</button></div>
       </div>
     </header>
+    <p id="upstream-job-feedback" role="status" class="section-state"></p>
     <section class="quota-monitor" aria-label="上游额度监控">
       <div class="quota-monitor-copy"><p class="eyebrow">LIVE QUOTA / 1H ROLLING</p><h2>上游资产与实时成本</h2><p id="quota-monitor-state">正在读取持久化采样</p></div>
       <div class="donut-stack"><div class="quota-ring" id="quota-ring"><span id="quota-ring-ratio">—</span><small>总余额</small></div><p id="quota-ring-detail" class="donut-hover-detail">悬停查看上游余额</p></div>
@@ -32,12 +33,12 @@
       </div>
     </section>
     <section id="upstream-usage-panel" class="upstream-usage-panel" aria-live="polite">
-      <header><div><p class="eyebrow">UPSTREAM QUOTA / USAGE</p><h2>额度与用量</h2></div><div class="upstream-usage-actions"><span id="upstream-usage-state" class="section-state">尚未查询</span></div></header>
+      <header><div><p class="eyebrow">UPSTREAM QUOTA / USAGE</p><h2>额度与用量</h2></div><div class="upstream-usage-actions"><span id="upstream-usage-state" class="section-state">全量刷新尚未执行</span></div></header>
     </section>
     <section class="table-section">
       <section class="metric-strip upstream-metrics" aria-label="上游概要">
         <div><span>上游账号</span><strong id="upstream-total">—</strong></div>
-        <div><span>可调度</span><strong id="upstream-available">—</strong><small>当前筛选结果</small></div>
+        <div><span>可调度 / 筛选结果</span><strong id="upstream-available">—</strong></div>
         <div><span>全局充值成本</span><strong id="upstream-recharged">—</strong></div>
         <div><span>当前页</span><strong id="upstream-page-metric">—</strong></div>
       </section>

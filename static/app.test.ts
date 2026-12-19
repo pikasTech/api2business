@@ -57,7 +57,18 @@ test("shared navigation remains horizontally scrollable", async () => {
   const app = await read("./app.js");
   const css = await read("./styles.css");
   expect(app).toContain('class="primary-nav" aria-label="主导航"');
-  expect(app).toContain("activeLink.scrollIntoView({ block: 'nearest', inline: 'center' })");
+  const source = app.slice(app.indexOf("const revealActive ="),app.indexOf("if (typeof ResizeObserver === 'function') new ResizeObserver(revealActive)"));
+  const nav = {scrollLeft:0,scrollWidth:940,clientWidth:960,getBoundingClientRect:()=>({left:0,right:nav.clientWidth})};
+  const link = {getBoundingClientRect:()=>({left:800-nav.scrollLeft,right:880-nav.scrollLeft})};
+  const reveal = new Function("primaryNav","activeLink",source+"return revealActive")(nav,link);
+  reveal();
+  expect(nav.scrollLeft).toBe(0);
+  nav.clientWidth=390;
+  reveal();
+  expect(nav.scrollLeft).toBe(645);
+  nav.scrollLeft=610;
+  reveal();
+  expect(nav.scrollLeft).toBe(610);
   expect(css).toContain("overflow-x: auto");
 });
 

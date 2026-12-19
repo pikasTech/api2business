@@ -1,4 +1,4 @@
-import { decimal, time, escapeHtml } from './format.js'
+import { decimal, time, escapeHtml, coveragePercent } from './format.js'
 import { quotaAccountAvailable, quotaAvailabilityTotals } from './quota-availability.js?v=signed-balance-v1'
 import { balanceNumber } from './balance-format.js?v=signed-balance-v1'
 import { renderHistoryChart, finiteChartValue, historyChartMarkup } from './history-chart.js?v=signed-balance-v1'
@@ -94,11 +94,11 @@ async function shell() {
   const navLinks = entries => entries.map(([id, href, label]) =>
     `<a href="${href}"${page === id ? ' aria-current="page"' : ''}>${label}</a>`).join('')
   mount.innerHTML = `<header class="topbar">
-    <a class="brand" href="/"><span class="brand-mark" aria-hidden="true"></span><b>Api2Business</b></a>
+    <a class="brand" href="/" aria-label="Api2Business 首页"><span class="brand-mark" aria-hidden="true"></span><b>Api2Business</b></a>
     <nav class="primary-nav" aria-label="主导航">${navLinks(links)}</nav>
     <div class="topbar-actions">
-      <button id="open-pages" type="button" aria-haspopup="dialog" aria-controls="page-directory" title="全部页面与本页目录 (Ctrl/⌘ K)">
-        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true"><rect x="1" y="1" width="5" height="5" rx="1"/><rect x="10" y="1" width="5" height="5" rx="1"/><rect x="1" y="10" width="5" height="5" rx="1"/><rect x="10" y="10" width="5" height="5" rx="1"/></svg>目录
+      <button id="open-pages" type="button" aria-haspopup="dialog" aria-controls="page-directory" aria-keyshortcuts="Control+k Meta+k" title="全部页面与本页目录 (Ctrl/⌘ K)">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true"><rect x="1" y="1" width="5" height="5" rx="1"/><rect x="10" y="1" width="5" height="5" rx="1"/><rect x="1" y="10" width="5" height="5" rx="1"/><rect x="10" y="10" width="5" height="5" rx="1"/></svg>目录<kbd aria-hidden="true">${/Mac|iPhone|iPad/.test(navigator.platform) ? '⌘ K' : 'Ctrl K'}</kbd>
       </button>
       <button id="logout" class="text-command" type="button">退出</button>
     </div>
@@ -112,7 +112,16 @@ async function shell() {
   </dialog>`
   const directory = $('#page-directory')
   const sections = directory.querySelector('section')
-  const targets = []
+  const top = document.createElement('button')
+  top.type = 'button'
+  top.textContent = '返回页首'
+  top.onclick = () => {
+    directory.close()
+    const heading = document.querySelector('main h1')
+    if (heading) { heading.tabIndex = -1; heading.focus({ preventScroll: true }) }
+    window.scrollTo({ top: 0 })
+  }
+  const targets = [top]
   for (const section of document.querySelectorAll('main > section, main > details')) {
     const title = section.getAttribute('aria-label') || section.querySelector('h2,summary')?.textContent.trim()
     if (!title) continue
@@ -179,8 +188,19 @@ async function shell() {
   }
   const primaryNav = mount.querySelector('.primary-nav')
   const activeLink = primaryNav?.querySelector('a[aria-current="page"]')
-  if (primaryNav && activeLink && primaryNav.scrollWidth > primaryNav.clientWidth) {
-    requestAnimationFrame(() => activeLink.scrollIntoView({ block: 'nearest', inline: 'center' }))
+  if (primaryNav && activeLink) {
+    const revealActive = () => {
+      if (primaryNav.scrollWidth <= primaryNav.clientWidth) return
+      const box = primaryNav.getBoundingClientRect()
+      const tab = activeLink.getBoundingClientRect()
+      if (tab.left < box.left || tab.right > box.right) {
+        primaryNav.scrollLeft += (tab.left + tab.right - box.left - box.right) / 2
+      }
+    }
+    if (typeof ResizeObserver === 'function') new ResizeObserver(revealActive).observe(primaryNav)
+    else window.addEventListener('resize', revealActive)
+    requestAnimationFrame(revealActive)
+    document.fonts?.ready.then(revealActive)
   }
   $('#logout').addEventListener('click', async () => {
     $('#logout').disabled = true
@@ -308,7 +328,7 @@ function renderMargin(e, error) {
   $('#profit-value').textContent = marginMoney(e?.profitCny)
   $('#profit-rate').textContent = marginPercent(e?.margin)
   for (const id of ['#profit-value', '#profit-rate']) $(id).setAttribute('class', profitTone(e?.profitCny))
-  $('#profit-coverage').textContent = e ? `成本已匹配 ${number(e.records - e.missingRecords)} / ${number(e.records)} 笔 · ${number(coverage * 100, 2)}%` : '等待成本数据'
+  $('#profit-coverage').textContent = e ? `成本已匹配 ${number(e.records - e.missingRecords)} / ${number(e.records)} 笔 · ${e.records ? coveragePercent(coverage * 100, e.missingRecords) : '暂无用量'}` : '等待成本数据'
   const note = [error, e?.balanceUnitCny ? `按每 1 美元扣费余额折合 ¥${e.balanceUnitCny} 计算，未扣支付手续费和运维费用。` : '折算价不可用。']
   if (e?.missingRecords) note.unshift(`缺少 ${number(e.missingRecords)} 笔成本，${e.costCny == null ? '无法估算。' : '已按扣费比例估算并计入毛利。'}`)
   $('#profit-note').textContent = note.filter(Boolean).join(' ')
@@ -509,13 +529,26 @@ function scheduleRankingRefresh(checkAge = false) {
 
 async function rankingResponse(url, days, refresh, automatic) {
   const today = trend => new Intl.DateTimeFormat('sv-SE', { timeZone: trend.timezone }).format(new Date())
-  const valid = value => typeof value?.ranking?.activeUsers === 'number'
+  const valid = (value, count = days) => typeof value?.ranking?.activeUsers === 'number'
     && Array.isArray(value.ranking.rows) && Array.isArray(value.ranking.trend?.points)
-    && value.ranking.trend.days === days && value.ranking.trend.points.length === days
+    && value.ranking.trend.days === count && value.ranking.trend.points.length === count
     && value.ranking.trend.points.every(point => point?.profitCny !== undefined && point.selfCostCny !== undefined)
   if (!refresh) {
     try {
-      const cached = rankingWindows.get(url) ?? await requestJson(url, { refresh: false }, 60000)
+      const prior = rankingWindows.get(url)
+      // A direct visit to the month already has the complete week, including today's totals.
+      if (days === 7) {
+        const month = rankingWindows.get(url.replace('?days=7&', '?days=30&'))
+        if (valid(month, 30) && !month.ranking.costError
+            && (!valid(prior) || Date.parse(month.ranking.queryCompletedAt) > Date.parse(prior.ranking.queryCompletedAt))) {
+          const { trend } = month.ranking
+          if (trend.endDate === today(trend)) {
+            const points = trend.points.slice(-days)
+            return { ...month, ranking: { ...month.ranking, trend: { ...trend, days, startDate: points[0].date, points } } }
+          }
+        }
+      }
+      const cached = prior ?? await requestJson(url, { refresh: false }, 60000)
       if (valid(cached) && cached.ranking.trend.endDate === today(cached.ranking.trend)) return cached
     } catch (error) {
       if (!(error instanceof Error) || error.message !== '缓存尚未刷新') throw error
@@ -720,32 +753,10 @@ async function readQuotaUsage() {
   return data
 }
 
-let quotaGroupHistoryPoints = []
-let quotaHistoryResizeObserver = null
-let quotaHistoryWidth = 0
-
 function renderQuotaGroupHistory(points) {
   const chart = $('#quota-group-history-chart')
   if (!chart) return
-  quotaGroupHistoryPoints = Array.isArray(points) ? points : []
-  const chartHost = chart.parentElement
-  const measuredHeight = chartHost?.getBoundingClientRect().height ?? 0
-  const responsiveHeight = Math.round(window.innerHeight * 0.36)
-  const frameHeight = measuredHeight > 220 ? measuredHeight : responsiveHeight
-  if (chartHost) chartHost.style.height = `${Math.max(260, Math.min(440, frameHeight))}px`
-  const chartWidth = Math.max(280, chartHost?.clientWidth ?? chart.clientWidth)
-  const chartHeight = Math.max(260, Math.min(440, frameHeight))
-  chart.setAttribute('viewBox', `0 0 ${chartWidth} ${chartHeight}`)
-  chart.setAttribute('preserveAspectRatio', 'none')
-  chart.style.setProperty('--quota-chart-height', `${chartHeight}px`)
-  chart.style.height = `${chartHeight}px`
-  quotaHistoryWidth = chartWidth
-  if (!quotaHistoryResizeObserver) {
-    quotaHistoryResizeObserver = new ResizeObserver(() => {
-      if (Math.max(280, chartHost.clientWidth) !== quotaHistoryWidth) renderQuotaGroupHistory(quotaGroupHistoryPoints)
-    })
-    quotaHistoryResizeObserver.observe(chartHost ?? chart)
-  }
+  const quotaGroupHistoryPoints = Array.isArray(points) ? points : []
   renderHistoryChart(chart, quotaGroupHistoryPoints, {
     series: [
       { key: 'codexMix', className: 'chart-quota-codex', label: 'Codex 混池' },
@@ -758,10 +769,6 @@ function renderQuotaGroupHistory(points) {
     valueFormatter: (value) => cny(value),
     unit: '人民币余额',
     ariaLabel: '六个额度分组人民币余额趋势',
-    chartWidth,
-    chartHeight,
-    plotRight: chartWidth - 12,
-    plotLeft: 0,
   })
 }
 
@@ -978,6 +985,7 @@ function signed(value) {
 }
 
 function renderCash(ledger) {
+  $('#ops-period').textContent = ledger.period ?? '—'
   $('#ops-income').textContent = cny(ledger.summary.incomeCny)
   $('#ops-expense').textContent = cny(ledger.summary.expenseCny)
   $('#ops-profit').textContent = cny(ledger.summary.grossProfitCny)
