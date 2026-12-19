@@ -1559,6 +1559,20 @@ body[data-page=observability] .slo-pending::before { position: absolute; top: 65
 :is(.ob-explanation,.slo-evidence) summary { cursor: pointer; color: var(--info); padding: 10px 0; }
 .ob-explanation > div { margin-block: 4px; }
 .ob-explanation code { color: var(--paper); user-select: all; }
+#ob-http { scroll-margin-block-start: 112px; }
+#ob-http-count { font-variant-numeric: tabular-nums; }
+#ob-http-rows { line-height: 1.55; }
+#ob-http-rows h3 { margin: 14px 0 6px; font-size: 14px; color: var(--paper); }
+#ob-http-rows ul { padding: 0; margin: 0; }
+#ob-http-rows li { display: grid; grid-template-columns: auto 1fr auto; gap: 4px 16px; padding: 10px 0; border-top: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+#ob-http-rows .http-paths li { grid-template-columns: minmax(0,2fr) minmax(0,1.3fr) repeat(3,minmax(0,1fr)); }
+#ob-http-rows .http-paths li > b { color: var(--signal); }
+@media (max-width: 860px) {
+  #ob-http-rows li { grid-template-columns: auto 1fr; gap: 4px 10px; }
+  #ob-http-rows li > span:last-child, #ob-http-rows .http-paths li > code { grid-column: 1 / -1; }
+  #ob-http-rows .http-paths li { grid-template-columns: 1fr 1fr; }
+  #ob-http-rows .http-paths li > span:last-child { grid-column: auto; }
+}
 #web-performance { scroll-margin-block-start: 20px; }
 @media (max-width: 359px) { .topbar .primary-nav { --visible-tabs: 3; } }
 @media (min-width: 520px) and (max-width: 639px) { .topbar .primary-nav { --visible-tabs: 5; } }

@@ -183,6 +183,14 @@ test('non API-key usage is explicitly out of scope instead of missing reconcilia
 });
 test('instrumentation excludes worker, login and itself and never stores dynamic paths',()=>{
  for(const path of ['/health','/api/login','/api/internal/execute-worker-operation','/api/observability/report','/api/admin/read-status']) expect(observationPath(path)).toBeNull();
+ for (const path of ['operations/ledger','operations/audits','operations/oauth-cost','operations/idle-probe/coverage',
+  'upstreams/quota-summary','upstreams/quota-monitor-usage','oauth/runtime-summary','bugteam/cost-monitor','account-import/options']) {
+  expect(observationPath('/api/'+path)).toBe('/api/'+path);
+ }
+ expect(observationPath('/api/operations/ledger/not-a-name')).toBe('/api/operations/:operation');
+ expect(observationPath('/api/operations/ledger?key=secret')).toBe('/api/operations/:operation');
+ expect(observationPath('/api/not-a-name')).toBe('/api/:operation');
+ expect(observationPath('/api/other-name/secret')).toBe('/api/:operation');
  expect(observationPath('/api/upstreams/secret-looking-id/delete')).toBe('/api/upstreams/:operation');
  expect(observationPath('/api/v2/upstream-scheduling/snapshot')).toBe('/api/v2/upstream-scheduling/snapshot');
  expect(observationPath('/api/v2/upstream-scheduling/model-sync/plan')).toBe('/api/v2/upstream-scheduling/model-sync/plan');
