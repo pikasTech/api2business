@@ -20,16 +20,18 @@
 ## 首屏测量
 
 - 先读[首屏计时口径](../../../docs/specs/operational-observability.md#网页首屏性能)。
-  进入 `/observability#web-performance`，切换实际访问与验收探测，展开页面行查看分段。
+  直接进入 `/observability#web-performance` 只读统计。切换实际访问与验收探测，
+  选择版本和尺寸，展开页面行查看分段。独立入口截图使用
+  `web screenshot --profile web-performance --over-api <绝对 http(s) URL> --json`。
 - `observability web-performance --over-api <绝对 http(s) URL> --json` 返回最近 24 小时分组。
   可同时使用带时区的 `--start` 和 `--end` 比较同一时段。
 - `web screenshot --profile ranking --screen mobile --over-api <绝对 http(s) URL> --json`
   直接从手机宽度导航，换成 `desktop` 测桌面。省略 `--screen` 采集全套布局。
   调整窗口后截取的手机画面只验证布局，首屏时间归属导航时的视口。
 - 核对浏览器标记与首屏真实数据。发现延迟先区分请求启动晚、后端排队、
-  响应下载或主线程绘制慢。对比前后固定页面、视口和缓存状态。
-
-- 先按页面、初始屏宽和版本定位，缺少真实访问样本时另列验收探测。
+  响应下载或主线程绘制慢。用量页核对随文档返回次数、摘要绘制及完整首屏。
+  将增量刷新与首次读取分开。缺少真实访问样本时另列验收探测。
+- 对比前后固定页面、视口和缓存状态。
   需要确认主线程长时间占用时，可由管理 CLI 单次运行
   `observability web-performance --profile cpu --over-api <绝对 http(s) URL> --json`。
   按 20 毫秒间隔采样约 20 秒，不带历史窗口。

@@ -15,11 +15,13 @@ export function fullTime(date, timeZone = 'Asia/Shanghai') {
   return clocks.get(timeZone).format(date)
 }
 
-const clock = new Intl.DateTimeFormat('zh-CN', {
-  timeZone: 'Asia/Shanghai', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
-})
+let clock
 export function time(value) {
-  return value ? clock.format(new Date(value)) : '—'
+  if (!value) return '—'
+  clock ??= new Intl.DateTimeFormat('zh-CN', {
+    timeZone: 'Asia/Shanghai', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
+  })
+  return clock.format(new Date(value))
 }
 
 const entities = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }

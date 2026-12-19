@@ -1,5 +1,6 @@
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { createHash } from 'node:crypto'
 import { build } from 'vite'
 import Beasties from 'beasties'
 import { navigation } from '../static/navigation.js'
@@ -79,9 +80,15 @@ const beasties = new Beasties({
   allowRules: [/\.usd-/, /\.profit-(?:positive|negative)/, /\.is-active/],
   logLevel: 'warn',
 })
-for (const name of readdirSync(dist).filter(name => name !== 'index.html' && name.endsWith('.html'))) {
+// The JS entry alone misses HTML-only or inline stylesheet changes. Use one
+// deterministic revision across all documents, including preloaded modules.
+const pages = readdirSync(dist).filter(name => name !== 'index.html' && name.endsWith('.html')).sort()
+const buildHash = createHash('sha256')
+for (const name of pages) buildHash.update(name).update(readFileSync(resolve(dist, name)))
+const version = buildHash.digest('hex').slice(0,8)
+for (const name of pages) {
   const file = resolve(dist, name)
   const html = await beasties.process(readFileSync(file, 'utf8'))
   if (!html.includes('<style') || !html.includes('rel="preload"')) throw new Error('Missing critical styles: ' + name)
-  writeFileSync(file, html)
+  writeFileSync(file, html.replace('<body data-page=', '<body data-build="' + version + '" data-page='))
 }

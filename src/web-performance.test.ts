@@ -124,12 +124,12 @@ test.skipIf(!process.env.TEST_OPERATIONS_POOL)("PostgreSQL preserves late vital 
       await store.observeWeb({...final,id:crypto.randomUUID(),source:"probe",metrics:{firstViewMs:9000}});
       await store.observeWeb({...visit,id:crypto.randomUUID(),metrics:{firstViewMs:420}});
       await store.observeWeb({...visit,id:crypto.randomUUID(),outcome:"left",metrics:{}});
-      await store.observeWeb({...visit,id:crypto.randomUUID(),outcome:"error",metrics:{errorMs:3000}});
+      await store.observeWeb({...visit,id:crypto.randomUUID(),outcome:"error",metrics:{errorMs:3000,networkErrors:2,readTimeouts:1}});
       await store.observeWeb({...visit,id:crypto.randomUUID(),viewport:"desktop",outcome:"left",metrics:{}});
       const rows = (await store.webPerformance(start, new Date(Date.now()+2000).toISOString()) as any[]).filter(row => row.revision === visit.revision);
       expect(rows).toHaveLength(3);
       const visits = rows.find(row=>row.source==="browser" && row.viewport==="mobile");
-      expect(visits).toMatchObject({visits:4,ready:2,abandoned:1,errors:1});
+      expect(visits).toMatchObject({visits:4,ready:2,abandoned:1,errors:1,httpErrors:0,networkErrors:1,readTimeouts:1,responseErrors:0});
       expect(visits.timings.firstViewMs).toEqual({count:2,p50:270,p95:405});
       expect(visits.timings.inpMs).toEqual({count:1,p50:16,p95:16});
       expect(visits.timings.cls).toEqual({count:1,p50:0.018,p95:0.018});

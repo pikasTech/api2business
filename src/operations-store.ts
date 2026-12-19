@@ -488,12 +488,13 @@ export class OperationsStore {
   }
 
   private async readQuery<T>(query: () => PromiseLike<T> & { cancel?: () => void }, timeoutMs = this.readTimeoutMs): Promise<T> {
-    const caller = new Error().stack?.split("\n")[2]?.trim() ?? "unknown";
+    const atCall = new Error();
     return await this.withConnectionRecovery(async () => {
       const startedAt = performance.now();
       try {
         return await this.readDeadline(query(), timeoutMs);
       } catch (error) {
+        const caller = atCall.stack?.split("\n")[2]?.trim() ?? "unknown";
         console.error(JSON.stringify({ ok: false, component: "operations-database-read",
           caller, durationMs: Math.round(performance.now() - startedAt),
           errorType: error instanceof Error ? error.name : "unknown", valuesPrinted: false }));
@@ -633,32 +634,52 @@ export class OperationsStore {
 
   async observedCostRates(start: string, end: string) {
     return await this.readQuery(() => this.sql`
-      WITH selected_rounds AS MATERIALIZED (
-        -- Only the requested window plus a 4-day pad and one index-served anchor round per
-        -- wallet. Expanding 30 days of sample JSON made the window functions
-        -- alone exceed the 15s read budget on the seven-day probe-cost report.
-        SELECT sampled_at FROM api2business_upstream_quota_samples
+      WITH RECURSIVE anchors AS (
+        -- The wallet/time index can jump to the next wallet after each anchor.
+        (SELECT wallet_key, sampled_at FROM api2business_upstream_quota_samples
+         WHERE sampled_at<${start} AND sampled_at>=${start}::timestamptz - interval '30 days'
+         ORDER BY wallet_key, sampled_at DESC LIMIT 1)
+        UNION ALL
+        SELECT candidate.wallet_key,candidate.sampled_at FROM anchors previous
+        CROSS JOIN LATERAL (
+          SELECT wallet_key,sampled_at FROM api2business_upstream_quota_samples
+          WHERE wallet_key > previous.wallet_key
+            AND sampled_at<${start} AND sampled_at>=${start}::timestamptz - interval '30 days'
+          ORDER BY wallet_key, sampled_at DESC LIMIT 1
+        ) candidate
+      ), selected_rounds AS MATERIALIZED (
+        SELECT DISTINCT sampled_at FROM anchors
+        WHERE sampled_at<${start}::timestamptz - interval '4 days'
+      ), evidence AS (
+        -- New rounds can be read directly. Older anchors must retain all
+        -- wallets at the same timestamp, even if only one wallet picked it.
+        SELECT sampled_at,cny_per_usd,account_cost_inputs FROM api2business_upstream_quota_samples
         WHERE sampled_at<${end} AND sampled_at>=${start}::timestamptz - interval '4 days'
-        UNION
-        SELECT sampled_at FROM (
-          SELECT DISTINCT ON (wallet_key) sampled_at
-          FROM api2business_upstream_quota_samples
-          WHERE sampled_at<${start} AND sampled_at>=${start}::timestamptz - interval '30 days'
-          ORDER BY wallet_key,sampled_at DESC
-        ) anchor_rounds
-      ), raw AS MATERIALIZED (
-        SELECT s.sampled_at AS at, (i->>'accountId')::bigint AS account_id,
-          CASE WHEN (i->>'costRateCnyPerApiUsd')::numeric>0
-            THEN (i->>'costRateCnyPerApiUsd')::double precision END AS rate_cny,
-          CASE WHEN s.cny_per_usd>0 THEN s.cny_per_usd::double precision END AS wallet_rate_cny
-        FROM api2business_upstream_quota_samples s
-        JOIN selected_rounds USING (sampled_at),
-          LATERAL jsonb_array_elements(s.account_cost_inputs) i
-        WHERE s.sampled_at<${end}
+        UNION ALL
+        SELECT s.sampled_at,s.cny_per_usd,s.account_cost_inputs FROM api2business_upstream_quota_samples s
+        JOIN selected_rounds USING (sampled_at)
+      ), per_sample AS (
+        SELECT (i->>'accountId')::bigint AS account_id, s.sampled_at AS at,
+          MAX(CASE WHEN (i->>'costRateCnyPerApiUsd')::numeric>0
+            THEN (i->>'costRateCnyPerApiUsd')::double precision END) AS rate_cny,
+          MAX(CASE WHEN s.cny_per_usd>0 THEN s.cny_per_usd::double precision END) AS wallet_rate_cny
+        FROM evidence s CROSS JOIN LATERAL jsonb_array_elements(s.account_cost_inputs) i
+        GROUP BY 1,2
+      ), compared AS (
+        SELECT *, LAG(rate_cny) OVER w AS prior_rate, LAG(wallet_rate_cny) OVER w AS prior_wallet,
+          LAG(at) OVER w AS prior_at
+        FROM per_sample WINDOW w AS (PARTITION BY account_id ORDER BY at)
+      ), differences AS MATERIALIZED (
+        -- Keep the first row even if it is unpriced: the wallet-only fallback
+        -- applies to an absent account, never an observed but unpriced one.
+        SELECT account_id,at,rate_cny,wallet_rate_cny FROM compared
+        WHERE prior_at IS NULL
+           OR (rate_cny IS NOT NULL AND rate_cny IS DISTINCT FROM prior_rate)
+           OR (wallet_rate_cny IS NOT NULL AND wallet_rate_cny IS DISTINCT FROM prior_wallet)
       ), raw_accounts AS MATERIALIZED (
-        SELECT DISTINCT account_id FROM raw
-      ), anchored AS MATERIALIZED (
-        SELECT account_id,at,rate_cny,wallet_rate_cny FROM raw
+        SELECT DISTINCT account_id FROM differences
+      ), candidates AS (
+        SELECT account_id,at,rate_cny,wallet_rate_cny FROM differences
         UNION ALL
         SELECT c.account_id,w.at,NULL::double precision,w.cny_per_usd::double precision
         FROM api2business_upstream_usage_cache c
@@ -669,18 +690,6 @@ export class OperationsStore {
         ) w ON true
         LEFT JOIN raw_accounts r USING (account_id)
         WHERE r.account_id IS NULL
-      ), per_sample AS (
-        SELECT account_id,at,MAX(rate_cny) AS rate_cny,MAX(wallet_rate_cny) AS wallet_rate_cny
-        FROM anchored GROUP BY account_id,at
-      ), compared AS (
-        -- Ignore repeated readings before the expensive carry-forward windows.
-        -- A missing field keeps its prior value and is never a rate change.
-        SELECT *, LAG(rate_cny) OVER w AS prior_rate, LAG(wallet_rate_cny) OVER w AS prior_wallet
-        FROM per_sample WINDOW w AS (PARTITION BY account_id ORDER BY at)
-      ), candidates AS (
-        SELECT account_id,at,rate_cny,wallet_rate_cny FROM compared
-        WHERE (rate_cny IS NOT NULL AND rate_cny IS DISTINCT FROM prior_rate)
-           OR (wallet_rate_cny IS NOT NULL AND wallet_rate_cny IS DISTINCT FROM prior_wallet)
       ), filled AS (
         SELECT account_id,at,rate_cny,wallet_rate_cny,
           COUNT(rate_cny) OVER w AS rate_group,COUNT(wallet_rate_cny) OVER w AS wallet_group

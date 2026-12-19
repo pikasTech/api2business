@@ -25,10 +25,11 @@ export async function requestJson(url, options = {}, timeoutMs = 20000) {
   const { refresh: _refresh, redirectOnUnauthorized: _redirectOnUnauthorized, ...fetchOptions } = options
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeoutMs)
+  let response
   try {
     const early = (fetchOptions.method ?? 'GET') === 'GET' && !fetchOptions.headers
       ? globalThis.__a2bFirstRead?.(url, refresh, controller.signal) : null
-    const response = await (early ?? fetch(url, {
+    response = await (early ?? fetch(url, {
       ...fetchOptions,
       signal: controller.signal,
       headers: {
@@ -59,6 +60,7 @@ export async function requestJson(url, options = {}, timeoutMs = 20000) {
     if (!response.ok || !data?.ok) throw new Error(data?.error ?? `HTTP ${response.status}`)
     return data
   } catch (error) {
+    if ((fetchOptions.method ?? 'GET') === 'GET') globalThis.__a2bView?.failure?.(response, error, controller.signal.aborted)
     if (controller.signal.aborted) throw new Error(`请求超时（${timeoutMs / 1000} 秒）`, { cause: error })
     throw error
   } finally {
@@ -84,6 +86,7 @@ async function shell() {
   }
   const targets = [top]
   for (const section of document.querySelectorAll('main > section, main > details')) {
+    if (globalThis.__a2bPerformanceOnly && section.id !== 'web-performance') continue
     const title = section.getAttribute('aria-label') || section.querySelector('h2,summary')?.textContent.trim()
     if (!title) continue
     const button = document.createElement('button')
@@ -407,7 +410,7 @@ function syncRankingFilters() {
 }
 
 async function changeRankingFilters(days, excludeInternal) {
-  if (days === rankingTrendDays && excludeInternal === rankingExcludeInternal) return
+  if ((rankingSnapshot || rankingLoading) && days === rankingTrendDays && excludeInternal === rankingExcludeInternal) return
   const previous = {
     days: rankingSnapshot?.trend?.days ?? rankingTrendDays,
     excludeInternal: rankingSnapshot?.excludeInternal ?? rankingExcludeInternal,
@@ -416,12 +419,12 @@ async function changeRankingFilters(days, excludeInternal) {
   rankingExcludeInternal = excludeInternal
   syncRankingFilters()
   const state = $('#ranking-trend-state')
-  state.textContent = `正在加载最近 ${days} 天，暂时保留上次曲线…`
+  state.textContent = `正在加载最近 ${days} 天${rankingSnapshot ? '，暂时保留上次曲线' : ''}…`
   try {
     await loadRanking(false, false, excludeInternal !== previous.excludeInternal)
     syncRankingFilters()
   } catch (error) {
-    state.textContent = `切换失败：${error.message}。仍显示 ${previous.days} 天曲线`
+    state.textContent = '切换失败：' + error.message + (rankingSnapshot ? `。仍显示 ${previous.days} 天曲线` : '')
     rankingTrendDays = previous.days
     rankingExcludeInternal = previous.excludeInternal
     syncRankingFilters()
@@ -554,10 +557,16 @@ async function loadRanking(automatic = false, refresh = false, resetPage = false
 }
 
 async function rankingPage() {
-  const days = new URLSearchParams(location.search).get('days')
-  if (days !== null && !['7', '30'].includes(days)) {
+  const params = new URLSearchParams(location.search)
+  const invalidDays = !['7', '30'].includes(params.get('days') ?? '7')
+  const invalidFilter = !['true', 'false'].includes(params.get('excludeInternal') ?? 'true')
+  if (invalidDays || invalidFilter) {
     globalThis.__a2bView?.finish('error')
-    $('#ranking-state').textContent = '趋势天数仅支持 7 或 30，请选择有效范围'
+    $('#ranking-state').textContent = invalidDays ? '趋势天数仅支持 7 或 30，请选择有效范围' : '内部账号筛选无效，请重新选择或手动刷新'
+    $('#ranking-trend-state').textContent = '选择 7 天或 30 天后重新加载'
+    $('#ranking-range').textContent = '待选择'
+    $('#ranking-list-state').textContent = '等待有效筛选'
+    $('#ranking-body').replaceChildren()
   }
   syncRankingFilters()
   const select = $('#ranking-refresh-interval')
@@ -575,9 +584,9 @@ async function rankingPage() {
   $('#ranking-prev').addEventListener('click', () => changeRankingPage(-1))
   $('#ranking-next').addEventListener('click', () => changeRankingPage(1))
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden && !rankingLoading) scheduleRankingRefresh(true)
+    if (!document.hidden && !rankingLoading && rankingSnapshot) scheduleRankingRefresh(true)
   })
-  if (days === null || ['7', '30'].includes(days)) await refreshRankingPage(false)
+  if (!invalidDays && !invalidFilter) await refreshRankingPage(false)
 }
 
 let quotaMonitorRows = []

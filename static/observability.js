@@ -103,6 +103,7 @@ async function loadProbe(fresh=false) {
   if (fresh) query.set('refresh','1')
   const data = await requestJson(`/api/observability/probe-costs?${query}`, { cache: 'no-store' }, 90000)
   renderProbe(data)
+  globalThis.__a2bView?.detail('probeCosts')
 }
 async function load(fresh=false) {
   $('ob-refresh').disabled=true
@@ -119,31 +120,44 @@ async function load(fresh=false) {
         globalThis.__a2bView?.finish('error')
         if (!hasData) $('ob-cards').replaceChildren()
       }
+      if (target === $('ob-probe-state')) globalThis.__a2bView?.detail('probeCosts', true)
       target.textContent = '读取失败：' + error.message + (hasData ? ' · 保留原数据' : '')
     } finally { target.removeAttribute('aria-busy') }
   }
   await Promise.all([run($('observability-state'), loadReport), run($('ob-probe-state'), loadProbe)])
   $('ob-refresh').disabled=false
 }
-$('ob-refresh').addEventListener('click',()=>load(true))
+const performanceOnly = Boolean(globalThis.__a2bPerformanceOnly)
+$('ob-refresh').addEventListener('click',()=>{
+  if (performanceOnly) { location.assign('/observability'); return }
+  void load(true)
+})
 $('ob-account').addEventListener('input',()=>{page=1;wallets()})
 $('ob-filter').addEventListener('change',()=>{page=1;wallets()})
 $('ob-prev').addEventListener('click',()=>{page--;wallets()})
 $('ob-next').addEventListener('click',()=>{page++;wallets()})
-void load()
-
+if (performanceOnly) {
+  document.title = '网页首屏性能 | Api2Business'
+  document.querySelector('main h1').textContent = '网页首屏性能'
+  document.querySelector('main .eyebrow').textContent = 'WEB PERFORMANCE'
+  $('observability-state').textContent = '近 24 小时 · 按页面和构建版本统计'
+  $('ob-refresh').textContent = '查看巡检报告'
+} else void load()
 
 // This panel is live and independent of the frozen business report.
 const perfPanel = $('web-performance')
 let perfData, perfSource = 'browser'
 const pageNames = {
   'upstream-scheduling-v2': '上游调度 V2', 'quota-monitor': '额度监控', observability: '巡检与 SLO', ranking: '用户用量',
-  lottery: '额度抽奖', operations: '经营管理', 'oauth-cost': 'OAuth 实时成本', 'bugteam-cost': 'BugTeam 实时成本',
+  'web-performance': '网页首屏性能', lottery: '额度抽奖', operations: '经营管理', 'oauth-cost': 'OAuth 实时成本', 'bugteam-cost': 'BugTeam 实时成本',
   'account-import': '账号导入', upstreams: '上游管理', login: '登录',
 }
 const viewNames = { desktop: '桌面', compact: '窄窗口', mobile: '手机' }
 const perfFields = {
-  summaryDomMs: '用量数字写入', summaryMs: '用量数字可见', firstViewMs: '首屏数据', ttfbMs: '文档等待', fcpMs: '首次内容绘制', lcpMs: '最大内容绘制', inpMs: '交互延迟', cls: '布局偏移',
+  htmlReadMs: '文档内读取数据', htmlRenderMs: '服务端生成摘要', afterDocumentMs: '文档接收后至可见',
+  htmlSkipMs: '未命中当日摘要', htmlTimeoutMs: '摘要等候超时', htmlErrorMs: '摘要生成失败',
+  probeCostsMs: '探活成本就绪', probeErrorMs: '探活成本报错',
+  summaryPaintMs: '活跃人数实际绘制', summaryDomMs: '用量数字写入', summaryMs: '用量数字可见（估算）', firstViewMs: '首屏数据', ttfbMs: '文档等待', fcpMs: '首次内容绘制', lcpMs: '最大内容绘制', inpMs: '交互延迟', cls: '布局偏移',
   moduleMs: '脚本开始执行', apiStartMs: '开始读取数据', apiMs: '最后完成的请求', apiWaitMs: '请求等待', downloadMs: '响应下载',
   apiDispatchMs: '浏览器发出前等待', apiEndMs: '接收完成', edgeWaitMs: '浏览器至代理往返（估算）',
   proxySendMs: '代理至发出请求', toHandlerMs: '代理至应用开始处理', returnWaitMs: '处理后至代理收到响应头',
@@ -177,7 +191,8 @@ function renderPerformance() {
       <span>P50 <b>${ms(view?.p50)}</b></span><span>P95 <b>${ms(view?.p95)}</b></span>
     </summary>
     <p class="section-state">版本 ${escape(row.revision)} · ${time(row.latest)} · 成功 ${row.ready} · 失败 ${row.errors} · 提前离开 ${row.abandoned} · 脚本错误 ${row.scriptErrors}</p>
-    <p class="section-state">内存命中 ${row.memory} · 持久缓存或快照命中 ${row.hits} · 缓存缺失 ${row.misses} · 网络重试 ${row.retried ?? 0} 次访问</p>
+    <p class="section-state">首屏读取异常访问数 · 网络 ${row.networkErrors ?? 0} · 超时 ${row.readTimeouts ?? 0} · HTTP ${row.httpErrors ?? 0} · 响应异常 ${row.responseErrors ?? 0}</p>
+    <p class="section-state">随文档返回 ${row.prefilled ?? 0} · 内存命中 ${row.memory} · 持久缓存或快照命中 ${row.hits} · 缓存缺失 ${row.misses} · 网络重试 ${row.retried ?? 0} 次访问</p>
     <table><thead><tr><th>计时项</th><th>样本</th><th>P50</th><th>P95</th></tr></thead><tbody>${values}</tbody></table>
     </details>`
   }).join('')
@@ -197,7 +212,10 @@ async function loadPerformance() {
     if (first && !perfData.rows.some(row => row.source === 'browser') && perfData.rows.some(row => row.source === 'probe')) {
       selectSource('probe')
     } else renderPerformance()
+    $('perf-state').dataset.ready = 'true'
+    if (performanceOnly) globalThis.__a2bView?.finish()
   } catch (error) {
+    if (performanceOnly) globalThis.__a2bView?.finish('error')
     $('perf-state').textContent = '性能统计未更新，' + error.message
   } finally { $('perf-reload').disabled = false }
 }
@@ -216,3 +234,11 @@ $('perf-width').onchange = renderPerformance
 $('perf-revision').onchange = renderPerformance
 $('perf-reload').onclick = loadPerformance
 if (location.hash === '#web-performance') perfPanel.open = true
+$('perf-direct').addEventListener('click', e => {
+  // A fragment change alone would not load the independent view.
+  if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && e.button === 0 && !location.search) {
+    e.preventDefault()
+    history.replaceState(null, '', '/observability#web-performance')
+    location.reload()
+  }
+})

@@ -30,7 +30,7 @@ function normalized(value: string): string {
   return value.trim().toLocaleLowerCase("en-US");
 }
 
-function identityValues(user: Sub2ApiUser, fields: IdentityField[]): string[] {
+function identityValues(user: Pick<Sub2ApiUser,"username" | "email">, fields: IdentityField[]): string[] {
   return fields.map((field) => {
     if (field === "username") return normalized(user.username ?? "");
     if (field === "email") return normalized(user.email ?? "");
@@ -69,7 +69,7 @@ export class LotteryService {
     const roles = new Set(eligibility.excludedRoles.map(normalized));
     const statuses = new Set(eligibility.statuses.map(normalized));
     const identities = new Set(eligibility.excludedIdentities.map(normalized));
-    return (user: Sub2ApiUser) => roles.has(normalized(user.role)) || !statuses.has(normalized(user.status)) || identityValues(user, eligibility.identityFields).some((value) => identities.has(value));
+    return (user: Pick<Sub2ApiUser,"username" | "email" | "role" | "status">) => roles.has(normalized(user.role)) || !statuses.has(normalized(user.status)) || identityValues(user, eligibility.identityFields).some((value) => identities.has(value));
   }
 
   async eligibleUsers(now = new Date()): Promise<Sub2ApiUser[]> {
@@ -80,6 +80,27 @@ export class LotteryService {
       const activeAt = Date.parse(user.last_active_at);
       return Number.isFinite(activeAt) && activeAt >= cutoff && activeAt <= now.getTime();
     });
+  }
+
+  // The page needs a count, not a series of full admin user pages. Drawing
+  // still reads the live candidate list independently at the point of action.
+  private async eligibleCount(now = new Date()): Promise<number> {
+    if (!this.reads) return (await this.eligibleUsers(now)).length;
+    const excluded = this.userExclusion();
+    const cutoff = new Date(now.getTime() - this.config.lottery.eligibility.activeWithinHours * 3600000);
+    const interval = [cutoff.toISOString(), now.toISOString()];
+    const result = await this.reads.query<Record<string, unknown>>({
+      kind: "users.eligibility.preview", key: JSON.stringify(["users.eligibility.preview", ...interval]),
+      sql: `SELECT username, email, role, status FROM users
+        WHERE deleted_at IS NULL AND last_active_at >= $1::timestamptz AND last_active_at <= $2::timestamptz`,
+      parameters: interval, priority: "manual", cacheMode: "bypass-cache",
+    });
+    let count = 0;
+    for (const row of result.rows) {
+      if (!excluded({username:String(row.username ?? ""), email:String(row.email ?? ""),
+        role:String(row.role ?? ""), status:String(row.status ?? "")})) count++;
+    }
+    return count;
   }
 
   async ranking(now = new Date(), options: Omit<Extract<import("./contracts").AppCommand, {kind:"ranking.get"}>, "kind"> = {}) {
@@ -236,7 +257,7 @@ export class LotteryService {
     // The draw screen only needs current eligibility and public results. A
     // separate user ranking would read historical rates and all user totals.
     const state = await this.status(!summary);
-    if (summary) state.eligibleUserCount = (await this.eligibleUsers()).length;
+    if (summary) state.eligibleUserCount = await this.eligibleCount();
     return {
       ...state,
       records: (state.records as DrawRecord[]).map((record) => this.publicRecord(record)),

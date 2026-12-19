@@ -1,5 +1,6 @@
 // Inlined ahead of styles by the multi-page build. Start the very same GET
-// the page consumes. No speculative writes, client-side storage or API data in HTML.
+// the page consumes. Authenticated, no-store usage documents may already have it.
+// No speculative writes or client-side storage.
 ;(() => {
   const page = document.currentScript.dataset.page
   const query = new URLSearchParams(location.search)
@@ -12,8 +13,12 @@
     const read = () => fetch(url, { signal: controller.signal, headers, cache: 'no-store' })
     const result = read().catch(error => {
       // A network switch rejects fetch before any HTTP response. One safe GET
-      // may recover within the initial deadline. Never retry writes or refreshes.
-      if (refresh || page === 'observability' || controller.signal.aborted ||
+      // may recover within the initial deadline. Never retry writes or manual refreshes.
+      // These initial GETs bypass the generic snapshot, even when the user
+      // has not requested a refresh. Their grants are reconciled idempotently.
+      const currentRead = url === '/api/lottery?view=summary' || url === '/api/operations/ledger?page=1'
+        || url === '/api/operations/audits?page=1'
+      if ((refresh && !currentRead) || url === '/api/observability/report' || controller.signal.aborted ||
           error?.name !== 'TypeError' || globalThis.navigator?.onLine === false) throw error
       globalThis.__a2bReadRetries = (globalThis.__a2bReadRetries ?? 0) + 1
       return read()
@@ -40,8 +45,34 @@
   if (page === 'ranking') {
     const days = query.get('days') ?? '7'
     if (days !== '7' && days !== '30') return
-    const exclude = query.get('excludeInternal') !== 'false'
+    const filter = query.get('excludeInternal') ?? 'true'
+    if (filter !== 'true' && filter !== 'false') return
+    const exclude = filter === 'true'
     const url = '/api/ranking?days=' + days + '&excludeInternal=' + exclude
+    if (document.currentScript.dataset.filled === '1') {
+      // The server already rendered this user's cards. Let the module reuse
+      // the same authenticated payload, without an extra browser round trip.
+      globalThis.__a2bFilled = true
+      let available = true
+      globalThis.__a2bFirstRead = (path, refresh) => {
+        if (!available || path !== url || refresh) return
+        available = false
+        const node = document.getElementById('ranking-initial')
+        if (!node) return
+        try {
+          const seed = JSON.parse(node.textContent)
+          if (seed.path !== url || !seed.payload?.ok) return
+          const headers = { 'x-api2business-document': '1', 'x-api2business-cache': 'hit', 'server-timing': seed.timing }
+          if (seed.layer) headers['x-api2business-cache-layer'] = seed.layer
+          const response = new Response(null, {headers})
+          globalThis.__a2bFirstJson = new WeakMap([[response, Promise.resolve({ data: seed.payload })]])
+          return Promise.resolve(response)
+        } catch {
+          console.warn('无法接续首屏数据，重新读取用户用量')
+        } finally { node.remove() }
+      }
+      return
+    }
     start(url, false, 60000)
     // Called after the cards have been parsed. The main module takes ownership
     // when it consumes the GET. Even a slow JSON body is only decoded once.
@@ -69,6 +100,12 @@
     start('/api/upstreams?page=1')
   } else if (page === 'observability') {
     const report = query.get('report')
+    if (!report && location.hash === '#web-performance') {
+      globalThis.__a2bPerformanceOnly = true
+      document.documentElement.dataset.performanceOnly = 'true'
+      start('/api/observability/web-performance')
+      return
+    }
     start(report ? '/api/observability/reports/' + encodeURIComponent(report) : '/api/observability/report', false, 90000)
   } else if (page === 'account-import') {
     start('/api/account-import/options')

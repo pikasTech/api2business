@@ -23,7 +23,36 @@ export function normalizeUpstreamWallet(value: unknown): string {
 // Fast lookup is only safe on the normalized, immutable map below. A caller
 // passing raw keys may have several aliases for the same wallet (first wins).
 const indexed = new WeakSet<object>();
-let lastPolicy: { identity: string; value: UpstreamValuationPolicy } | undefined;
+type ProfitFields = {
+  deferredCostRateCnyPerApiUsd: unknown;
+  periodRevenues: unknown;
+  periodCosts: unknown;
+  upstreamBalanceCnyPerApiUsd: unknown;
+  upstreamBalanceCnyPerApiUsdByWallet: unknown;
+};
+let ledger: { identity: string; profit: ProfitFields; valuation?: UpstreamValuationPolicy } | undefined;
+
+// The Web ledger, OAuth costs and wallet views all use this same YAML file.
+// Compare bytes even for same-size rewrites within a single filesystem tick.
+// Keep the supported projections only, never raw YAML or unrelated fields.
+function readLedger(path: string) {
+  const source = readFileSync(path, "utf8");
+  const identity = createHash("sha256").update(source).digest("hex");
+  if (ledger?.identity === identity) return ledger;
+  const profit = object(object(parse(source)).profit);
+  ledger = {identity, profit:{
+    periodRevenues: profit.periodRevenues, periodCosts: profit.periodCosts,
+    deferredCostRateCnyPerApiUsd: profit.deferredCostRateCnyPerApiUsd,
+    upstreamBalanceCnyPerApiUsd: profit.upstreamBalanceCnyPerApiUsd,
+    upstreamBalanceCnyPerApiUsdByWallet: profit.upstreamBalanceCnyPerApiUsdByWallet,
+  }};
+  return ledger;
+}
+
+export function readLedgerPeriods(path: string) {
+  const {periodRevenues,periodCosts,deferredCostRateCnyPerApiUsd} = readLedger(path).profit;
+  return structuredClone({periodRevenues,periodCosts,deferredCostRateCnyPerApiUsd});
+}
 
 export function upstreamBalanceRateByWallet(
   wallet: string,
@@ -45,13 +74,9 @@ function checkedRate(configured: unknown, defaultRate: number, wallet: string) {
 }
 
 export function readUpstreamValuationPolicy(ledgerPath: string): UpstreamValuationPolicy {
-  // A file can be edited in place twice inside the same filesystem clock tick.
-  // Read its current bytes on every call; retain only a digest and parsed rates.
-  const source = readFileSync(ledgerPath, "utf8");
-  const identity = createHash("sha256").update(source).digest("hex");
-  if (lastPolicy?.identity === identity) return lastPolicy.value;
-  const root = object(parse(source));
-  const profit = object(root.profit);
+  const current = readLedger(ledgerPath);
+  if (current.valuation) return current.valuation;
+  const profit = current.profit;
   const defaultRate = Number(profit.upstreamBalanceCnyPerApiUsd ?? 1);
   if (!Number.isFinite(defaultRate) || defaultRate <= 0) {
     throw new Error("profit.upstreamBalanceCnyPerApiUsd must be positive");
@@ -65,6 +90,6 @@ export function readUpstreamValuationPolicy(ledgerPath: string): UpstreamValuati
   const walletCnyPerApiUsd = Object.freeze(Object.fromEntries(rates));
   indexed.add(walletCnyPerApiUsd);
   const value = Object.freeze({ currency: "CNY" as const, defaultCnyPerApiUsd: defaultRate, walletCnyPerApiUsd });
-  lastPolicy = { identity, value };
+  current.valuation = value;
   return value;
 }

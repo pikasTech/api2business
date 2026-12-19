@@ -111,9 +111,10 @@ function writeRefreshInterval(value) {
 async function requestJson(path, options = {}) {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), 20000)
+  let response
   try {
     const early = globalThis.__a2bFirstRead?.(path, options.refresh === true, controller.signal)
-    const response = await (early ?? fetch(path, { signal: controller.signal, headers: options.refresh ? { 'x-api2business-refresh': '1' } : {}, cache: 'no-store' }))
+    response = await (early ?? fetch(path, { signal: controller.signal, headers: options.refresh ? { 'x-api2business-refresh': '1' } : {}, cache: 'no-store' }))
     if (response.status === 401) {
       location.replace('/login')
       throw new Error('登录状态已失效')
@@ -131,6 +132,9 @@ async function requestJson(path, options = {}) {
     if (!data) throw new Error(`response is not JSON${detail ? `: ${detail}` : ''}`)
     if (!data.ok) throw new Error(typeof data.error === 'string' ? data.error : `response ok=false${detail ? `: ${detail}` : ''}`)
     return data
+  } catch (error) {
+    globalThis.__a2bView?.failure?.(response, error, controller.signal.aborted)
+    throw error
   } finally { clearTimeout(timer) }
 }
 

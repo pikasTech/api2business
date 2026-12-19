@@ -31,6 +31,7 @@ test('the first ranking response is consumed once and manual actions never take 
   await request(url)
   expect(calls).toHaveLength(3)
   expect(start('ranking','?days=87').calls).toHaveLength(0)
+  expect(start('ranking','?excludeInternal=bad').calls).toHaveLength(0)
   expect(start('login').calls).toHaveLength(0)
   const unauthorized=start('ranking','',401)
   await expect(unauthorized.request('/api/ranking?days=7&excludeInternal=true')).rejects.toThrow('登录状态已失效')
@@ -57,7 +58,7 @@ test('all ten data screens use only their actual first GETs with matching refres
   }
 })
 
-function journey(page='ranking',visible=true) {
+function journey(page='ranking',visible=true, extras:Record<string,unknown>={}) {
   const reports:any[]=[]
   const frames:Function[]=[]
   const events:Record<string,Function>={}
@@ -74,6 +75,7 @@ function journey(page='ranking',visible=true) {
     fetch:async(url:string,init:any)=>{reports.push(JSON.parse(init.body));return {ok:true}},
     requestAnimationFrame:(fn:Function)=>frames.push(fn),
   }
+  Object.assign(context,extras)
   runInNewContext(rum.replace('export ',''),context)
   return {view:context.__a2bView, frames, marks, reports, events, href}
 }
@@ -156,7 +158,7 @@ test('inlined ranking and regular rendering share one JSON body, including a han
 })
 
 test('interrupted initial read retries once within its own deadline, never on refresh, HTTP failure or offline',async()=>{
-  for (const [page,online,expected] of [['account-import',true,2],['account-import',false,1],['lottery',true,1]] as const) {
+  for (const [page,online,expected] of [['account-import',true,2],['account-import',false,1],['lottery',true,2],['observability',true,1]] as const) {
     const {context,calls,request}=start('login')
     context.navigator={onLine:online}
     context.document.currentScript.dataset.page=page
@@ -169,4 +171,71 @@ test('interrupted initial read retries once within its own deadline, never on re
   const denied=start('account-import','',403)
   await expect(denied.request('/api/account-import/options')).rejects.toThrow('403')
   expect(denied.calls).toHaveLength(1)
+})
+
+test('server-filled usage hands one authenticated payload to the module and never suppresses a manual refresh', async () => {
+  const { calls, context, request } = start('login')
+  context.page = 'ranking'
+  context.document.currentScript.dataset = { page: 'ranking', filled: '1' }
+  const url = '/api/ranking?days=7&excludeInternal=true'
+  const payload = {ok:true,ranking:{activeUsers:5}}
+  let removed = 0
+  context.Response = Response
+  context.document.getElementById = () => ({textContent:JSON.stringify({path:url, payload, layer:'memory',timing:'app;dur=1'}), remove:()=>removed++})
+  runInNewContext(warm,context)
+  expect(calls).toHaveLength(0)
+  expect(await request(url)).toEqual(payload)
+  expect(removed).toBe(1)
+  expect(calls).toHaveLength(0)
+  await request(url, {refresh:true})
+  await request(url)
+  expect(calls.map(r=>r.refresh)).toEqual([true,false])
+})
+
+test('in-document summary never invents a second browser request or an API duration',()=>{
+  const {view,frames,reports,events,href}=journey()
+  view.read(href, new Response('',{headers:{'server-timing':'app;dur=8.5, cache_read;dur=4',
+    'x-api2business-document':'1','x-api2business-cache':'hit','x-api2business-cache-layer':'persistent'}}),{ok:true})
+  view.finish()
+  frames.shift()!(); frames.shift()!()
+  expect(reports[0]).toMatchObject({outcome:'ready',cache:'persistent',metrics:{inDocument:1,afterDocumentMs:150,serverMs:8.5,cacheReadMs:4}})
+  expect(reports[0].metrics.apiStartMs).toBeUndefined()
+  expect(reports[0].metrics.apiMs).toBeUndefined()
+  view.detail('probeCosts')
+  events.pagehide()
+  expect(reports[1].metrics.probeCostsMs).toBe(204)
+})
+
+test('the performance deep link reads only its own metrics and never creates a business report', async () => {
+  for (const frozen of [false,true]) {
+    const {calls,context,request} = start('login')
+    context.location.hash = '#web-performance'
+    context.document.documentElement = {dataset:{}}
+    context.document.currentScript.dataset.page = 'observability'
+    if (frozen) context.location.search = '?report=123'
+    runInNewContext(warm,context)
+    const expected=frozen?'/api/observability/reports/123':'/api/observability/web-performance'
+    await request(expected)
+    expect(calls.map(r=>r.url)).toEqual([expected])
+    expect(Boolean(context.__a2bPerformanceOnly)).toBe(!frozen)
+  }
+})
+
+test('actual Element Timing is distinct from the estimated summary, ignores other elements and exposes no read error details', () => {
+  class Observer {
+    static supportedEntryTypes = ['element']
+    observe() {}
+    disconnect() {}
+    takeRecords() { return [{identifier:'other', renderTime:4}, {identifier:'usage-total',renderTime:66}, {identifier:'usage-total',renderTime:90}] }
+  }
+  const {view,frames,reports}=journey('ranking',true,{__a2bFilled:true, PerformanceObserver:Observer})
+  view.failure(null, new TypeError('secret'))
+  view.failure(null, new Error('secret'), true)
+  view.failure(new Response('secret',{status:502}), new Error('secret'))
+  view.failure(new Response('secret'), new Error('secret'))
+  view.finish()
+  view.failure(null,new TypeError('too late'))
+  frames.shift()!(); frames.shift()!()
+  expect(reports[0].metrics).toMatchObject({summaryPaintMs:66,summaryMs:176,networkErrors:1,readTimeouts:1,httpErrors:1,responseErrors:1})
+  expect(JSON.stringify(reports)).not.toContain('secret')
 })
