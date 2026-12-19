@@ -260,6 +260,17 @@ export function frontendStaticCacheHeaders(): Record<string, string> {
   };
 }
 
+// The source server exposes exactly the browser graph, never arbitrary
+// files, source maps, tests, build-time helpers or repository paths.
+const browserModules = new Set([
+  "app", "navigation", "web-performance", "format", "display-values", "pager",
+  "balance-format", "history-chart", "table-sort", "score-visuals", "sample-time",
+  "scheduling", "upstream-scheduling-v2", "scheduling-summary", "upstream-quality-assets",
+  "quota-monitor", "quota-availability", "quota-grouping", "upstream-values",
+  "upstreams", "ranking", "ranking-summary", "operations", "oauth-cost", "account-import",
+  "bugteam-cost", "lottery", "login", "observability",
+].map(name => "/" + name + ".js"));
+
 async function staticFile(name: string, contentType: string): Promise<Response> {
   const file = Bun.file(resolve(staticRoot, name));
   if (!(await file.exists())) return json({ ok: false, error: "not found" }, 404);
@@ -329,20 +340,9 @@ export function createHandler(
         return session ? redirect(schedulingHome) : await staticFile("login.html", "text/html; charset=utf-8");
       }
       if ((request.method === "GET" || request.method === "HEAD") && url.pathname === "/styles.css") return await staticFile("styles.css", "text/css; charset=utf-8");
-      if ((request.method === "GET" || request.method === "HEAD") && url.pathname === "/observability.js") return await staticFile("observability.js", "text/javascript; charset=utf-8");
-      if ((request.method === "GET" || request.method === "HEAD") && url.pathname === "/app.js") return await staticFile("app.js", "text/javascript; charset=utf-8");
-      if ((request.method === "GET" || request.method === "HEAD") && url.pathname === "/navigation.js") return await staticFile("navigation.js", "text/javascript; charset=utf-8");
-      if ((request.method === "GET" || request.method === "HEAD") && url.pathname === "/ranking-summary.js") return await staticFile("ranking-summary.js", "text/javascript; charset=utf-8");
-      if ((request.method === "GET" || request.method === "HEAD") && url.pathname === "/scheduling-summary.js") return await staticFile("scheduling-summary.js", "text/javascript; charset=utf-8");
-      if ((request.method === "GET" || request.method === "HEAD") && url.pathname === "/web-performance.js") return await staticFile("web-performance.js", "text/javascript; charset=utf-8");
-      if ((request.method === "GET" || request.method === "HEAD") && url.pathname === "/format.js") return await staticFile("format.js", "text/javascript; charset=utf-8");
-      if ((request.method === "GET" || request.method === "HEAD") && url.pathname === "/upstream-scheduling-v2.js") return await staticFile("upstream-scheduling-v2.js", "text/javascript; charset=utf-8");
-      if ((request.method === "GET" || request.method === "HEAD") && url.pathname === "/ledger-pages.js") return await staticFile("ledger-pages.js", "text/javascript; charset=utf-8");
-      if ((request.method === "GET" || request.method === "HEAD") && url.pathname === "/score-visuals.js") return await staticFile("score-visuals.js", "text/javascript; charset=utf-8");
-      if ((request.method === "GET" || request.method === "HEAD") && url.pathname === "/sample-time.js") return await staticFile("sample-time.js", "text/javascript; charset=utf-8");
-      if ((request.method === "GET" || request.method === "HEAD") && url.pathname === "/quota-availability.js") return await staticFile("quota-availability.js", "text/javascript; charset=utf-8");
-      if ((request.method === "GET" || request.method === "HEAD") && url.pathname === "/quota-grouping.js") return await staticFile("quota-grouping.js", "text/javascript; charset=utf-8");
-      if ((request.method === "GET" || request.method === "HEAD") && url.pathname === "/table-sort.js") return await staticFile("table-sort.js", "text/javascript; charset=utf-8");
+      if ((request.method === "GET" || request.method === "HEAD") && browserModules.has(url.pathname)) {
+        return await staticFile(url.pathname.slice(1), "text/javascript; charset=utf-8");
+      }
       if ((request.method === "GET" || request.method === "HEAD") && url.pathname === "/api2business-icon.svg") {
         return await staticFile("api2business-icon.svg", "image/svg+xml");
       }
@@ -351,15 +351,6 @@ export function createHandler(
       }
       if ((request.method === "GET" || request.method === "HEAD") && url.pathname === "/favicon-192.png") {
         return await staticFile("favicon-192.png", "image/png");
-      }
-      if ((request.method === "GET" || request.method === "HEAD") && url.pathname === "/upstream-quality-assets.js") {
-        return await staticFile("upstream-quality-assets.js", "text/javascript; charset=utf-8");
-      }
-      if ((request.method === "GET" || request.method === "HEAD") && url.pathname === "/history-chart.js") {
-        return await staticFile("history-chart.js", "text/javascript; charset=utf-8");
-      }
-      if ((request.method === "GET" || request.method === "HEAD") && url.pathname === "/bugteam-cost.js") {
-        return await staticFile("bugteam-cost.js", "text/javascript; charset=utf-8");
       }
       if (request.method === "GET" && url.pathname === "/") return redirect(session ? schedulingHome : "/login");
       if ((request.method === "GET" || request.method === "HEAD") && url.pathname === "/scores") {

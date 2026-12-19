@@ -1,6 +1,8 @@
-import { requestJson } from './app.js?v=balance-cache-v1'
+import { boot, requestJson } from './app.js'
 import { decimal, time } from './format.js'
 import { renderHistoryChart } from './history-chart.js'
+
+void boot()
 
 const $ = (selector) => document.querySelector(selector)
 let selectedHours = 6
@@ -207,7 +209,7 @@ async function submitPurchase(event) {
   purchaseRunning = true
   updatePurchaseQuote()
   try {
-    const groupIds = [...document.querySelectorAll('#bugteam-purchase-groups input:checked')].map((input) => Number(input.value))
+    const groupIds = [...document.querySelectorAll('#bugteam-purchase-groups input:checked')].map((input) => Number(/** @type {HTMLInputElement} */ (input).value))
     const rateMultiplier = Number($('#bugteam-purchase-rate-multiplier').value)
     if (!Number.isInteger(rateMultiplier) || rateMultiplier < 1 || rateMultiplier > 1000000) throw new Error('负载因子必须为 1 至 1000000 的整数')
     const response = await requestJson('/api/bugteam/purchase/jobs', { method: 'POST', body: JSON.stringify({
@@ -273,8 +275,8 @@ async function load() {
 }
 
 document.querySelectorAll('[data-history-hours]').forEach((button) => button.addEventListener('click', () => {
-  if (selectedHours === Number(button.dataset.historyHours)) return
-  selectedHours = Number(button.dataset.historyHours)
+  if (selectedHours === Number(button.getAttribute('data-history-hours'))) return
+  selectedHours = Number(button.getAttribute('data-history-hours'))
   document.querySelectorAll('[data-history-hours]').forEach(item => {
     item.classList.toggle('is-active', item === button)
     item.setAttribute('aria-pressed', String(item === button))

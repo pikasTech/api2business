@@ -102,7 +102,16 @@ bun run deploy:verify -- --base-url https://<host> --snapshot-json <snapshot.jso
   - Web 镜像的 `web` 阶段使用 `scripts/web-build.ts` 编译所有 HTML 入口。
     L1 在原监听地址提供构建产物并代理 API，页面禁止缓存。
     只有构建生成的哈希资源允许浏览器私有缓存。
+    每页使用独立脚本入口，构建时预加载该页的静态依赖。
     导航和关键样式随静态页面交付，完整样式异步加载。
+    比较脚本体积时要统计入口及其预加载依赖，区分网络传输量和解压后体积。
+    浏览器源码可用下列命令检查跨模块引用、DOM 类型与未使用的本地变量。
+
+    ```bash
+    cpu-limited bunx tsc --noEmit --allowJs --checkJs --noUnusedLocals --skipLibCheck \
+      --target es2023 --module esnext --moduleResolution bundler --types bun static/*.js
+    ```
+
     数据读取和用量数字提前显示的验收口径见[网页首屏性能](../specs/operational-observability.md#网页首屏性能)。
   - 页面必须包含“探活缓存命中”摘要卡。沿 HTML 引用检查主脚本和调度模块，
     分别核对哈希路径、内容类型和缓存头，确保没有加载开发客户端。

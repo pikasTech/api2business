@@ -1,31 +1,5 @@
-import { decimal, time, escapeHtml, coveragePercent } from './format.js'
-import { balanceNumber } from './balance-format.js'
-
-export function number(value, digits = 0) {
-  if (value === null || value === undefined || Number.isNaN(Number(value))) return '—'
-  return decimal(digits).format(Number(value))
-}
-
-export function usd(value, digits = 3) {
-  const numeric = Number(value)
-  if (value === null || value === undefined || !Number.isFinite(numeric)) return '<span class="usd-value is-empty">—</span>'
-  const formatted = decimal(digits).format(numeric)
-  const [whole, fraction = ''] = formatted.split('.')
-  const point = '.'
-  const label = '$' + formatted
-  return `<span class="usd-value" aria-label="${escapeHtml(label)}"><span class="usd-symbol" aria-hidden="true">$</span><span class="usd-whole" aria-hidden="true">${escapeHtml(whole)}</span><span class="usd-point" aria-hidden="true">${escapeHtml(point)}</span><span class="usd-fraction" aria-hidden="true">${escapeHtml(fraction)}</span></span>`
-}
-
-let compactFormat
-export function compact(value) {
-  if (value === null || value === undefined) return '—'
-  compactFormat ??= new Intl.NumberFormat('zh-CN', { notation: 'compact', maximumFractionDigits: 2 })
-  return compactFormat.format(Number(value))
-}
-
-export function cny(value) {
-  return `¥${balanceNumber(value, 2)}`
-}
+import { time, coveragePercent } from './format.js'
+import { number, usd, compact, cny } from './display-values.js'
 
 export function marginMoney(value) { return Number.isFinite(value) ? cny(value) : '—' }
 export function marginPercent(value) { return Number.isFinite(value) ? number(value * 100, 1) + '%' : '—' }

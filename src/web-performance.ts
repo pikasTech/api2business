@@ -4,6 +4,9 @@ const pages = ["upstream-scheduling-v2", "quota-monitor", "observability", "rank
   "operations", "web-performance", "oauth-cost", "bugteam-cost", "account-import", "upstreams", "login"];
 const metrics = ["moduleMs", "documentMs", "ttfbMs", "fcpMs", "lcpMs", "cls", "inpMs", "blockingMs",
   "htmlReadMs", "htmlRenderMs", "htmlTimeoutMs", "htmlSkipMs", "htmlErrorMs", "inDocument", "afterDocumentMs",
+  "documentTransferBytes", "documentDecodedBytes", "scriptTransferBytes", "scriptDecodedBytes",
+  "scriptCount", "lastScriptEndMs", "moduleStartWaitMs",
+  "probeServerMs", "probeOperationsMaxMs", "probeQueryMaxMs", "probeQueueMaxMs",
   "probeCostsMs", "probeErrorMs", "summaryDomMs", "readRetries", "proxySendMs", "toHandlerMs", "loopMaxMs", "returnWaitMs",
   "elementSupported", "summaryPaintMs", "readTimeouts", "httpErrors", "networkErrors", "responseErrors",
   "apiDispatchMs", "summaryMs", "proxyMs", "proxyWaitMs", "edgeWaitMs",

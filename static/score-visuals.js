@@ -1,6 +1,6 @@
 export const poolParticipationColors = ['#afdd4a', '#78b8de', '#d6a94d', '#d77b70', '#9ba7d7', '#74c7a1', '#d49ad2', '#b6a37c']
 
-export function renderDonut({ ring, detail, items, center, centerLabel, emptyDetail, itemLabel, itemDetail, itemColor }) {
+export function renderDonut({ ring, detail, items, center, centerLabel, emptyDetail, itemLabel, itemDetail, itemColor = undefined }) {
   const normalized = items.filter((item) => Number(item.ratio) > 0)
   let angle = 0
   const stops = normalized.map((item, index) => {

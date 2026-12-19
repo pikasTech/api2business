@@ -1,6 +1,12 @@
-import { requestJson } from './app.js?v=observability-v1'
+import { boot, requestJson } from './app.js'
 import { decimal, fullTime, coveragePercent } from './format.js'
+
+void boot()
+
 const $ = id => document.getElementById(id)
+const selectBox = id => /** @type {HTMLSelectElement} */ ($(id))
+const button = id => /** @type {HTMLButtonElement} */ ($(id))
+const accountFilter = /** @type {HTMLInputElement} */ ($('ob-account'))
 const escape = value => String(value ?? '—').replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' })[c])
 const number = (value, digits = 2) => value == null ? '未知' : decimal(digits, 0).format(Number(value))
 const timeIn = (value, timeZone) => value ? fullTime(new Date(value), timeZone) : '无证据'
@@ -11,17 +17,17 @@ const money = value => value == null ? '未知' : `¥ ${number(value, 4)}`
 const coverageText = (value, missing) => value == null ? '未知' : `${coveragePercent(value, missing)}${missing ? ` · 缺 ${number(missing, 0)} 条` : ''}`
 const reasonText = value => ({ provider_rate_missing:'供应商倍率缺失', historical_provider_rate_missing:'请求时点前无历史倍率',
   billing_fields_missing:'账务字段缺失', unknown_missing_cost_evidence:'成本证据不足' })[value] ?? value
-let report, probeCost, page = 1
-$('ob-account').value=new URL(location.href).searchParams.get('account') ?? ''
+let report, page = 1
+accountFilter.value=new URL(location.href).searchParams.get('account') ?? ''
 function wallets() {
   if (!report) return
-  const filter = $('ob-filter').value
-  const account = $('ob-account').value.trim()
+  const filter = selectBox('ob-filter').value
+  const account = accountFilter.value.trim()
   const matching = account ? report.wallets.wallets.filter(row => row.accountIds.some(id => String(id) === account)) : report.wallets.wallets
   const rows = matching.filter(row => filter === 'all' || filter === 'unknown' && row.state === 'unknown' || filter === 'stale' && row.freshness === 'stale' || filter === 'shared' && row.accountIds.length > 1)
   const pages = Math.max(1, Math.ceil(rows.length / 10)); page = Math.max(1, Math.min(page, pages))
   $('ob-page').textContent = `${page} / ${pages} · ${rows.length} 个钱包`
-  $('ob-prev').disabled = page <= 1; $('ob-next').disabled = page >= pages
+  button('ob-prev').disabled = page <= 1; button('ob-next').disabled = page >= pages
   $('ob-wallets').innerHTML = rows.slice((page-1)*10,page*10).map(row => `<tr><td>${escape(row.walletKey)}<small>${escape(row.accountIds.join('、'))} · ${escape(row.platforms.join('、'))}</small></td><td>${row.state === 'unlimited' ? '无限额' : number(row.remainingUsd, row.remainingUsd != null && Math.abs(row.remainingUsd) < 0.01 ? 6 : 2)}</td><td>${escape(({unknown:'未知',known:'有余额',zero:'真实零',debt:'欠额',unlimited:'无限额'})[row.state])} · ${escape(({fresh:'新鲜',stale:'陈旧',unknown:'新鲜度未知'})[row.freshness])}${row.conflictingBalances ? '<small>账号证据不一致，按钱包规则选择</small>' : ''}</td><td>${row.sourceAccountId ? `账号 ${escape(row.sourceAccountId)}` : '—'}<small>${escape(time(row.sourceAt))}</small></td><td>${row.lastAttemptOk == null ? '未采样' : row.lastAttemptOk ? '成功' : '失败，保留历史余额'}<small>${escape(time(row.lastAttemptAt))}</small></td></tr>`).join('') || '<tr><td colspan="5">暂无匹配的钱包</td></tr>'
 }
 function probeDistribution(title, rows) {
@@ -31,7 +37,6 @@ function probeDistribution(title, rows) {
   ).join('') || '<li>暂无探活记录</li>'}</ol></article>`
 }
 function renderProbe(data) {
-  probeCost = data
   const tz = data.timezone || 'Asia/Shanghai'
   const current = data.days?.at(-1)
   const budget = data.budget || {}
@@ -106,7 +111,7 @@ async function loadProbe(fresh=false) {
   globalThis.__a2bView?.detail('probeCosts')
 }
 async function load(fresh=false) {
-  $('ob-refresh').disabled=true
+  button('ob-refresh').disabled=true
   const run = async (target, read) => {
     const previous = target.textContent
     const hasData = target.dataset.ready === 'true'
@@ -125,27 +130,27 @@ async function load(fresh=false) {
     } finally { target.removeAttribute('aria-busy') }
   }
   await Promise.all([run($('observability-state'), loadReport), run($('ob-probe-state'), loadProbe)])
-  $('ob-refresh').disabled=false
+  button('ob-refresh').disabled=false
 }
 const performanceOnly = Boolean(globalThis.__a2bPerformanceOnly)
-$('ob-refresh').addEventListener('click',()=>{
+button('ob-refresh').addEventListener('click',()=>{
   if (performanceOnly) { location.assign('/observability'); return }
   void load(true)
 })
 $('ob-account').addEventListener('input',()=>{page=1;wallets()})
-$('ob-filter').addEventListener('change',()=>{page=1;wallets()})
-$('ob-prev').addEventListener('click',()=>{page--;wallets()})
-$('ob-next').addEventListener('click',()=>{page++;wallets()})
+selectBox('ob-filter').addEventListener('change',()=>{page=1;wallets()})
+button('ob-prev').addEventListener('click',()=>{page--;wallets()})
+button('ob-next').addEventListener('click',()=>{page++;wallets()})
 if (performanceOnly) {
   document.title = '网页首屏性能 | Api2Business'
   document.querySelector('main h1').textContent = '网页首屏性能'
   document.querySelector('main .eyebrow').textContent = 'WEB PERFORMANCE'
   $('observability-state').textContent = '近 24 小时 · 按页面和构建版本统计'
-  $('ob-refresh').textContent = '查看巡检报告'
+  button('ob-refresh').textContent = '查看巡检报告'
 } else void load()
 
 // This panel is live and independent of the frozen business report.
-const perfPanel = $('web-performance')
+const perfPanel = /** @type {HTMLDetailsElement} */ ($('web-performance'))
 let perfData, perfSource = 'browser'
 const pageNames = {
   'upstream-scheduling-v2': '上游调度 V2', 'quota-monitor': '额度监控', observability: '巡检与 SLO', ranking: '用户用量',
@@ -156,55 +161,85 @@ const viewNames = { desktop: '桌面', compact: '窄窗口', mobile: '手机' }
 const perfFields = {
   htmlReadMs: '文档内读取数据', htmlRenderMs: '服务端生成摘要', afterDocumentMs: '文档接收后至可见',
   htmlSkipMs: '未命中当日摘要', htmlTimeoutMs: '摘要等候超时', htmlErrorMs: '摘要生成失败',
+  documentTransferBytes: '文档传输量', documentDecodedBytes: '文档解压后大小', scriptCount: '主模块启动前脚本数',
+  scriptTransferBytes: '首批脚本传输量', scriptDecodedBytes: '首批脚本解压后大小',
+  lastScriptEndMs: '首批脚本接收完成', moduleStartWaitMs: '脚本收齐至主模块执行',
+  probeServerMs: '探活成本服务端处理', probeOperationsMaxMs: '探活成本经营库最长读取',
+  probeQueryMaxMs: '探活成本最长查询', probeQueueMaxMs: '探活成本排队最长等待',
   probeCostsMs: '探活成本就绪', probeErrorMs: '探活成本报错',
   summaryPaintMs: '首屏关键数字实际绘制', summaryDomMs: '用量数字写入', summaryMs: '用量数字可见（估算）', firstViewMs: '首屏数据', ttfbMs: '文档等待', fcpMs: '首次内容绘制', lcpMs: '最大内容绘制', inpMs: '交互延迟', cls: '布局偏移',
   moduleMs: '脚本开始执行', apiStartMs: '开始读取数据', apiMs: '最后完成的请求', apiWaitMs: '请求等待', downloadMs: '响应下载',
-  apiDispatchMs: '浏览器发出前等待', apiEndMs: '接收完成', edgeWaitMs: '浏览器至代理往返（估算）',
+  transferBytes: '首屏接口传输量', apiDispatchMs: '浏览器发出前等待', apiEndMs: '接收完成', edgeWaitMs: '浏览器至代理往返（估算）',
   proxySendMs: '代理至发出请求', toHandlerMs: '代理至应用开始处理', returnWaitMs: '处理后至代理收到响应头',
   loopMaxMs: '应用近期最大事件循环延迟', proxyMs: '代理至应用往返', proxyWaitMs: '代理往返扣除应用处理', serverMs: '服务端处理', cacheReadMs: '读缓存', cacheWriteMs: '写缓存', computeMs: '刷新计算',
   operationsMaxMs: '经营库最长读取', queueMaxMs: '用量排队最长等待', queryMaxMs: '用量最长查询', afterApiMs: '接收后至可见',
   blockingMs: '主线程阻塞', errorMs: '错误显示',
 }
-function renderPerformance() {
-  if (!perfData) return
-  const screen = $('perf-width').value
-  const revision = $('perf-revision').value
-  const rows = perfData.rows.filter(row => row.source === perfSource && (!screen || row.viewport === screen)
-    && (!revision || row.revision === revision))
-    .sort((a,b) => (b.timings.firstViewMs?.p95 ?? 0) - (a.timings.firstViewMs?.p95 ?? 0))
-  const sum = key => rows.reduce((total,row) => total + row[key],0)
-  $('perf-state').textContent = rows.length
-    ? '截至 ' + time(perfData.window.end) + ' · ' + sum('visits') + ' 次访问 · 成功 ' + sum('ready') + ' · 失败 ' + sum('errors') + ' · 提前离开 ' + sum('abandoned') + ' · 按首屏 P95 降序'
-    : (perfSource === 'browser' ? '该尺寸暂无实际访问样本。验收探测单独统计。' : '该尺寸暂无验收样本。')
-  const max = rows[0]?.timings.firstViewMs?.p95 || 1
-  const ms = (value, key) => value == null ? '—' : key === 'cls' ? number(value,3)
+const metricValue = (value, key) => value == null ? '—' : key === 'cls' ? number(value,3)
+    : key === 'scriptCount' ? number(value, 1)
+    : key?.endsWith('Bytes') ? number(value / 1024, 1) + ' KiB'
     : value < 1000 ? number(value, 0) + ' ms' : number(value/1000,2) + ' 秒'
-  $('perf-rows').innerHTML = rows.map(row => {
-    const view = row.timings.firstViewMs
-    const values = Object.entries(perfFields).filter(([key]) => row.timings[key]).map(([key,title]) => {
-      const field = row.timings[key]
-      return '<tr><th scope="row">' + title + '</th><td>' + field.count + '</td><td>' + ms(field.p50,key) + '</td><td>' + ms(field.p95,key) + '</td></tr>'
-    }).join('')
-    return `<details class="perf-row"><summary>
-      <span>${escape(pageNames[row.page] || row.page)} <small>${escape(viewNames[row.viewport])} · ${row.visits} 次${revision ? "" : " · " + escape(row.revision)}</small></span>
-      <span class="perf-bar" aria-hidden="true"><i style="width:${100 * (view?.p95 || 0) / max}%"></i></span>
-      <span>P50 <b>${ms(view?.p50)}</b></span><span>P95 <b>${ms(view?.p95)}</b></span>
-    </summary>
+function perfDetails(row) {
+  const values = Object.entries(perfFields).filter(([key]) => row.timings[key]).map(([key,title]) => {
+    const field = row.timings[key]
+    return '<tr><th scope="row">' + title + '</th><td>' + field.count + '</td><td>' + metricValue(field.p50,key) + '</td><td>' + (field.count > 1 ? metricValue(field.p95,key) : '—') + '</td></tr>'
+  }).join('')
+  return `
     <p class="section-state">版本 ${escape(row.revision)} · ${time(row.latest)} · 成功 ${row.ready} · 失败 ${row.errors} · 提前离开 ${row.abandoned} · 脚本错误 ${row.scriptErrors}</p>
     <p class="section-state">首屏读取异常访问数 · 网络 ${row.networkErrors ?? 0} · 超时 ${row.readTimeouts ?? 0} · HTTP ${row.httpErrors ?? 0} · 响应异常 ${row.responseErrors ?? 0}</p>
     <p class="section-state">随文档返回 ${row.prefilled ?? 0} · 内存命中 ${row.memory} · 持久缓存或快照命中 ${row.hits} · 缓存缺失 ${row.misses} · 网络重试 ${row.retried ?? 0} 次访问</p>
-    <table><thead><tr><th>计时项</th><th>样本</th><th>P50</th><th>P95</th></tr></thead><tbody>${values}</tbody></table>
-    </details>`
+    <table><thead><tr><th>指标</th><th>样本</th><th>本次 / P50</th><th>P95</th></tr></thead><tbody>${values}</tbody></table>
+  `
+}
+
+function renderPerformance() {
+  if (!perfData) return
+  const screen = selectBox('perf-width').value
+  const revision = selectBox('perf-revision').value
+  const metric = selectBox('perf-metric').value
+  const rows = perfData.rows.filter(row => row.source === perfSource && (!screen || row.viewport === screen)
+    && (!revision || row.revision === revision) && (metric === 'firstViewMs' || row.timings[metric]))
+    .sort((a,b) => (b.timings[metric]?.p95 ?? 0) - (a.timings[metric]?.p95 ?? 0))
+  const sum = key => rows.reduce((total,row) => total + row[key],0)
+  const samples = rows.reduce((total,row) => total + (row.timings[metric]?.count ?? 0),0)
+  const label = perfFields[metric]
+  $('perf-state').textContent = rows.length
+    ? '截至 ' + time(perfData.window.end) + ' · ' + sum('visits') + ' 次访问 · 成功 ' + sum('ready') + ' · 失败 ' + sum('errors') +
+      ' · 提前离开 ' + sum('abandoned') + ' · ' + label + ' ' + samples + ' 个样本'
+    : (perfSource === 'browser' ? '实际访问' : '验收探测') + '暂无符合筛选条件的' + label + '样本。'
+  const max = rows[0]?.timings[metric]?.p95 || 1
+  const list = $('perf-rows')
+  const active = new Set(Array.from(list.querySelectorAll('details[open]'), item => item.getAttribute('data-row')))
+  list.innerHTML = rows.map(row => {
+    const view = row.timings[metric]
+    const key = [row.page,row.source,row.revision,row.viewport].join('.')
+    const value = view?.count === 1 ? '<span>本次 <b>'+metricValue(view.p50,metric)+'</b></span><span>单次样本</span>'
+      : view ? '<span>P50 <b>'+metricValue(view.p50,metric)+'</b></span><span>P95 <b>'+metricValue(view.p95,metric)+'</b></span>'
+      : '<span>无成功样本</span><span>失败 '+row.errors+' 次</span>'
+    return `<details class="perf-row" data-row="${escape(key)}"${active.has(key) ? ' open' : ''}><summary>
+      <span>${escape(pageNames[row.page] || row.page)} <small>${escape(viewNames[row.viewport])} · ${view?.count ?? 0} 个样本${revision ? "" : " · " + escape(row.revision)}</small></span>
+      <span class="perf-bar" aria-hidden="true"><i style="width:${100 * (view?.p95 || 0) / max}%"></i></span>
+      ${value}
+    </summary></details>`
   }).join('')
+  // Most rows stay collapsed. Avoid constructing thousands of hidden table
+  // cells on navigation, filter changes or refresh.
+  list.querySelectorAll('details').forEach((panel,index) => {
+    const fill = () => {
+      if (panel.open && panel.childElementCount === 1) panel.insertAdjacentHTML('beforeend',perfDetails(rows[index]))
+    }
+    panel.addEventListener('toggle',fill)
+    if (panel.open) fill()
+  })
 }
 async function loadPerformance() {
-  if ($('perf-reload').disabled) return
-  $('perf-reload').disabled = true
+  if (button('perf-reload').disabled) return
+  button('perf-reload').disabled = true
   $('perf-state').textContent = '正在读取性能统计…'
   try {
     const first = !perfData
     perfData = await requestJson('/api/observability/web-performance')
-    const select = $('perf-revision')
+    const select = selectBox('perf-revision')
     const previous = select.value
     const revisions = [...new Set(perfData.rows.slice().sort((a,b) => Date.parse(b.latest) - Date.parse(a.latest)).map(row => row.revision))]
     select.replaceChildren(new Option('全部版本',''), ...revisions.map(value => new Option(value,value)))
@@ -217,7 +252,7 @@ async function loadPerformance() {
   } catch (error) {
     if (performanceOnly) globalThis.__a2bView?.finish('error')
     $('perf-state').textContent = '性能统计未更新，' + error.message
-  } finally { $('perf-reload').disabled = false }
+  } finally { button('perf-reload').disabled = false }
 }
 function selectSource(source) {
   perfSource = source
@@ -230,16 +265,17 @@ function selectSource(source) {
 perfPanel.addEventListener('toggle', () => { if (perfPanel.open && !perfData) void loadPerformance() })
 $('perf-browser').onclick = () => selectSource('browser')
 $('perf-probe').onclick = () => selectSource('probe')
-$('perf-width').onchange = renderPerformance
-$('perf-revision').onchange = renderPerformance
-$('perf-reload').onclick = loadPerformance
+selectBox('perf-width').onchange = renderPerformance
+selectBox('perf-metric').onchange = renderPerformance
+selectBox('perf-revision').onchange = renderPerformance
+button('perf-reload').onclick = loadPerformance
 if (location.hash === '#web-performance') perfPanel.open = true
 for (const link of [$('perf-direct'), $('directory-performance')]) link?.addEventListener('click', e => {
   // A fragment change alone would not load the independent view.
   if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && e.button === 0 && !location.search) {
     e.preventDefault()
     if (performanceOnly) {
-      $('page-directory')?.close()
+      /** @type {HTMLDialogElement} */ ($('page-directory'))?.close()
       perfPanel.open = true
       $('perf-browser').focus()
       return

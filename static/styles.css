@@ -1556,6 +1556,14 @@ body[data-page=observability] .slo-pending::before { position: absolute; top: 65
 .view-perf .perf-controls > * { min-width: 0; max-width: 100%; }
 .view-perf .perf-controls .select-field select { min-width: 0; }
 .view-perf .perf-controls .profile-tabs { margin: 0; }
+.view-perf .perf-row > summary > span:last-child { color: var(--muted); }
+.perf-row td { white-space: nowrap; }
+@media (max-width: 640px) {
+  .view-perf .perf-controls .perf-metric { flex: 1 1 100%; }
+  .view-perf .perf-controls .profile-tabs { width: 100%; }
+  .view-perf .perf-controls .profile-tab { flex: 1 1 50%; }
+  .perf-row th:first-child { overflow-wrap: anywhere; }
+}
 .perf-row > summary > span:first-child { overflow-wrap: anywhere; }
 @media (max-width: 850px) {
   body[data-page=observability] .slo-card { padding: 14px 16px 3px; min-height: 190px; }

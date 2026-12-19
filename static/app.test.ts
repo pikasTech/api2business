@@ -13,7 +13,7 @@ test("navigation exposes V2 as the only scheduling entry", async () => {
 });
 
 test("quota monitor reads usage and summary without downloading unused per-account cache", async () => {
-  const app = await read("./app.js");
+  const app = await read("./quota-monitor.js");
   const html = await read("./quota-monitor.html");
   expect(app).not.toContain("/api/upstreams/usage-cache");
   expect(app).toContain("requestJson('/api/upstreams/quota-monitor-usage?view=dashboard',");
@@ -73,7 +73,7 @@ test("shared navigation remains horizontally scrollable", async () => {
 });
 
 test("account display names preserve provider suffixes", async () => {
-  const source = await read("./app.js");
+  const source = await read("./upstream-values.js");
   const start = source.indexOf("export function displayAccountName(value, baseUrl = '')");
   const end = source.indexOf("\n}", start) + 2;
   const displayAccountName = new Function(`${source.slice(start, end).replace("export function", "function")}; return displayAccountName`)();

@@ -27,16 +27,17 @@ export const probeCostSql = `WITH ${observedRateEventsSql}, probe_keys AS (
   SELECT k.id FROM api_keys k LEFT JOIN users u ON u.id=k.user_id
   WHERE u.email='monitor-user@sub2api.platform-infra.local'
     OR LOWER(COALESCE(k.name,'')) LIKE 'api2business-probe-%'
+), probe_groups AS (
+  SELECT g.id FROM groups g WHERE LOWER(COALESCE(g.name,'')) LIKE 'api2business-probe-%'
 ), usage AS (
   SELECT u.account_id,u.group_id,u.created_at,u.actual_cost,u.rate_multiplier,
     COALESCE(u.input_tokens,0)::bigint AS input_tokens,
     COALESCE(u.output_tokens,0)::bigint AS output_tokens,
-    to_char((u.created_at AT TIME ZONE $4)::date,'YYYY-MM-DD') AS day,
+    (u.created_at AT TIME ZONE $4)::date AS day,
     COALESCE(NULLIF(TRIM(u.requested_model),''),NULLIF(TRIM(u.model),''),'unknown') AS model
-  FROM usage_logs u LEFT JOIN probe_keys p ON p.id=u.api_key_id
-  LEFT JOIN groups g ON g.id=u.group_id
+  FROM usage_logs u
   WHERE u.created_at >= $1::timestamptz AND u.created_at < $2::timestamptz
-    AND (p.id IS NOT NULL OR LOWER(COALESCE(g.name,'')) LIKE 'api2business-probe-%')
+    AND (u.api_key_id IN (SELECT id FROM probe_keys) OR u.group_id IN (SELECT id FROM probe_groups))
 ), rate_intervals AS MATERIALIZED (
   SELECT account_id,at,rate_cny,wallet_rate_cny,
     LEAD(at) OVER (PARTITION BY account_id ORDER BY at,rate_cny) AS next_at
@@ -48,7 +49,7 @@ export const probeCostSql = `WITH ${observedRateEventsSql}, probe_keys AS (
     AND rate.at<=u.created_at
     AND (rate.next_at IS NULL OR u.created_at<rate.next_at)
 ), probe_costs AS (
-  SELECT day,account_id,group_id,model,COUNT(*)::int AS records,
+  SELECT to_char(day,'YYYY-MM-DD') AS day,account_id,group_id,model,COUNT(*)::int AS records,
     SUM(input_tokens)::bigint AS input_tokens,SUM(output_tokens)::bigint AS output_tokens,
     COUNT(*) FILTER (WHERE actual_cost IS NOT NULL AND actual_cost>=0
       AND rate_multiplier IS NOT NULL AND rate_multiplier>0)::int AS rate_eligible_records,

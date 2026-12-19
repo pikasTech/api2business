@@ -53,10 +53,12 @@
       try {
         const observer = new PerformanceObserver(list => {
           const key = page === 'ranking' ? 'usage-total' : 'quality-score'
-          const entry = list.getEntries().find(e => e.identifier === key && e.renderTime > 0)
+          const entries = /** @type {Array<PerformanceEntry & {identifier:string,renderTime:number}>} */ (list.getEntries())
+          const entry = entries.find(e => e.identifier === key && e.renderTime > 0)
           if (entry) {
             globalThis.__a2bElementPaint = entry.renderTime
             observer.disconnect()
+            globalThis.__a2bView?.detail?.('cardPaint')
           }
         })
         observer.observe({type:'element', buffered:true})

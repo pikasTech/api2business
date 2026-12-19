@@ -134,6 +134,33 @@ test.skipIf(!process.env.TEST_OPERATIONS_POOL)("PostgreSQL preserves late vital 
       expect(visits.timings.inpMs).toEqual({count:1,p50:16,p95:16});
       expect(visits.timings.cls).toEqual({count:1,p50:0.018,p95:0.018});
       expect(rows.find(row=>row.viewport==="desktop").timings).toEqual({});
+      const report = { ...visit, id: crypto.randomUUID(), page: "observability" };
+      const extra = {...report, metrics:{...report.metrics,probeCostsMs:4300,probeQueryMaxMs:1210}};
+      await store.observeWeb(report);
+      await store.observeWeb({...extra,viewport:"compact"});
+      await store.observeWeb({...extra,cache:"live",metrics:{...extra.metrics,probeCostsMs:8000}});
+      await store.observeWeb(extra);
+      await store.observeWeb({...extra,metrics:{...extra.metrics,probeCostsMs:8500,firstViewMs:1}});
+      await store.observeWeb({...extra,metrics:{...extra.metrics,lcpMs:271,firstViewMs:2}});
+      const readReport = async () => (await store.webPerformance(start, new Date(Date.now()+2000).toISOString()) as any[])
+        .find(row => row.page===report.page && row.revision===visit.revision);
+      const event = await readReport();
+      expect(event.visits).toBe(1);
+      expect(event.timings.firstViewMs.p50).toBe(120);
+      expect(event.timings.probeCostsMs.p50).toBe(4300);
+      expect(event.timings.probeQueryMaxMs.p50).toBe(1210);
+      expect(event.timings.lcpMs.p50).toBe(271);
+      await store.observeWeb({...report, final:true, metrics:{...report.metrics,inpMs:26,lcpMs:287}});
+      await store.observeWeb({...extra,metrics:{...extra.metrics,summaryPaintMs:72}});
+      const outOfOrder={...report,id:crypto.randomUUID()};
+      await store.observeWeb({...outOfOrder,final:true});
+      await store.observeWeb({...extra,id:outOfOrder.id});
+      const completed = await readReport();
+      expect(completed.visits).toBe(2);
+      expect(completed.timings.probeCostsMs.count).toBe(1);
+      expect(completed.timings.inpMs.p50).toBe(26);
+      expect(completed.timings.lcpMs.p50).toBe(287);
+      expect(completed.timings.summaryPaintMs).toBeUndefined();
       await store.observeInstance("web-test",start,0,1,[]);
     } finally { await store.close(); }
   }

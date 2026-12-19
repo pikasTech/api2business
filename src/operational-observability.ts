@@ -1,3 +1,4 @@
+import { DateTime } from "luxon";
 import { monitorEventLoopDelay } from "node:perf_hooks";
 import type { WebSample } from "./web-performance";
 import type { AppConfig } from "./config";
@@ -316,20 +317,36 @@ export class OperationalObservability {
     }
   }
   private async collectProbeCosts(days: number, until: number, asOf: string) {
-    const queryStart = new Date(until - (days + 9) * 86_400_000).toISOString();
+    const evidenceStart = new Date(until - (days + 9) * 86_400_000).toISOString();
     // Keep the seven complete days and their rate lookback identical for every
     // display length. Older display rows must not change carried recent rates.
     const recentEvidenceStart = new Date(until - (8 + 9) * 86_400_000).toISOString();
     const recentRates = await this.store.observedCostRates(recentEvidenceStart, asOf);
-    const olderRates = days > 17 ? await this.store.observedCostRates(queryStart, recentEvidenceStart) : [];
+    const olderRates = days > 17 ? await this.store.observedCostRates(evidenceStart, recentEvidenceStart) : [];
     const rates = [...olderRates,...recentRates];
-    const query = await this.reads.query<Row>({ key:`observability.probe-costs:${days}:${asOf}`,
-      kind:"observability.probe-costs",sql:probeCostSql,
-      parameters:[queryStart,asOf,JSON.stringify(rates.map((rate:Row)=>({...rate,at:iso(rate.at)}))),this.config.monitor.timezone],
-      priority:"manual",cacheMode:"bypass-cache" });
-    const payload = probeCostReport(row(query.rows[0]?.facts),await this.store.getUpstreamUsageCache([]),this.config,{
-      days,asOf,timezone:this.config.monitor.timezone,
+    const timezone = this.config.monitor.timezone;
+    const rateJson = JSON.stringify(rates.map((rate:Row)=>({...rate,at:iso(rate.at)})));
+    // A rate lookback is not a usage window. Keep all price evidence but only
+    // group the displayed days and seven complete baseline days. Midnight
+    // belongs to the following day, so the last included event is just before it.
+    const since = DateTime.fromMillis(until - 1, {zone:timezone})
+      .minus({days:Math.max(7,days-1)}).startOf("day").toUTC().toISO();
+    if (!since) throw Error("invalid probe cost timezone");
+    const read = (start:string) => this.reads.query<Row>({
+      key:`observability.probe-costs:${days}:${asOf}:${start}`,
+      kind:"observability.probe-costs",sql:probeCostSql,parameters:[start,asOf,rateJson,timezone],
+      priority:"manual",cacheMode:"bypass-cache",
     });
+    let query = await read(since);
+    const balances = await this.store.getUpstreamUsageCache([]);
+    const summarize = () => probeCostReport(row(query.rows[0]?.facts),balances,this.config,{days,asOf,timezone});
+    let payload = summarize();
+    // With no recent finished day containing a probe there may be an older
+    // budget evaluation. Recover that evidence instead of returning an empty day.
+    if (!payload.budget.evaluationDay && query.rows[0]?.facts?.days?.length && since>evidenceStart) {
+      query = await read(evidenceStart);
+      payload = summarize();
+    }
     const sources = { queryStartedAt:query.queryStartedAt,queryCompletedAt:query.queryCompletedAt,
       queueDurationMs:query.queueDurationMs,queryDurationMs:query.queryDurationMs };
     return { ...payload, sources };

@@ -1,4 +1,4 @@
-const collator = new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base' })
+let collator
 function missing(value) {
   return value === null || value === undefined || value === '' || (typeof value === 'number' && !Number.isFinite(value))
 }
@@ -11,10 +11,11 @@ export function compareTableValues(left, right) {
     const rightNumber = Number(right)
     if (Number.isFinite(leftNumber) && Number.isFinite(rightNumber)) return leftNumber - rightNumber
   }
+  collator ??= new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base' })
   return collator.compare(String(left), String(right))
 }
 
-export function sortTableRows(rows, sort, read, tieBreak = () => 0) {
+export function sortTableRows(rows, sort, read, tieBreak = (_left, _right) => 0) {
   const direction = sort?.direction === 'asc' ? 1 : -1
   return rows.map(row => ({row, value: read(row, sort?.key)})).sort((
     {row:left, value:leftValue}, {row:right, value:rightValue},

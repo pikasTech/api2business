@@ -30,7 +30,13 @@ export function watchFirstView(page) {
     observer.observe({ type: 'longtask', buffered: true })
   }
   elementObserver = globalThis.__a2bElementObserver
-  const metricsFor = (metric, key) => { metrics[key] = metric.value }
+  const metricsFor = (metric, key) => {
+    const firstLateVital = (key === 'lcpMs' || key === 'inpMs') && firstSent && metrics[key] == null
+    metrics[key] = metric.value
+    // First display can precede the buffered vital observers. Send one update
+    // if needed, even when a browser terminates without a pagehide event.
+    if (firstLateVital && !ended) queueMicrotask(safe(() => publish(false, true)))
+  }
   // The vital observers use buffered entries. Keep their code out of the
   // critical bundle and register before the user backgrounds the document.
   const collectVitals = () => import('web-vitals').then(({ onLCP, onCLS, onINP, onFCP }) => {
@@ -51,7 +57,27 @@ export function watchFirstView(page) {
         if (key) metrics[key] = duration
       }
       metrics.documentMs = nav.responseEnd
+      metrics.documentTransferBytes = nav.transferSize
+      metrics.documentDecodedBytes = nav.decodedBodySize
       if (nav.requestStart > 0) metrics.ttfbMs = nav.responseStart - nav.requestStart
+    }
+    // Count only completed, same-site production JS files needed by this
+    // page. Deduplicate links also consumed by module imports and exclude
+    // the deferred metrics library. Never serialize resource names.
+    const scripts = new Map()
+    for (const entry of performance.getEntriesByType('resource')) {
+      if (!(entry.responseEnd > 0) || entry.responseEnd > metrics.moduleMs) continue
+      const url = new URL(entry.name, location.href)
+      if (url.origin !== location.origin || !/^\/assets\/[\w-]+\.js$/u.test(url.pathname)) continue
+      if (!scripts.has(url.pathname)) scripts.set(url.pathname, entry)
+    }
+    if (scripts.size) {
+      const assets = [...scripts.values()]
+      metrics.scriptCount = scripts.size
+      metrics.scriptTransferBytes = assets.reduce((n, item) => n + item.transferSize, 0)
+      metrics.scriptDecodedBytes = assets.reduce((n, item) => n + item.decodedBodySize, 0)
+      metrics.lastScriptEndMs = Math.max(...assets.map(item => item.responseEnd))
+      metrics.moduleStartWaitMs = metrics.moduleMs - metrics.lastScriptEndMs
     }
     if (globalThis.__a2bReadRetries) metrics.readRetries = globalThis.__a2bReadRetries
     const cards = performance.getEntriesByName('a2b:summary-dom', 'mark')[0]
@@ -90,14 +116,20 @@ export function watchFirstView(page) {
     servicePhases(read)
   }
 
-  function servicePhases(read) {
-    for (const [phase, key] of Object.entries({ proxy_send: 'proxySendMs', to_handler: 'toHandlerMs',
+  function servicePhases(read, probe = false) {
+    const phases = probe ? {
+      app: 'probeServerMs', ops_max: 'probeOperationsMaxMs',
+      broker_query_max: 'probeQueryMaxMs', broker_queue_max: 'probeQueueMaxMs',
+    } : { proxy_send: 'proxySendMs', to_handler: 'toHandlerMs',
       loop_max: 'loopMaxMs', proxy: 'proxyMs', app: 'serverMs', cache_read: 'cacheReadMs',
       cache_write: 'cacheWriteMs', compute: 'computeMs', ops_max: 'operationsMaxMs',
-      broker_query_max: 'queryMaxMs', broker_queue_max: 'queueMaxMs' })) {
-      const match = read.timing.split(',').map(p => p.trim()).find(p => p.startsWith(phase + ';dur='))
+      broker_query_max: 'queryMaxMs', broker_queue_max: 'queueMaxMs' }
+    const parts = read.timing.split(',').map(p => p.trim())
+    for (const [phase, key] of Object.entries(phases)) {
+      const match = parts.find(p => p.startsWith(phase + ';dur='))
       if (match) metrics[key] = Number(match.split('=')[1])
     }
+    if (probe) return
     if (metrics.proxyMs != null && metrics.serverMs != null) {
       metrics.proxyWaitMs = Math.max(0, metrics.proxyMs - metrics.serverMs)
       if (metrics.toHandlerMs != null) metrics.returnWaitMs = Math.max(0, metrics.proxyWaitMs - metrics.toHandlerMs)
@@ -107,8 +139,8 @@ export function watchFirstView(page) {
     }
   }
 
-  function publish(final) {
-    if (hidden || ended || !canReport || (!final && firstSent)) return
+  function publish(final, supplement = false) {
+    if (hidden || ended || !canReport || (!final && firstSent && !supplement)) return
     if (!outcome && !final) return
     if (!firstSent) timings()
     if (elementObserver) {
@@ -150,13 +182,19 @@ export function watchFirstView(page) {
   return {
     finish,
     detail: safe((key, error = false) => {
-      if (key !== 'probeCosts' || ended || metrics.probeCostsMs != null || metrics.probeErrorMs != null) return
+      if (ended) return
+      if (key === 'cardPaint') {
+        if (elementObserver && firstSent && metrics.summaryPaintMs == null && globalThis.__a2bElementPaint > 0) publish(false, true)
+        return
+      }
+      if (page !== 'observability' || key !== 'probeCosts' || metrics.probeCostsMs != null || metrics.probeErrorMs != null) return
       metrics[error ? 'probeErrorMs' : 'probeCostsMs'] = performance.now()
       mark(error ? 'probe-error' : 'probe-costs')
+      if (firstSent) publish(false, true)
     }),
     login: safe(() => { canReport = true; publish(true) }),
-    failure: safe((response, error, aborted) => {
-      if (framePending || outcome) return
+    failure: safe((response, error, aborted, url) => {
+      if (framePending || outcome || (page === 'observability' && url?.startsWith('/api/observability/probe-costs?'))) return
       // Only a fixed failure family leaves this document. The original error
       // (possibly containing private data) remains local to the page.
       const key = aborted || error?.name === 'AbortError' || error?.name === 'TimeoutError' ? 'readTimeouts'
@@ -165,9 +203,16 @@ export function watchFirstView(page) {
       metrics[key] = (metrics[key] ?? 0) + 1
     }),
     read: safe((url, response, data) => {
-      if (framePending || outcome) return
+      if (ended || ((framePending || outcome) && page !== 'observability')) return
       const href = new URL(url, location.href)
       if (href.origin !== location.origin || !href.pathname.startsWith('/api/')) return
+      if (page === 'observability' && href.pathname === '/api/observability/probe-costs') {
+        if (metrics.probeCostsMs == null && metrics.probeErrorMs == null) {
+          servicePhases({ timing: response.headers.get('server-timing') ?? '' }, true)
+        }
+        return
+      }
+      if (framePending || outcome) return
       const hit = response.headers.get('x-api2business-cache')
       const layer = response.headers.get('x-api2business-cache-layer')
       const cache = hit === 'hit' ? layer || 'hit' : hit || data?.cache?.state || 'live'
