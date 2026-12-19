@@ -5,6 +5,8 @@
   [上游与调度](../../skills/api2business/references/upstream-scheduling.md)。
 - 页面金额、API 美元与人民币估值的区别统一见
   [金额与币种展示规格](monetary-units.md)。
+- 管理列表横向滚动时保留账号和编辑入口，长分组名可单独展开。
+  分组 ID 和名称独立去重，不按顺序配对。点击分组和网址都不触发编辑。
 - 运行事实使用完整 authority tuple：
   - owning YAML 负责平台、分组、功能开关、周期和模板文件；
   - V2 作用域负责账号范围、评分、优先级、探活和深链；

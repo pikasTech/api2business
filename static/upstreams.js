@@ -28,7 +28,6 @@ async function upstreamsPage() {
     $('#upstream-state').dataset.state = state
   }
   let lastUpstreamRows = []
-  let lastUpstreamData = null
   const upstreamUsageById = new Map()
   let createOperationId = null
   let editView = null
@@ -162,10 +161,41 @@ async function upstreamsPage() {
   }
   const initialSummary = loadQuotaSummary()
   const initialOptions = loadOptions()
+  function usageCells(row, usageResult) {
+    const usage = usageResult?.usage ?? {}
+    const balance = upstreamBalancePresentation(usageResult)
+    const multiplier = upstreamMultiplierPresentation(usageResult, row.rateCnyPerApiUsd)
+    const manualRate = row.rateCnyPerApiUsd == null ? '—' : `¥${number(row.rateCnyPerApiUsd, 6)}`
+    const detectedRate = multiplier.primary === '未知' ? '探测 —' : `探测 ${multiplier.primary}`
+    return {
+      rate: `<td class="upstream-rate upstream-cost-cell" data-mismatch="${multiplier.mismatch}"><strong>${manualRate}</strong><small>${escapeHtml(detectedRate)}</small><small>${escapeHtml(multiplier.comparison)}</small></td>`,
+      balance: `<td class="upstream-balance" data-ok="${usageResult?.ok === true}" data-known="${balance.known}"><strong>${escapeHtml(balance.primary)}</strong><small>${escapeHtml(balance.secondary)}</small><small>${usageResult?.queriedAt ? time(usageResult.queriedAt) : '—'}</small></td>`,
+      tokens: `<td class="upstream-tokens">${usage.totalTokens == null ? '—' : compact(usage.totalTokens)}<small class="upstream-muted">${usage.requestCount == null ? '—' : `${number(usage.requestCount)} 次`}</small></td>`,
+      amount: `<td class="upstream-amount">${usage.actualCostUsd == null ? usage.costUsd == null ? '—' : usd(usage.costUsd) : usd(usage.actualCostUsd)}</td>`,
+    }
+  }
+  // The balance request can finish after the operator has focused a link
+  // or expanded a group. Keep the row and its interactive children intact.
+  function updateUsage(results) {
+    const changed = new Set()
+    for (const result of results ?? []) {
+      const id = Number(result.accountId)
+      if (Date.parse(upstreamUsageById.get(id)?.queriedAt) > Date.parse(result.queriedAt)) continue
+      upstreamUsageById.set(id, result)
+      changed.add(id)
+    }
+    if (!changed.size) return
+    const accounts = new Map(lastUpstreamRows.map(row => [Number(row.id), row]))
+    for (const el of $('#upstream-body').querySelectorAll('.upstream-row')) {
+      const id = Number(el.dataset.id)
+      if (!changed.has(id) || !accounts.has(id)) continue
+      const cells = usageCells(accounts.get(id), upstreamUsageById.get(id))
+      for (const [field, html] of Object.entries(cells)) el.querySelector('.upstream-' + field).outerHTML = html
+    }
+  }
   const render = (data) => {
     const rows = Array.isArray(data.accounts) ? data.accounts : []
     lastUpstreamRows = rows
-    lastUpstreamData = data
     $('#upstream-total').textContent = number(data.total)
     $('#upstream-available').textContent = `${number(data.availableTotal)} / ${number(data.total)}`
     $('#upstream-recharged').textContent = cny(data.rechargeTotalCny)
@@ -173,22 +203,22 @@ async function upstreamsPage() {
     $('#upstream-query-state').textContent = data.search ? `筛选：${data.search} · 当前页 ${number(rows.length)} 条` : `当前页 ${number(rows.length)} 条 · 点击行编辑`
     $('#upstream-body').innerHTML = rows.length ? rows.map((row) => {
       const status = upstreamStatus(row)
-      const usageResult = upstreamUsageById.get(Number(row.id))
-      const usage = usageResult?.usage ?? {}
-      const balance = upstreamBalancePresentation(usageResult)
-      const multiplier = upstreamMultiplierPresentation(usageResult, row.rateCnyPerApiUsd)
+      const cells = usageCells(row, upstreamUsageById.get(Number(row.id)))
       const displayName = displayAccountName(row.name, row.baseUrl)
-      const manualRate = row.rateCnyPerApiUsd == null ? '—' : `¥${number(row.rateCnyPerApiUsd, 6)}`
-      const detectedRate = multiplier.primary === '未知' ? '探测 —' : `探测 ${multiplier.primary}`
-      return `<tr class="upstream-row" data-id="${escapeHtml(row.id)}" tabindex="0" role="button" aria-label="编辑 ${escapeHtml(displayName)}">
-        <td class="upstream-id-cell"><b><a class="upstream-url-link" href="${escapeHtml(row.baseUrl)}" target="_blank" rel="noreferrer">${escapeHtml(displayName)}</a></b><small>#${escapeHtml(row.id)} · ${escapeHtml(row.baseUrl)}</small></td>
+      const label = escapeHtml(displayName)
+      const base = escapeHtml(row.baseUrl)
+      return `<tr class="upstream-row" data-id="${escapeHtml(row.id)}">
+        <td class="upstream-id-cell">
+          <a class="upstream-url-link" href="${base}" title="${label}" target="_blank" rel="noreferrer">${escapeHtml(displayName.replace(/^https?:\/\//iu, ''))}</a>
+          <button type="button" class="upstream-row-edit" aria-haspopup="dialog" aria-label="编辑 ${label}" title="${base}">#${escapeHtml(row.id)} · 编辑</button>
+        </td>
         <td class="upstream-muted">${escapeHtml(row.keyPrefix ?? '—')}</td>
         <td>${escapeHtml(row.suffix ?? '—')}</td>
-        <td class="upstream-rate upstream-cost-cell" data-mismatch="${multiplier.mismatch}"><strong>${manualRate}</strong><small>${escapeHtml(detectedRate)}</small><small>${escapeHtml(multiplier.comparison)}</small></td>
+        ${cells.rate}
         <td><span class="upstream-status ${status.className}">${status.label}</span><small class="upstream-muted">${escapeHtml(row.status || '—')}</small></td>
-        <td class="upstream-balance" data-ok="${usageResult?.ok === true}" data-known="${balance.known}"><strong>${escapeHtml(balance.primary)}</strong><small>${escapeHtml(balance.secondary)}</small><small>${usageResult?.queriedAt ? time(usageResult.queriedAt) : '—'}</small></td>
-        <td>${usage.totalTokens == null ? '—' : compact(usage.totalTokens)}<small class="upstream-muted">${usage.requestCount == null ? '—' : `${number(usage.requestCount)} 次`}</small></td>
-        <td>${usage.actualCostUsd == null ? usage.costUsd == null ? '—' : usd(usage.costUsd) : usd(usage.actualCostUsd)}</td>
+        ${cells.balance}
+        ${cells.tokens}
+        ${cells.amount}
         <td><div class="upstream-groups">${upstreamGroupMarkup(row)}</div><small class="upstream-muted">Proxy #${escapeHtml(row.proxyId ?? '—')}</small></td>
         <td>${cny(row.rechargeCny)}<small class="upstream-muted">${number(row.rechargeCount)} 笔</small></td>
         <td class="upstream-muted">${time(row.updatedAt ?? row.createdAt)}</td>
@@ -214,8 +244,7 @@ async function upstreamsPage() {
         try {
           const cachedUsage = await requestJson(`/api/upstreams/usage-cache?accountIds=${ids.join(',')}`)
           if (generation !== listGeneration) return
-          for (const result of cachedUsage.results ?? []) upstreamUsageById.set(Number(result.accountId), result)
-          render(data)
+          updateUsage(cachedUsage.results)
         } catch (error) {
           if (generation !== listGeneration) return
           setState('余额未更新', 'stale')
@@ -266,8 +295,7 @@ async function upstreamsPage() {
           $('#upstream-usage-state').textContent = state === 'completed' ? '刷新完成，正在更新结果…' : `刷新${state}`
         }
       })
-      for (const item of result.results ?? []) upstreamUsageById.set(Number(item.accountId), item)
-      if (lastUpstreamData) render(lastUpstreamData)
+      updateUsage(result.results)
       $('#upstream-usage-state').textContent = `全量 ${number(result.succeeded)} 成功 · ${number(result.failed)} 失败 · ${number(result.databaseQueries)} 次排队 DB 查询`
       await loadQuotaSummary()
     } catch (error) {
@@ -286,8 +314,7 @@ async function upstreamsPage() {
     $('#upstream-edit-usage-result').innerHTML = '<p class="empty">正在查询…</p>'
     try {
       const result = await queryUsage([Number(requestedAccount.id)])
-      for (const item of result.results ?? []) upstreamUsageById.set(Number(item.accountId), item)
-      if (lastUpstreamData) render(lastUpstreamData)
+      updateUsage(result.results)
       if (activeUpstream !== requestedAccount) return
       $('#upstream-edit-usage-result').innerHTML = result.results?.length ? upstreamUsageMarkup(result.results[0], activeUpstream.rateCnyPerApiUsd) : '<p class="empty">未找到可查询账号</p>'
     } catch (error) {
@@ -325,18 +352,12 @@ async function upstreamsPage() {
   $('#upstream-prev').addEventListener('click', async () => { upstreamPage -= 1; await load() })
   $('#upstream-next').addEventListener('click', async () => { upstreamPage += 1; await load() })
   $('#upstream-body').addEventListener('click', (event) => {
-    if (event.target.closest('a')) return
+    if (event.target.closest('a, details')) return
     const row = event.target.closest('.upstream-row')
     if (!row) return
     const id = Number(row.dataset.id)
     const dataRow = lastUpstreamRows.find((item) => Number(item.id) === id)
     if (dataRow) openEdit(dataRow)
-  })
-  $('#upstream-body').addEventListener('keydown', (event) => {
-    if (event.target.closest('a')) return
-    if (event.key !== 'Enter' && event.key !== ' ') return
-    event.preventDefault()
-    event.target.click()
   })
   $('#upstream-create').addEventListener('click', async () => {
     await initialOptions

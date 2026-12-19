@@ -185,13 +185,7 @@ $('ob-account').addEventListener('input',()=>{page=1;wallets()})
 selectBox('ob-filter').addEventListener('change',()=>{page=1;wallets()})
 button('ob-prev').addEventListener('click',()=>{page--;wallets()})
 button('ob-next').addEventListener('click',()=>{page++;wallets()})
-if (performanceOnly) {
-  document.title = '网页首屏性能 | Api2Business'
-  document.querySelector('main h1').textContent = '网页首屏性能'
-  document.querySelector('main .eyebrow').textContent = 'WEB PERFORMANCE'
-  $('observability-state').textContent = '近 24 小时 · 按页面和构建版本统计'
-  button('ob-refresh').textContent = '查看巡检报告'
-} else void load()
+if (!performanceOnly) void load()
 
 // This panel is live and independent of the frozen business report.
 const perfPanel = /** @type {HTMLDetailsElement} */ ($('web-performance'))
@@ -227,8 +221,9 @@ const perfFields = {
   loopMaxMs: '应用近期最大事件循环延迟', proxyMs: '代理至应用往返', proxyWaitMs: '代理往返扣除应用处理', serverMs: '服务端处理', cacheReadMs: '读缓存', cacheWriteMs: '写缓存', computeMs: '刷新计算',
   operationsMaxMs: '经营库最长读取', queueMaxMs: '用量排队最长等待', queryMaxMs: '用量最长查询', afterApiMs: '接收后至可见',
   blockingMs: '主线程阻塞', errorMs: '错误显示', firstScriptErrorMs: '首次脚本错误', shiftStartMs: '首次布局偏移',
+  styleReadyMs: '完整样式可用', largeShiftMs: 'CLS 首次超过 0.1 · 主要偏移时刻', largeShiftValue: '该次偏移分值',
 }
-const metricValue = (value, key) => value == null ? '—' : key === 'cls' ? number(value,3)
+const metricValue = (value, key) => value == null ? '—' : (key === 'cls' || key === 'largeShiftValue') ? number(value,3)
     : (key === 'scriptCount' || key === 'scriptDuplicateTransfers') ? number(value, 1)
     : key?.endsWith('Bytes') ? number(value / 1024, 1) + ' KiB'
     : value < 1000 ? number(value, 0) + ' ms' : number(value/1000,2) + ' 秒'
@@ -243,9 +238,10 @@ function timingTable(timings, heading) {
 function perfDetails(row) {
   const success = { ...row.timings }
   delete success.errorMs
-  const shifts = [['shiftHeader','导航'],['shiftCards','指标卡'],['shiftChart','图表'],['shiftTable','表格'],
-    ['shiftForm','表单'],['shiftOther','其他']].filter(([key]) => success[key]?.count)
-    .map(([key,title]) => title+' '+success[key].count).join(' · ')
+  const regions = prefix => [['Header','页头'],['Cards','指标卡'],['Chart','图表'],['Table','表格'],
+    ['Form','表单'],['Other','其他']].filter(([key]) => success[prefix + key]?.count)
+    .map(([key,title]) => title+' '+success[prefix + key].count).join(' · ')
+  const shifts = regions('shift'), large = regions('largeShift')
   return `
     <p class="section-state">版本 ${escape(row.revision)} · ${time(row.latest)} · 成功 ${row.ready} · 失败 ${row.errors} · 提前离开 ${row.abandoned} · 脚本错误 ${row.scriptErrors}</p>
     <p class="section-state">首屏读取异常访问数 · 网络 ${row.networkErrors ?? 0} · 超时 ${row.readTimeouts ?? 0} · HTTP ${row.httpErrors ?? 0} · 响应异常 ${row.responseErrors ?? 0}</p>
@@ -253,6 +249,7 @@ function perfDetails(row) {
     <p class="section-state">入口脚本重试 ${row.assetRetries ?? 0} · 成功恢复 ${row.assetsRecovered ?? 0} · 样式重试 ${row.styleRetries ?? 0} · 样式失败 ${row.styleErrors ?? 0}${row.page === 'upstream-scheduling-v2' ? ' · 沿用上次快照 ' + (row.previousSnapshots ?? 0) : row.page === 'ranking' ? ' · 沿用当日汇总 ' + (row.alternateDaily ?? 0) : ''}</p>
     <p class="section-state">脚本运行失败 ${row.runtimeErrors ?? 0} · 异步异常 ${row.rejections ?? 0} · 脚本下载失败 ${row.assetErrors ?? 0} · 尺寸观察警告 ${row.resizeWarnings ?? 0} · 指标库加载失败 ${row.vitalsErrors ?? 0} · 遥测重试 ${row.beaconRetries ?? 0}</p>
     ${shifts ? '<p class="section-state">首次偏移涉及的区域 · '+shifts+'</p>' : ''}
+    ${large ? '<p class="section-state">CLS 首次超过 0.1 时，主要受影响区域 · '+large+'</p>' : ''}
     ${timingTable(success,'首屏成功')}
     ${timingTable(row.failureTimings,'首屏失败')}
     ${timingTable(row.exitTimings,'提前离开')}
@@ -341,7 +338,10 @@ selectBox('perf-page').onchange = renderPerformance
 selectBox('perf-metric').onchange = renderPerformance
 selectBox('perf-revision').onchange = renderPerformance
 button('perf-reload').onclick = loadPerformance
-if (location.hash === '#web-performance') perfPanel.open = true
+if (location.hash === '#web-performance') {
+  if (perfPanel.open) void loadPerformance()
+  else perfPanel.open = true
+}
 for (const link of [$('perf-direct'), $('directory-performance')]) link?.addEventListener('click', e => {
   // A fragment change alone would not load the independent view.
   if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && e.button === 0 && !location.search) {

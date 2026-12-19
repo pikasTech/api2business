@@ -83,3 +83,16 @@ test("an interrupted full stylesheet can retry only its static asset, with forms
   expect(input.value).toBe("draft");
   expect(calls).toEqual([]);
 });
+
+test("stylesheet availability ignores arbitrary links and records the first local load only", () => {
+  const {events,context} = scene();
+  const link = (href:string) => events.load!({target:{tagName:"LINK",getAttribute:()=>href}});
+  link("/assets/not-ours.css?email=private");
+  link("https://remote.test/private.css");
+  link("/assets/node.js");
+  expect(context.__a2bAssets.styleReadyMs).toBeUndefined();
+  link("/assets/page-Nr_123.css?retry=1");
+  context.performance.now = () => 1100;
+  link("/assets/page-Nr_123.css");
+  expect(context.__a2bAssets.styleReadyMs).toBe(15);
+});

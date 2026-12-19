@@ -615,8 +615,8 @@ export class OperationsStore {
   }
 
   async observeWeb(sample: WebSample) {
-    // Out-of-order delivery still counts once. A late detail can only fill
-    // missing values. A final beacon wins, even if it is received first.
+    // A detail fills gaps. CLS is monotonic during this visit and can cross
+    // the good threshold long after the first packet. A final beacon wins.
     await this.persistQuery(() => this.sql`
       INSERT INTO api2business_web_observations AS previous
         (sample_id,page,viewport,source,revision,outcome,cache,final,metrics)
@@ -624,13 +624,16 @@ export class OperationsStore {
         ${sample.outcome},${sample.cache},${sample.final},${JSON.stringify(sample.metrics)}::text::jsonb)
       ON CONFLICT(sample_id) DO UPDATE SET
         metrics=CASE WHEN EXCLUDED.final THEN previous.metrics || EXCLUDED.metrics
+          WHEN EXCLUDED.metrics->'cls' > previous.metrics->'cls'
+            THEN EXCLUDED.metrics || previous.metrics || jsonb_build_object('cls', EXCLUDED.metrics->'cls')
           ELSE EXCLUDED.metrics || previous.metrics END,
         final=EXCLUDED.final
       -- A document may remain open for hours. Accept any new approved
       -- metric immediately, even if LCP has already arrived or pagehide
-      -- never does. Existing keys can only be overwritten by the final beacon.
+      -- never does. Out-of-order details cannot lower the observed CLS.
       WHERE NOT previous.final
-        AND (EXCLUDED.final OR (EXCLUDED.metrics || previous.metrics) IS DISTINCT FROM previous.metrics)
+        AND (EXCLUDED.final OR EXCLUDED.metrics->'cls' > previous.metrics->'cls'
+          OR (EXCLUDED.metrics || previous.metrics) IS DISTINCT FROM previous.metrics)
         AND previous.cache=EXCLUDED.cache
         AND previous.page=EXCLUDED.page AND previous.source=EXCLUDED.source
         AND previous.revision=EXCLUDED.revision AND previous.viewport=EXCLUDED.viewport

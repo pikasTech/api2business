@@ -19,7 +19,7 @@ function renderMargin($, e, error) {
   $('#profit-note').textContent = note.filter(Boolean).join(' ')
 }
 
-export function renderRankingSummary($, ranking, preparing = false) {
+export function renderRankingSummary($, ranking, preparing = false, includeTrend = true) {
   renderMargin($, ranking.economics, ranking.costError)
   $('#ranking-range').textContent = ranking.startDate === ranking.endDate ? ranking.startDate : `${ranking.startDate} 至 ${ranking.endDate}`
   if (Number.isFinite(ranking.activeUsers) && globalThis.document?.body && !document.body.dataset.firstView) {
@@ -31,8 +31,14 @@ export function renderRankingSummary($, ranking, preparing = false) {
   $('#ranking-recharge').textContent = cny(ranking.totals.rechargeCny)
   $('#ranking-requests').textContent = compact(ranking.totals.requests)
   $('#ranking-tokens').textContent = compact(ranking.totals.tokens)
-  $('#ranking-state').textContent = `${ranking.queryCompletedAt ? `更新 ${time(ranking.queryCompletedAt)}` : '已更新'} · DB 查询 ${number(ranking.databaseQueries ?? 0)} 次`
-  if (preparing) $('#ranking-state').textContent += ' · 正在准备曲线'
+  const status = preparing ? '正在准备曲线' : `DB 查询 ${number(ranking.databaseQueries ?? 0)} 次`
+  $('#ranking-state').textContent = `${ranking.queryCompletedAt ? `更新 ${time(ranking.queryCompletedAt)}` : '已更新'} · ${status}`
+  const trend = ranking.trend
+  // Only label the selected period. A provisional daily summary can come
+  // from a different cached window while the requested chart is pending.
+  if (includeTrend && trend?.startDate && trend.endDate) {
+    $('#ranking-trend-state').textContent = `最近 ${trend.days} 天 · ${trend.startDate} 至 ${trend.endDate} · ${trend.timezone} · 今日尚未结束 · 自用不计入收入和毛利 · 列表${ranking.excludeInternal ? '已排除内部测试账号' : '包含内部测试账号'}`
+  }
   markRankingSummary()
 }
 

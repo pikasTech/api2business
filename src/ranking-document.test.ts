@@ -14,7 +14,7 @@ function payload(date = today, days = 7) {
     economics:{records:30,missingRecords:1,revenueCny:25,profitCny:22,margin:.88,costCny:3},
     startDate:date, endDate:date, excludeInternal:true, costError:injection,
     rows:[{displayName:injection}], queryCompletedAt:new Date().toISOString(),
-    trend:{timezone:zone,days,endDate:date,points:Array.from({length:days},()=>({selfCostCny:0,profitCny:1}))},
+    trend:{timezone:zone,days,startDate:"2026-11-20",endDate:date,points:Array.from({length:days},()=>({selfCostCny:0,profitCny:1}))},
   }};
 }
 
@@ -41,6 +41,8 @@ test("summary is scoped to an authorized session and an exact, current cache hit
   expect(a?.html).toContain('id="ranking-active-users" elementtiming="usage-total">19</strong>');
   expect(a?.html).toContain('id="profit-value" class="profit-positive">¥22.00</strong>');
   expect(a?.html).toContain('data-filled="1"');
+  expect(a?.html).toContain('最近 30 天 · 2026-11-20 至 ' + today);
+  expect(a?.html).toContain('正在准备曲线');
   expect(a?.html).not.toContain("sid=valid");
   expect(a?.html).not.toContain(injection);
   const seed = a?.html?.match(/id="page-initial">([^<]+)<\/script>/u)?.[1];

@@ -214,7 +214,6 @@ function renderRankingTrend(ranking) {
   const index = points.findIndex(point => point.date === selectedDate)
   if (index < 0) selectedDate = null
   show(index < 0 ? last : index, false)
-  $('#ranking-trend-state').textContent = `最近 ${trend.days} 天 · ${trend.startDate} 至 ${trend.endDate} · ${trend.timezone} · 今日尚未结束 · 自用不计入收入和毛利 · 列表${ranking.excludeInternal ? '已排除内部测试账号' : '包含内部测试账号'}`
 }
 
 function syncRankingFilters() {
@@ -328,7 +327,7 @@ async function previewRankingDay(days, exclude, generation) {
     if (generation !== rankingRequest || !rankingLoading || rankingSnapshot || globalThis.__a2bSummaryPending ||
         !validRanking(data,alternate) || rank.excludeInternal !== exclude || rank.costError || !rank.totals ||
         rank.endDate !== rank.trend.endDate || rank.endDate !== rankingToday(rank.trend)) return
-    renderRankingSummary($, rank, true)
+    renderRankingSummary($, rank, true, false)
     $('#ranking-trend-state').textContent = `已显示当日汇总 · 正在计算最近 ${days} 天曲线…`
     globalThis.__a2bView?.detail?.('alternateDaily')
   } catch (error) {

@@ -4,6 +4,8 @@ const pages = ["upstream-scheduling-v2", "quota-monitor", "observability", "rank
   "operations", "web-performance", "oauth-cost", "bugteam-cost", "account-import", "upstreams", "login"];
 const metrics = ["runtimeErrors", "rejections", "resizeWarnings", "assetErrors", "vitalsErrors", "beaconRetries",
   "firstScriptErrorMs", "shiftStartMs","shiftTable","shiftCards","shiftHeader","shiftChart","shiftForm","shiftOther",
+  "styleReadyMs", "largeShiftMs", "largeShiftValue", "largeShiftHeader", "largeShiftTable",
+  "largeShiftChart", "largeShiftCards", "largeShiftForm", "largeShiftOther",
   "assetRetryMs", "assetRecoveryMs", "styleRetries", "styleErrors", "previousSnapshot",
   "alternateDaily", "weekViewMs", "weekErrorMs", "monthViewMs", "monthErrorMs", "autoViewMs", "autoErrorMs",
   "autoServerMs", "autoRatesMaxMs", "autoQueueMaxMs", "autoQueryMaxMs",
