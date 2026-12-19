@@ -102,3 +102,60 @@ test("keyboard tab focus wraps, skips disabled platforms and never commits a cho
   tabs[focus].click();
   expect(selected).toBe(2);
 });
+
+test('wide table controls only show for scrollable columns, settle once per frame and follow resizes', async () => {
+  const app = await read('./app.js')
+  const source = app.slice(app.indexOf('function bindTableNavigation'), app.indexOf('function moveTabFocus'))
+  const frames: Function[] = []
+  const observed: any[] = []
+  let resize!: Function, click!: Function, scroll!: Function
+  class Button { disabled = false }
+  const styles: Record<string,string> = {}
+  const controls = {
+    hidden: false, firstElementChild: new Button(), lastElementChild: new Button(),
+    setAttribute() {}, style: { setProperty(name:string,value:string) { styles[name] = value } },
+    addEventListener(_name:string, fn:Function) { click = fn },
+  }
+  let overflowX = 'auto'
+  const table: any = {}
+  const wrap = {
+    scrollLeft: 0, scrollWidth: 1000, clientWidth: 390, closest: () => null, querySelector: () => table,
+    before() {}, setAttribute() {}, addEventListener(_name:string, fn:Function) { scroll = fn },
+    scrollBy({left}:{left:number}) { wrap.scrollLeft = Math.min(610, Math.max(0,wrap.scrollLeft+left)); scroll() },
+  }
+  table.parentElement = wrap
+  const bind = new Function('document','requestAnimationFrame','ResizeObserver','HTMLButtonElement','getComputedStyle',
+    source + 'return bindTableNavigation')({createElement:()=>controls}, (fn:Function)=>frames.push(fn),
+    class { constructor(cb:Function) {resize=cb} observe(t:any){observed.push(t)} }, Button, () => ({overflowX}))
+  bind([wrap])
+  expect(observed.length).toBe(2)
+  const update = () => { resize(observed.map(target => ({target}))); expect(frames).toHaveLength(1); frames.shift()!() }
+  update()
+  expect(controls.hidden).toBeFalse()
+  expect(controls.firstElementChild.disabled).toBeTrue()
+  expect(styles['--span']).toBe('39.00%')
+  click({target:controls.lastElementChild})
+  update()
+  expect(wrap.scrollLeft).toBe(250)
+  expect(controls.firstElementChild.disabled).toBeFalse()
+  click({target:controls.lastElementChild})
+  click({target:controls.lastElementChild})
+  update()
+  expect(controls.lastElementChild.disabled).toBeTrue()
+  click({target:controls.firstElementChild})
+  update()
+  expect(wrap.scrollLeft).toBe(360)
+  overflowX = 'visible'
+  update()
+  expect(controls.hidden).toBeTrue()
+  overflowX = 'auto'
+  wrap.clientWidth = 0
+  update()
+  expect(controls.hidden).toBeTrue()
+  wrap.clientWidth = 1000
+  update()
+  expect(controls.hidden).toBeTrue()
+  wrap.clientWidth = 960
+  update()
+  expect(controls.hidden).toBeFalse()
+})

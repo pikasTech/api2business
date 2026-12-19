@@ -1619,3 +1619,85 @@ body[data-page=observability] .slo-pending::before { position: absolute; top: 65
 }
 
 .perf-row caption { padding: 8px 0; color: var(--paper); text-align: left; font-weight: 650; }
+
+/* Horizontal tables retain native scrolling. Controls appear only when columns extend offscreen. */
+.table-scroll:not([hidden]) {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 4px 0 8px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.table-scroll button {
+  flex: none;
+  min-width: 44px;
+  height: 36px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--signal);
+  font: 20px/1 var(--sans);
+}
+.table-scroll button:hover:enabled { border-color: var(--signal); }
+.table-scroll button:disabled { opacity: .46; cursor: default; }
+.table-scroll i { flex: 1; background: var(--line); height: 4px; border-radius: 4px; }
+.table-scroll i::after {
+  content: "";
+  display: block;
+  width: var(--span);
+  margin-left: var(--from);
+  height: 100%;
+  border-radius: inherit;
+  background: var(--signal);
+}
+.ranking-toolbar .section-state { margin: 0; }
+.ranking-toolbar { gap: 12px; }
+.ranking-search input { width: 220px; border-radius: 7px; }
+.ranking-table :is(th,td):nth-child(2) { position: sticky; left: 0; box-shadow: 1px 0 var(--line); }
+.ranking-table th:nth-child(2) { z-index: 3; }
+.ranking-table td.ranking-user { z-index: 2; background: var(--ink); padding-block: 0; }
+.ranking-table tr:is(:hover,:focus-within) td.ranking-user { background: var(--surface-raised); }
+.ranking-user button {
+  width: 100%;
+  min-height: 36px;
+  text-align: left;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+.ranking-user button b { color: #9ed5eb; }
+.ranking-user button:hover b { color: var(--paper); text-decoration: underline; }
+.ranking-user button small { color: var(--warning); }
+#ranking-detail {
+  width: min(460px, 94vw);
+  max-height: 88dvh;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border-radius: 16px;
+  border: 1px solid var(--line);
+  padding: clamp(14px, 4vw, 22px);
+  background: var(--surface);
+  color: var(--paper);
+  box-shadow: 0 16px 70px #0008;
+}
+#ranking-detail::backdrop { background: #070c0bc4; }
+#ranking-detail header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+#ranking-detail-meta, #ranking-detail dt, #ranking-detail-note { color: var(--muted); font: 13px/1.6 var(--sans); }
+#ranking-detail-close { border-radius: 7px; min-height: 40px; }
+#ranking-detail-user { margin: 10px 0 16px; overflow-wrap: anywhere; font: 600 18px/1.45 var(--mono); user-select: all; }
+#ranking-detail-values { margin: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(126px, 100%), 1fr)); gap: 1px; border-radius: 10px; overflow: hidden; background: var(--line); }
+#ranking-detail-values > div { background: var(--ink); padding: 11px 10px; }
+#ranking-detail dd { margin: 3px 0 0; font: 600 15px/1.45 var(--mono); overflow-wrap: anywhere; }
+#ranking-detail dd .usd-value { display: inline; white-space: normal; }
+#ranking-detail-note { margin: 12px 0 0; overflow-wrap: anywhere; }
+@media (max-width: 900px) {
+  .ranking-toolbar .ranking-search, .ranking-toolbar .ranking-search input { width: 100%; }
+  .ranking-toolbar .ranking-search input { min-height: 42px; }
+  .ranking-table td { min-height: 44px; }
+  .ranking-user button, .table-scroll button { min-height: 42px; }
+}
+@media (max-width: 360px) {
+  .table-scroll:not([hidden]) { gap: 7px; }
+}

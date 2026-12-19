@@ -1,5 +1,5 @@
 import { boot, $, requestJson, refreshIntervals } from './app.js'
-import { escapeHtml } from './format.js'
+import { escapeHtml, time } from './format.js'
 import { number, usd, compact, cny } from './display-values.js'
 import { marginMoney, marginPercent, profitTone, renderRankingSummary, rankingToday, validRanking } from './ranking-summary.js'
 import { renderPager } from './pager.js'
@@ -27,16 +27,52 @@ function marginCells(e) {
     <td class="ranking-number ${tone}">${marginPercent(e?.margin)}</td>`
 }
 
+let rankingSearch = ''
+let rankingSearchPage = 1
+let lastRows = ''
+
+function searchRanking(value) {
+  const keyword = value.trim().toLowerCase()
+  if (keyword === rankingSearch) return
+  rankingSearch = keyword
+  rankingSearchPage = 1
+  renderRankingRows()
+}
+
 function renderRankingRows() {
   if (!rankingSnapshot) return
   const pageSize = Math.max(1, Math.trunc(Number(rankingSnapshot.pageSize) || 20))
-  const total = rankingSnapshot.rows.length
+  const all = rankingSnapshot.rows
+  const matches = rankingSearch ? all.filter(row => row.displayName.toLowerCase().includes(rankingSearch)) : all
+  const total = matches.length
   const totalPages = Math.max(1, Math.ceil(total / pageSize))
-  rankingPageNumber = Math.min(totalPages, Math.max(1, rankingPageNumber))
-  const rows = rankingSnapshot.rows.slice((rankingPageNumber - 1) * pageSize, rankingPageNumber * pageSize)
-  renderPager('ranking', { page: rankingPageNumber, totalPages, total })
-  $('#ranking-list-state').textContent = total ? `第 ${(rankingPageNumber - 1) * pageSize + 1}–${Math.min(rankingPageNumber * pageSize, total)} 名 · 每页 ${pageSize} 人` : '当前窗口暂无活跃用户'
-  $('#ranking-body').innerHTML = rows.length ? rows.map((row) => `<tr><td class="ranking-rank">${String(row.rank).padStart(2, '0')}</td><td class="account-cell ranking-user"><b title="${escapeHtml(row.displayName)}">${escapeHtml(row.displayName)}</b>${row.selfUse ? ' · 自用' : ''}</td><td class="usd-cell">${usd(row.actualCost)}</td><td class="usd-cell">${usd(row.balanceUsd)}</td>${marginCells(row.economics)}<td class="ranking-recharge usd-cell">${cny(row.rechargeCny)}</td><td class="ranking-number">${compact(row.requests)}</td><td class="ranking-number">${compact(row.tokens)}</td></tr>`).join('') : '<tr><td colspan="11" class="empty">当前窗口暂无用量</td></tr>'
+  rankingPageNumber = Math.min(Math.max(1, Math.ceil(all.length / pageSize)), Math.max(1, rankingPageNumber))
+  rankingSearchPage = Math.min(totalPages, Math.max(1, rankingSearchPage))
+  const page = rankingSearch ? rankingSearchPage : rankingPageNumber
+  const start = (page - 1) * pageSize
+  const rows = matches.slice(start, start + pageSize)
+  renderPager('ranking', { page, totalPages, total })
+  const info = rankingSearch ? `匹配 ${number(total)} / ${number(all.length)} 人 · 保留原排名`
+    : total ? `第 ${start + 1}–${start + rows.length} 名 · 点按邮箱查看明细` : '当前窗口暂无活跃用户'
+  $('#ranking-list-state').textContent = info
+  const markup = rows.length ? rows.map(row => {
+    const name = escapeHtml(row.displayName)
+    return `<tr><td class="ranking-rank">${String(row.rank).padStart(2, '0')}</td>
+      <td class="account-cell ranking-user"><button type="button" data-ranking-user="${row.rank}" aria-haspopup="dialog" title="${name}"><b>${name}</b>${row.selfUse ? '<small>自用</small>' : ''}</button></td>
+      <td class="usd-cell">${usd(row.actualCost)}</td><td class="usd-cell">${usd(row.balanceUsd)}</td>${marginCells(row.economics)}
+      <td class="ranking-recharge usd-cell">${cny(row.rechargeCny)}</td><td class="ranking-number">${compact(row.requests)}</td><td class="ranking-number">${compact(row.tokens)}</td></tr>`
+  }).join('') : `<tr><td colspan="11" class="empty">${rankingSearch ? '未找到匹配用户，请更改或清空搜索' : '当前窗口暂无用量'}</td></tr>`
+  if (lastRows !== markup) {
+    const body = $('#ranking-body')
+    const focused = body.querySelector?.('button:focus')?.title
+    body.innerHTML = markup
+    lastRows = markup
+    if (focused) {
+      const current = Array.from(body.querySelectorAll('button')).find(item => item.title === focused)
+      ;(current || $('#ranking-search')).focus({ preventScroll: true })
+    }
+  }
+  // The unfiltered page is shareable. Search text stays only in this tab.
   const url = new URL(location.href)
   if (rankingSnapshot.trend?.days === 30) url.searchParams.set('days', '30')
   else url.searchParams.delete('days')
@@ -44,17 +80,43 @@ function renderRankingRows() {
   else url.searchParams.delete('excludeInternal')
   if (rankingPageNumber > 1) url.searchParams.set('page', String(rankingPageNumber))
   else url.searchParams.delete('page')
-  history.replaceState(null, '', url)
+  if (url.href !== location.href) history.replaceState(null, '', url)
 }
 
 function changeRankingPage(delta) {
-  rankingPageNumber += delta
+  if (rankingSearch) rankingSearchPage += delta
+  else rankingPageNumber += delta
   renderRankingRows()
+}
+
+function showRankingUser(rank) {
+  const row = rankingSnapshot?.rows.find(item => item.rank === rank)
+  if (!row) return
+  const e = row.economics
+  const tone = profitTone(e?.profitCny)
+  const fields = [
+    ['扣费余额', usd(row.actualCost)], ['剩余余额', usd(row.balanceUsd)],
+    ['折算收入', marginMoney(e?.revenueCny)], [row.selfUse ? '自用成本' : '上游成本', marginMoney(e?.costCny)],
+    ['毛利', marginMoney(e?.profitCny), tone], ['毛利率', marginPercent(e?.margin), tone],
+    ['请求', number(row.requests)], ['Token', number(row.tokens)],
+    ['今日充值', marginMoney(row.rechargeCny)], ['缺少成本', e ? number(e.missingRecords) + ' 笔' : '—'],
+  ]
+  const updated = rankingSnapshot.queryCompletedAt ? time(rankingSnapshot.queryCompletedAt) : rankingSnapshot.endDate
+  $('#ranking-detail-meta').textContent = `第 ${rank} 名 · ${updated}`
+  $('#ranking-detail-user').textContent = row.displayName
+  $('#ranking-detail-values').innerHTML = fields.map(([key, value, color]) => `<div><dt>${key}</dt><dd class="${color || ''}">${value}</dd></div>`).join('')
+  const notes = []
+  if (row.selfUse) notes.push('自用只计上游成本，不计销售收入和毛利。')
+  if (e?.missingRecords) notes.push(e.costCny == null ? '成本数据不足，无法估算。' : e.pooledRecords ? '缺失成本按整体扣费比例估算。' : '缺失成本按本用户的扣费比例估算。')
+  if (rankingSnapshot.costError) notes.push(rankingSnapshot.costError)
+  notes.push('明细保留打开时的数据。')
+  $('#ranking-detail-note').textContent = notes.join(' ')
+  $('#ranking-detail').showModal()
 }
 
 function renderRanking(data) {
   const ranking = data.ranking
-  if (rankingSnapshot && (rankingSnapshot.startDate !== ranking.startDate || rankingSnapshot.endDate !== ranking.endDate)) rankingPageNumber = 1
+  if (rankingSnapshot && (rankingSnapshot.startDate !== ranking.startDate || rankingSnapshot.endDate !== ranking.endDate)) rankingSearchPage = rankingPageNumber = 1
   rankingSnapshot = ranking
   renderRankingSummary($, ranking)
   if (ranking.trend) renderRankingTrend(ranking)
@@ -79,8 +141,13 @@ function renderRankingTrend(ranking) {
   const plotRight = chartWidth - 12
   chart.setAttribute('viewBox', `0 0 ${chartWidth} ${chartHeight}`)
   if (!rankingTrendResizeObserver) {
+    let pending = 0
     rankingTrendResizeObserver = new ResizeObserver(() => {
-      if (rankingSnapshot?.trend && Math.max(220, chart.parentElement.clientWidth) !== rankingWidth) renderRankingTrend(rankingSnapshot)
+      if (pending || Math.max(220, chart.parentElement.clientWidth) === rankingWidth) return
+      pending = requestAnimationFrame(() => {
+        pending = 0
+        if (rankingSnapshot?.trend && Math.max(220, chart.parentElement.clientWidth) !== rankingWidth) renderRankingTrend(rankingSnapshot)
+      })
     })
     rankingTrendResizeObserver.observe(chart.parentElement)
   }
@@ -307,7 +374,7 @@ async function loadRanking(automatic = false, refresh = false, resetPage = false
     }
     if (refresh && !automatic) rankingWindows.clear()
     if (!data.ranking.costError) rankingWindows.set(url, data)
-    if (resetPage) rankingPageNumber = 1
+    if (resetPage) rankingSearchPage = rankingPageNumber = 1
     // On a direct mobile visit let the actual numbers paint before measuring
     // chart width and laying out the user table below the fold.
     if (!current && generation === 1 && globalThis.innerWidth <= 600 && !document.hidden) {
@@ -363,6 +430,23 @@ async function rankingPage() {
   $('#ranking-refresh').addEventListener('click', () => refreshRankingPage(true))
   for (const days of [7, 30]) $('#ranking-days-' + days).addEventListener('click', () => changeRankingFilters(days, rankingExcludeInternal))
   $('#ranking-exclude-internal').addEventListener('change', (event) => changeRankingFilters(rankingTrendDays, event.target.checked))
+  const search = $('#ranking-search')
+  search.addEventListener('input', () => searchRanking(search.value))
+  searchRanking(search.value)
+  const detail = $('#ranking-detail')
+  $('#ranking-body').addEventListener('click', event => {
+    const button = event.target.closest('button[data-ranking-user]')
+    if (button) showRankingUser(Number(button.dataset.rankingUser))
+  })
+  $('#ranking-detail-close').addEventListener('click', () => detail.close())
+  detail.addEventListener('click', event => {
+    if (event.target !== detail) return
+    const box = detail.getBoundingClientRect()
+    if (event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom) detail.close()
+  })
+  detail.addEventListener('close', () => {
+    if (document.activeElement === document.body) search.focus({ preventScroll: true })
+  })
   $('#ranking-prev').addEventListener('click', () => changeRankingPage(-1))
   $('#ranking-next').addEventListener('click', () => changeRankingPage(1))
   document.addEventListener('visibilitychange', () => {

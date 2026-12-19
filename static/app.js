@@ -60,6 +60,68 @@ export async function requestJson(url, options = {}, timeoutMs = 20000) {
   }
 }
 
+// Batch all reads before writes. Some tables live inside collapsed panels,
+// change width after a refresh, or become cards at narrow breakpoints.
+function bindTableNavigation(wraps) {
+  const links = new Map()
+  const pending = new Set()
+  let frame = 0
+  function redraw() {
+    frame = 0
+    const changes = []
+    for (const wrap of pending) {
+      const width = wrap.clientWidth
+      const end = wrap.scrollWidth - width
+      const visible = width > 0 && end > 1 && ['auto', 'scroll'].includes(getComputedStyle(wrap).overflowX)
+      changes.push([links.get(wrap), visible, Math.max(0, Math.min(end, wrap.scrollLeft)), end, width])
+    }
+    pending.clear()
+    for (const [controls, visible, offset, end, width] of changes) {
+      if (controls.hidden === visible) controls.hidden = !visible
+      if (!visible) continue
+      controls.firstElementChild.disabled = offset <= 1
+      controls.lastElementChild.disabled = offset >= end - 1
+      controls.style.setProperty('--from', (100 * offset / (width + end)).toFixed(2) + '%')
+      controls.style.setProperty('--span', (100 * width / (width + end)).toFixed(2) + '%')
+    }
+  }
+  function queue(wrap) {
+    pending.add(wrap)
+    if (!frame) frame = requestAnimationFrame(redraw)
+  }
+  const observer = typeof ResizeObserver === 'function' && new ResizeObserver(entries => {
+    for (const { target } of entries) queue(links.has(target) ? target : target.parentElement)
+  })
+  for (const wrap of wraps) {
+    const table = wrap.querySelector(':scope > table')
+    if (!table) continue
+    const section = wrap.closest('section')
+    const label = section?.getAttribute('aria-label') || section?.querySelector('h2')?.textContent || '数据表格'
+    wrap.tabIndex = 0
+    wrap.setAttribute('role', 'region')
+    wrap.setAttribute('aria-label', label)
+    const controls = document.createElement('div')
+    controls.className = 'table-scroll'
+    controls.hidden = true
+    controls.setAttribute('role', 'group')
+    controls.setAttribute('aria-label', label + '横向滚动')
+    controls.innerHTML = '<button type="button" aria-label="查看左侧列">←</button><span>左右滑动查看更多</span><i aria-hidden="true"></i><button type="button" aria-label="查看右侧列">→</button>'
+    controls.addEventListener('click', event => {
+      if (!(event.target instanceof HTMLButtonElement)) return
+      const step = Math.max(48, wrap.clientWidth - Math.min(140, wrap.clientWidth / 2))
+      wrap.scrollBy({ left: event.target === controls.firstElementChild ? -step : step })
+    })
+    links.set(wrap, controls)
+    wrap.before(controls)
+    wrap.addEventListener('scroll', () => queue(wrap), { passive: true })
+    if (observer) {
+      observer.observe(wrap)
+      observer.observe(table)
+    } else queue(wrap)
+  }
+  if (!observer && links.size) window.addEventListener('resize', () => links.forEach((_, wrap) => queue(wrap)))
+}
+
 // Manual activation avoids fetching another platform on every arrow key.
 // Native button Enter/Space dispatches exactly the same click as a pointer.
 function moveTabFocus(event) {
@@ -162,16 +224,7 @@ async function shell() {
     if (directory.open) directory.close()
     else openDirectory(true)
   })
-  for (const wrap of document.querySelectorAll('main .table-wrap')) {
-    if (!(wrap instanceof HTMLElement)) continue
-    wrap.tabIndex = 0
-    const section = wrap.closest('section')
-    const label = section?.getAttribute('aria-label') || section?.querySelector('h2')?.textContent
-    if (label) {
-      wrap.setAttribute('role', 'region')
-      wrap.setAttribute('aria-label', label)
-    }
-  }
+  bindTableNavigation(document.querySelectorAll('main .table-wrap'))
   const primaryNav = mount.querySelector('.primary-nav')
   const activeLink = primaryNav?.querySelector('a[aria-current="page"]')
   if (primaryNav && activeLink) {

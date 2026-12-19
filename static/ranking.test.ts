@@ -1,5 +1,5 @@
 import { validRanking, rankingToday } from './ranking-summary.js'
-import { coveragePercent } from "./format.js";
+import { coveragePercent, escapeHtml } from "./format.js";
 import { expect, test } from "bun:test";
 import { runInNewContext } from "node:vm";
 
@@ -10,11 +10,12 @@ async function renderer(page = 1) {
     if (!nodes.has(selector)) nodes.set(selector, { textContent: "", innerHTML: "", disabled: false, parentElement: { clientWidth: 360 }, setAttribute: () => {} });
     return nodes.get(selector)!;
   };
+  const urls: string[] = []
   const context: any = {
     $: node, URL, URLSearchParams, coveragePercent,
     location: { search: `?page=${page}`, href: `https://api2business.test/ranking?page=${page}` },
-    history: { replaceState: () => {} },
-    number: String, compact: String, usd: String, cny: String, time: String, escapeHtml: String,
+    history: { replaceState: (_state:any, _title:string, url:URL) => { urls.push(url.href); context.location.href = url.href } },
+    number: String, compact: String, usd: String, cny: String, time: String, escapeHtml,
     historyChartMarkup: () => '<polyline />', bindHistoryChartTooltip: () => {},
     ResizeObserver: class { observe() {} },
   };
@@ -23,8 +24,8 @@ async function renderer(page = 1) {
   const ranking = source.slice(source.indexOf("const rankingRefreshStorageKey"), source.indexOf("\nboot("));
   const paging = await Bun.file(new URL("./pager.js",import.meta.url)).text();
   const pager = paging.slice(paging.indexOf("export function renderPager"));
-  runInNewContext(`${helpers}\n${ranking}\n${pager.replace('export function', 'function')}\nthis.view = { renderRanking, changeRankingPage, redraw: () => renderRankingTrend(rankingSnapshot) };`, context);
-  return { node, ...context.view };
+  runInNewContext(`${helpers}\n${ranking}\n${pager.replace('export function', 'function')}\nthis.view = { renderRanking, changeRankingPage, searchRanking, showRankingUser, redraw: () => renderRankingTrend(rankingSnapshot) };`, context);
+  return { node, urls, ...context.view };
 }
 
 function snapshot(count: number, date = "2026-10-18") {
@@ -259,4 +260,62 @@ test('a cold month can show verified daily totals from the other window without 
     expect(node.textContent.includes('30 天')).toBe(kind==='valid')
     expect(env.rankingSnapshot).toBeNull()
   }
+})
+
+test('local user search spans all pages, keeps absolute ranks and never puts input into a URL', async () => {
+  const view = await renderer(2)
+  view.renderRanking(snapshot(241))
+  view.searchRanking('   UsEr-21  ')
+  expect(view.node('#ranking-body').innerHTML).toContain('data-ranking-user="219"')
+  expect(view.node('#ranking-body').innerHTML).not.toContain('user-20@test.com')
+  expect(view.node('#ranking-page').textContent).toBe('1 / 1 · 11 条')
+  expect(view.node('#ranking-cost').innerHTML).toBe('42')
+  view.searchRanking('user-1')
+  view.changeRankingPage(1)
+  expect(view.node('#ranking-page').textContent).toBe('2 / 6 · 111 条')
+  view.renderRanking(snapshot(241))
+  expect(view.node('#ranking-page').textContent).toBe('2 / 6 · 111 条')
+  view.searchRanking('unmatched+private@example.invalid')
+  expect(view.node('#ranking-list-state').textContent).toContain('匹配 0 / 241')
+  expect(view.node('#ranking-body').innerHTML).toContain('未找到匹配用户')
+  expect(view.node('#ranking-next').disabled).toBeTrue()
+  view.searchRanking('')
+  expect(view.node('#ranking-page').textContent).toBe('2 / 13 · 241 条')
+  expect(view.urls).toEqual([])
+  view.searchRanking('user')
+  view.changeRankingPage(3)
+  view.renderRanking(snapshot(1))
+  view.searchRanking('')
+  expect(view.node('#ranking-page').textContent).toBe('1 / 1 · 1 条')
+  expect(view.urls).toEqual(['https://api2business.test/ranking'])
+})
+
+test('detail stays on the clicked snapshot through refresh, escapes names and distinguishes estimated, missing and self use', async () => {
+  const view = await renderer()
+  const data = snapshot(1)
+  const name = '<img onerror="x">@test.invalid'
+  const economics = { revenueCny: null, profitCny: null, margin: null, missingRecords: 2, costCny: 4.5 as number | null, pooledRecords: 0 }
+  Object.assign(data.ranking.rows[0], { displayName: name, economics, requests: 612, selfUse: true })
+  let opened = 0
+  view.node('#ranking-detail').showModal = () => opened++
+  view.renderRanking(data)
+  expect(view.node('#ranking-body').innerHTML).not.toContain('<img')
+  view.showRankingUser(42)
+  expect(opened).toBe(0)
+  view.showRankingUser(1)
+  expect(view.node('#ranking-detail-user').textContent).toBe(name)
+  expect(view.node('#ranking-detail-note').textContent).toContain('不计销售收入')
+  expect(view.node('#ranking-detail-note').textContent).toContain('本用户')
+  expect(view.node('#ranking-detail-values').innerHTML).toContain('4.5')
+  expect(view.node('#ranking-detail-values').innerHTML).toContain('612')
+  view.renderRanking(snapshot(4))
+  expect(view.node('#ranking-detail-user').textContent).toBe(name)
+  Object.assign(data.ranking.rows[0], { selfUse: false })
+  economics.pooledRecords = 2
+  view.renderRanking(data)
+  view.showRankingUser(1)
+  expect(view.node('#ranking-detail-note').textContent).toContain('整体')
+  economics.costCny = null
+  view.showRankingUser(1)
+  expect(view.node('#ranking-detail-note').textContent).toContain('无法估算')
 })
