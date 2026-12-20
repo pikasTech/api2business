@@ -108,9 +108,20 @@
 - 未达标的动态账号使用 `maximumPriority`。之前已提档的账号在重排时也回到尾档。
   这类账号不参与成本归一化、探索、暖启动或前排排名。达到门槛后恢复原有排名和错题扣分。
   不改变调度开关、模型匹配、固定优先级或其他作用域。同档竞争仍可能收到业务请求。
+- 首次创建、加入 Codex 排序范围、手动恢复和同钱包充值恢复时，
+  在同一笔原生写入中设置尾档优先级。无需等到自动重排，不为提档主动发题。
+  CLI 预览和网页使用同一份配置，服务端执行时重新判定。
+  通用初始优先级和 `--priority` 均不能覆盖这项规则。
+  重复提交已启用账号保留原排名，临时切号冷却结束仍按原规则恢复。
+- 回读时先核对本批身份、分组和启用状态，再核对原生优先级。
+  恢复结果的 `tailAccountIds` 表示本批按尾档恢复的账号。
+  `unchanged` 表示已启用且无需写入的数量。
+  故障停调另查鉴权、权限、余额和供应商状态，不能按样本不足批量清错。
 - 查 `upstream-scheduling-v2 plan --scope codex` 的 `candyPromotion` 和
   `priorityMode=candy-insufficient-passes`，对照 `priority history --account <ID>` 和原生优先级。
   区分样本不足、已有足量通过但排名靠后，以及账号自身不可用。
+- 调度页「探活题」在答错数和尝试总数右侧显示有效通过进度。达标只代表满足通过次数。
+  数字来自评分时刻的快照，不为打开页面额外查询调度计划。复核实际写入按上一条执行。
 
 ### 自动探活复盘清单
 
@@ -332,8 +343,11 @@ bun skills/api2business/scripts/api2business-cli.ts accounts idle-probe review \
 - 同一规范化 `base_url` 视为同一充值钱包；充值恢复只按该地址选择账号，不因余额读取的
   `walletKey` 别名扩大写入范围。Codex、Claude 与 Grok 的余额可以共享，但账号恢复和
   充值写入仍必须按充值地址与显式账号范围执行。
-- 充值完成后，批量恢复该规范化 URL 下所有状态异常或不可调度的账号，写入 `status=active` 和 `schedulable=true`，再排队回读验证可以立即参与调度。
-- 充值恢复使用一次 Sub2API 原生 `/admin/accounts/bulk-update`，禁止逐账号调用状态和可调度接口；充值记账保持幂等，写后只做必要的排队回读。
+- 充值完成后，批量恢复该规范化 URL 下所有状态异常或不可调度的账号，写入 `status=active` 和 `schedulable=true`。
+  按[糖果题提档](#糖果题提档)区分需设置尾档与保留优先级的账号。
+  每种写入内容只调用一次 Sub2API 原生 `/admin/accounts/bulk-update`。
+  逐批核对回执，排队回读同钱包恢复目标。部分失败保留记账结果和账号原因。
+  只重试未确认项，不为补验重复充值。
 - 充值 mutation 仍然是 fire-and-forget；CLI 提交后只做一次有界的 workflow/status 与钱包账号快照读取，不等待 worker 完成。
 - CLI 的 `recharge-status` 使用原 workflow ID 比较记账 mutation、`entryId`、`operationId`、充值金额、锚点账号累计充值/笔数、状态、可调度性和共享钱包账号集合。
 - `snapshot_mismatch` 只表示充值作业已完成但读模型仍是旧快照或出现字段不一致，不应据此判定充值失败；继续查询原 workflow 即可。
@@ -1199,6 +1213,7 @@ bun skills/api2business/scripts/api2business-cli.ts accounts idle-probe review \
     [CLI 工作区合同](../SKILL.md#工作区) 为准；先执行 `upstreams create --help`。
   - CLI 必须显式传入平台、实时解析的业务分组及 `--api-key-stdin`。
   - 预览不读取 Secret；只有 `--confirm` 才从标准输入读取密钥。
+  - Codex 初始优先级与验收见[糖果题提档](#糖果题提档)。
   - 创建所需占位费率来自 owning YAML，省略 `--rate` 后自动探测并回写。
   - 最终费率以排队回读为准，不以创建初始快照或 `detectionOk` 判定。
 - 新账号的模型映射同步必须先于切号模板、探活绑定和手动探活执行。

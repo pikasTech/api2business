@@ -74,6 +74,23 @@ test("V2 renders converted CNY balances while output and hourly usage remain USD
   expect(cells[column("output")]).toContain("$42.000");
 });
 
+test("Codex keeps the wrong-answer count separate from automatic passes toward ranking", async () => {
+  const view = await renderer();
+  view.state.accounts = [
+    {accountId:1, candyAttempts:{total:5,wrong:1,abnormal:2}, candyPromotion:{passed:2,required:3}},
+    {accountId:2, candyAttempts:{total:5,wrong:0}, candyPromotion:{passed:5,required:3}},
+    {accountId:3, candyPromotion:{passed:0,required:3}}, {accountId:4},
+  ];
+  view.renderAccounts();
+  const html = view.node("#v2-account-body").innerHTML;
+  expect(html).toContain("1 / 5");
+  expect(html).toContain("通过 2/3");
+  expect(html).toContain("异常 2 次");
+  expect(html).toContain("达标 5 次");
+  expect(html).toContain("通过 0/3");
+  expect(html.split("candy-progress")).toHaveLength(4);
+});
+
 test("V2 preserves converted CNY debt precision and distinguishes zero from missing money", async () => {
   const view = await renderer();
   view.state.accounts = [-0.000004, 0, null].map((remaining, index) => ({

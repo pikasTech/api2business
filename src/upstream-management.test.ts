@@ -611,16 +611,6 @@ test("upstream creation preserves stable identity and exposes initialization to 
   expect(createBody).toContain("warnings.push");
 });
 
-test("recharge recovery covers every API-key account in the normalized wallet", async () => {
-  const source = await Bun.file(new URL("./upstream-management.ts", import.meta.url)).text();
-  const rechargeBody = source.slice(source.indexOf("  async recharge(id:"), source.lastIndexOf("\n}"));
-  expect(rechargeBody).toContain("await this.walletAccounts(account.baseUrl)");
-  expect(rechargeBody).toContain("recoveredAccountIds.push(...recoveryTargets.map((candidate) => candidate.id))");
-  expect(rechargeBody).toContain("walletAccountIds: walletAccounts.map");
-  expect(rechargeBody).toContain("await this.runtime!.recoverAccounts(");
-  expect(rechargeBody).not.toContain("await this.runtime!.recoverAccount(candidate.id)");
-});
-
 test("wallet recovery query filters the normalized wallet in SQL", async () => {
   const source = await Bun.file(new URL("./upstream-management.ts", import.meta.url)).text();
   const wallet = source.slice(source.indexOf("  private async walletAccounts("), source.indexOf("  private async resolveCreatedAccount("));

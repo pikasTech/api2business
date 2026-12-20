@@ -7,7 +7,9 @@ import {
   upstreamBalanceRateByWallet,
 } from "./upstream-valuation";
 import { configuredWalletKey, preferSharedWalletBalance, usageBalanceSourceAt, usageWalletKey } from "./upstream-wallet";
-import { poolProbeHealth } from "./probe-outcomes";
+import { candyPasses, poolProbeHealth } from "./probe-outcomes";
+import { candyEntryPolicy } from "./candy-entry";
+import { isOAuthAccount } from "./account-score-eligibility";
 import { exhaustedQuotaWindows } from "./upstream-quota-window";
 import { supportsPoolQuality } from "./pool-quality-monitor";
 
@@ -626,6 +628,13 @@ export class UpstreamSchedulingV2Service {
     const modelSyncHistory = object(modelSyncHistoryRaw);
     const costAccounts = enrichAccountCostEvidence(accounts, usageRows, this.config);
     const quotaProjection = enrichAccountsWithQuotaCache(costAccounts, usageRows, this.config);
+    const candy = scopeName === "codex" ? candyEntryPolicy(this.config) : null;
+    // Reuse the scoring window. No extra plan or history requests on the dashboard.
+    if (candy) for (const account of quotaProjection.accounts as Row[]) {
+      if (isOAuthAccount(account) || Object.hasOwn(this.config.sub2api.priorityPlan.fixedPriorities, String(account.accountId))
+        || !normalizedIds(account.groupIds).some(group => candy.groupIds.includes(group))) continue;
+      account.candyPromotion = { passed: candyPasses(object(account.candy)), required: candy.required };
+    }
     return {
       scoreSnapshot,
       sectionStatus,
@@ -636,6 +645,7 @@ export class UpstreamSchedulingV2Service {
       priorityHistory: filteredHistory(priorityHistory.records, scopeName),
       automation: {
         enabled: scope.features.priorityAutomation,
+        ...(candy ? { candy } : {}),
         interval_seconds: this.configuration().automation.intervalSeconds,
         recent_call_limit: this.configuration().automation.recentCallLimit,
         owner: "upstream-scheduling-v2",

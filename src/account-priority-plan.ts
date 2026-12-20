@@ -3,6 +3,7 @@ import type { PriorityPlanPolicy } from "./config";
 import { buildProcurementAdvice } from "./account-procurement-advice";
 import { isOAuthAccount } from "./account-score-eligibility";
 import { candyPasses } from "./probe-outcomes";
+import { candyEntryPolicy } from "./candy-entry";
 
 type ScoreRow = Record<string, unknown>;
 
@@ -361,9 +362,7 @@ function buildPriorityProfile(
       && !fixedAccountIds.has(String(accountId));
   });
   // Apply once, before cost normalization, warm starts, exploration and ranking.
-  const scope = config.operations.upstreamSchedulingV2?.scopes.codex;
-  const required = profile === "codex" && scope?.enabled && scope.idleProbeMode === "codex-candy"
-    ? scope.candyMinimumPasses : undefined;
+  const required = profile === "codex" ? candyEntryPolicy(config)?.required : undefined;
   const promotion = new Map<ScoreRow, {passed: number; required: number}>();
   const pending = new Set<ScoreRow>();
   if (required !== undefined) for (const row of scopedRows) {

@@ -750,22 +750,28 @@ export class Sub2ApiRuntimeService {
     await this.setSchedulable(accountId, true, timeoutMs);
   }
 
-  async recoverAccounts(accountIds: number[], timeoutMs?: number): Promise<Record<string, unknown>> {
+  async recoverAccounts(accountIds: number[], timeoutMs?: number, priority?: number): Promise<Record<string, unknown>> {
     const ids = [...new Set(accountIds)].sort((left, right) => left - right);
     if (ids.length === 0 || ids.some((id) => !Number.isSafeInteger(id) || id < 1)) {
       throw new Error("bulk account recovery requires stable positive account IDs");
+    }
+    if (priority !== undefined && (!Number.isSafeInteger(priority) || priority < 1)) {
+      throw new Error("bulk account recovery requires a positive initial priority");
     }
     const result = await this.client.mutate<BulkUpdateResult>("POST", "/admin/accounts/bulk-update", {
       account_ids: ids,
       status: "active",
       schedulable: true,
+      ...(priority === undefined ? {} : { priority }),
     }, undefined, timeoutMs);
-    const failed = Number(result.failed ?? 0);
-    const success = Number(result.success ?? 0);
-    if (failed > 0 || (success > 0 && success !== ids.length)) {
+    const failed = Number(result.failed);
+    const success = Number(result.success);
+    const updated = Array.isArray(result.success_ids) ? new Set(result.success_ids.map(Number)) : null;
+    if (failed !== 0 || success !== ids.length || (Array.isArray(result.failed_ids) && result.failed_ids.length)
+      || (updated && (updated.size !== ids.length || ids.some(id => !updated.has(id))))) {
       throw new Error(`Sub2API bulk account recovery updated ${success}/${ids.length}, failed ${failed}`);
     }
-    return { accountIds: ids, recovered: success || ids.length, result };
+    return { accountIds: ids, recovered: success, result };
   }
 
   async updatePriorities(priorities: Record<string, number>, timeoutMs?: number): Promise<unknown> {

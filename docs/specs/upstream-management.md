@@ -45,6 +45,9 @@
   - owning YAML 是该策略唯一的值来源；代码只负责匹配、写入和回读，skill、自动任务提示词和
     UI 文档只交叉引用本节，不复制第二套规则。
 - 账号创建、分组、并发、优先级、成本和切号模板必须按平台作用域收口。
+  - 新建、恢复及首次进入 Codex 调度范围时，初始优先级与最低通过数共用
+    [糖果题提档规则](../../skills/api2business/references/upstream-scheduling.md#糖果题提档)。
+    低优先级保留调度资格。重复恢复不能覆盖已启用账号的有效排名。
   - Codex、Claude、Grok、DeepSeek、OpenCode 与 Gemini 各自使用独立模板文件，禁止跨平台套用。
   - OpenCode Free 实验作用域中的每个上游账号必须唯一绑定一个 Sub2API 账号。
   - 聚合多个 OpenCode Free 上游的私有池账号不得进入该实验作用域。

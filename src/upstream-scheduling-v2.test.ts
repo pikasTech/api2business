@@ -123,6 +123,21 @@ function fixture(usageRows: unknown[] = [{
 }
 
 describe("upstream scheduling v2", () => {
+  test("displays the ranker's valid passes from one score snapshot, excluding fixed priorities", async () => {
+    const {config,service,row,calls} = fixture();
+    const scope = config.operations.upstreamSchedulingV2!.scopes.codex!;
+    scope.idleProbeMode = "codex-candy";
+    scope.candyMinimumPasses = 3;
+    Object.assign(row,{candy:{valid:4,wrong:2},candyAttempts:{total:5,wrong:1,abnormal:3}});
+    const snapshot = await service.snapshot("codex");
+    expect(snapshot.data.accounts[0].candyPromotion).toEqual({passed:2,required:3});
+    expect(snapshot.data.automation.candy).toMatchObject({required:3,windowSize:5});
+    expect(calls.dispatch).toBe(1);
+    expect(row).not.toHaveProperty("candyPromotion");
+    config.sub2api.priorityPlan.fixedPriorities = {"101":100};
+    expect((await service.snapshot("codex",true)).data.accounts[0]).not.toHaveProperty("candyPromotion");
+    expect((await service.snapshot("grok")).data.automation).not.toHaveProperty("candy");
+  });
   for (const operation of ["modelSyncPlan", "modelSyncRun"] as const) {
     test(`${operation} reports an out-of-scope account as a client error`, async () => {
       const { service, operations } = fixture();

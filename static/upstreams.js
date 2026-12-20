@@ -145,16 +145,37 @@ async function upstreamsPage() {
     const labels = { running: 'worker 正在执行运行面操作', completed: '作业完成，正在校验终态', failed: '作业执行失败', cancelled: '作业已取消', terminated: '作业已终止', timed_out: '作业执行超时' }
     appendJobLog(scope, 'workflow', labels[state] ?? `状态更新：${state}`, state === 'completed' ? 'done' : state === 'running' ? 'running' : 'failed')
   }
+  const bindEntryPriority = (defaults) => {
+    const policy = defaults.candyEntry
+    const input = $('#upstream-create-priority')
+    const note = $('#upstream-create-policy')
+    const picker = $('#upstream-create-groups')
+    let standard = String(defaults.priority)
+    input.value = standard
+    const update = () => {
+      const selected = [...picker.querySelectorAll('input:checked')].map(item => Number(item.value))
+      const tail = policy?.platform === 'openai' && selected.some(id => policy.groupIds.includes(id))
+      if (!input.readOnly) standard = input.value
+      input.readOnly = tail
+      input.value = tail ? String(policy.priority) : standard
+      note.hidden = !tail
+      note.textContent = tail
+        ? `Codex 初始优先级为 ${policy.priority}。近 ${policy.retentionHours} 小时内最近 ${policy.windowSize} 次有效自动糖果题至少通过 ${policy.required} 次，才可参与排名。等待期间仍可能接到兜底请求。`
+        : ''
+    }
+    picker.addEventListener('change', update)
+    update()
+  }
   const loadOptions = async () => {
     try {
       const options = await requestJson('/api/upstreams/options')
       upstreamGroupOptions = Array.isArray(options.groups) ? options.groups : []
       applyUpstreamValuationPolicy(options.valuation)
       const defaults = options.defaults ?? {}
-      $('#upstream-create-priority').value = String(defaults.priority ?? 1)
       $('#upstream-create-capacity').value = String(defaults.capacity ?? 16)
       const defaultGroupIds = Array.isArray(defaults.groupIds) ? defaults.groupIds.map(Number) : [2, 3]
       $('#upstream-create-groups').innerHTML = upstreamGroupOptions.map((group) => `<label><input type="checkbox" value="${escapeHtml(group.id)}" ${defaultGroupIds.includes(Number(group.id)) ? 'checked' : ''}/><span>${escapeHtml(group.name)} <b>#${escapeHtml(group.id)}</b></span></label>`).join('')
+      bindEntryPriority(defaults)
     } catch (error) {
       $('#upstream-create-groups').innerHTML = `<span class="upstream-group-loading">号池选项读取失败：${escapeHtml(error instanceof Error ? error.message : String(error))}</span>`
     }
@@ -362,7 +383,7 @@ async function upstreamsPage() {
   $('#upstream-create').addEventListener('click', async () => {
     await initialOptions
     if (createDialog.open) return
-    $('#upstream-create-state').textContent = '创建时将自动配置号池、直连（无账号级 Proxy）、切号模板，以及账号专属私有探活分组和 API Key。'
+    $('#upstream-create-state').textContent = '系统会配置所选号池、直连、切号模板和专属探活分组。'
     $('#upstream-create-state').removeAttribute('data-state')
     createOperationId = upstreamOperationId('upstream-create')
     resetJobLog('create')

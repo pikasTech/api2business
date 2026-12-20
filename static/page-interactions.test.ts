@@ -293,6 +293,32 @@ test('an amount entered after the save stays in the dialog and does not trigger 
   expect($('#upstream-edit-state').textContent).toContain('尚未提交')
 })
 
+test('new Codex upstream displays the current tail priority and restores manual drafts outside the pool', async () => {
+  const { $ } = harness()
+  const source = await pageCode('upstreams', 'const bindEntryPriority =', 'const loadOptions =')
+  const picker = $('#upstream-create-groups')
+  let groups = [727]
+  picker.querySelectorAll = () => groups.map(value => ({value:String(value)}))
+  const policy = {priority:9, candyEntry:{priority:312,required:4,windowSize:5,retentionHours:8,platform:'openai',groupIds:[2,727]}}
+  runInNewContext(source + '\nbindEntryPriority(policy)', {$,policy})
+  const field = $('#upstream-create-priority')
+  const note = $('#upstream-create-policy')
+  expect(field).toMatchObject({value:'312',readOnly:true})
+  expect(note.hidden).toBeFalse()
+  expect(note.textContent).toContain('4 次')
+  groups = [6]
+  picker.onchange()
+  expect(field).toMatchObject({value:'9',readOnly:false})
+  expect(note.hidden).toBeTrue()
+  field.value = '15'
+  groups = [6,2]
+  picker.onchange()
+  expect(field.value).toBe('312')
+  groups = [6]
+  picker.onchange()
+  expect(field.value).toBe('15')
+})
+
 test('new edits during creation stay visible alongside the completed job in the same dialog', async () => {
   const env = harness()
   const $ = env.$
