@@ -13,7 +13,7 @@ import {
   stableUpstreamErrorPatternsSql,
 } from "./scoring-error-policy";
 
-import { candyAttempts, candyScores, recentProbeOutcomes } from "./probe-outcomes";
+import { probeWindows } from "./probe-outcomes";
 
 type Row = Record<string, unknown>;
 
@@ -749,9 +749,7 @@ export async function collectRecentCallScoresFromDatabase(
           : platform === "opencode_go"
             ? (config.sub2api.opencodePriorityPlan ?? config.sub2api.priorityPlan)
             : config.sub2api.priorityPlan;
-    const attempts = candyAttempts(idleProbeFacts);
-    const candy = candyScores(idleProbeFacts);
-    const reachability = recentProbeOutcomes(idleProbeFacts);
+    const {attempts, candy, reachability} = probeWindows(idleProbeFacts);
     const accounts = sortScores(selected
       .filter((row) => !isOAuthAccount(row))
       .map((row) => scoreRecentDatabaseRow(

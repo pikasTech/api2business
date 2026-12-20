@@ -1020,18 +1020,22 @@ export class OperationsStore {
     errorSummary: string | null;
     requestEvidence?: Array<Record<string, unknown>>;
   }) {
-    await this.sql`
+    // The operation ID is unique. Retry a lost ACK with the same evidence,
+    // never by running the probe again or inserting a zero-attempt round.
+    const id = crypto.randomUUID();
+    const evidence = JSON.stringify(input.requestEvidence ?? []);
+    await persistSample("idle-probe", () => this.persistQuery(() => this.sql`
       INSERT INTO api2business_idle_probe_rounds (
         id, operation_id, scope, trigger_type, started_at, completed_at, status,
         planned_count, ready_count, attempted_count, succeeded_count,
         failed_count, unready_count, duration_ms, error_summary, request_evidence
-      ) VALUES (${crypto.randomUUID()}, ${input.operationId}, ${input.scope}, ${input.triggerType},
+      ) VALUES (${id}, ${input.operationId}, ${input.scope}, ${input.triggerType},
         ${input.startedAt}, ${input.completedAt}, ${input.status}, ${input.plannedCount},
         ${input.readyCount}, ${input.attemptedCount}, ${input.succeededCount},
         ${input.failedCount}, ${input.unreadyCount}, ${input.durationMs}, ${input.errorSummary},
-        (${ { requests: input.requestEvidence ?? [] } }::jsonb)->'requests')
+        ${evidence}::text::jsonb)
       ON CONFLICT (operation_id) DO NOTHING
-    `;
+    `));
   }
 
   async idleProbeHistoryPage(limit: number, offset: number, scope = "codex") {
@@ -1091,7 +1095,8 @@ export class OperationsStore {
           AND evidence ? 'qualityOk'
           AND (evidence->>'mode' = 'codex-candy' OR evidence->>'requestKind' IS DISTINCT FROM 'single-tool' OR evidence->>'ordinaryLogRecorded' = 'true'
             OR (evidence->>'qualityOk' = 'false' AND evidence->>'httpStatus' ~ '^[45][0-9]{2}$'))
-          AND NULLIF(evidence->>'completedAt', '') IS NOT NULL
+          AND NULLIF(evidence->>'completedAt', '')::timestamptz >= ${start}::timestamptz
+          AND NULLIF(evidence->>'completedAt', '')::timestamptz < ${end}::timestamptz
       )
       SELECT fact
       FROM ranked

@@ -35,7 +35,7 @@ export function observationErrorKind(error: unknown) {
 
 // Observation IDs or the instance and heartbeat timestamp stay fixed.
 // The store has already replaced the broken pool before retry.
-export async function persistSample(kind: "http" | "web" | "heartbeat", insert: () => Promise<unknown>) {
+export async function persistSample(kind: "http" | "web" | "heartbeat" | "idle-probe", insert: () => Promise<unknown>) {
   try {
     await insert();
   } catch (error) {
