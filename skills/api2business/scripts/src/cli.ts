@@ -19,6 +19,7 @@ import { historicalBalanceHelp, nativeHelp, operationHelp, priorityHistoryHelp, 
 import { measureQuotaMonitor } from './quota-monitor-measure';
 import { sampleQuotaMonitor } from './quota-monitor-sample';
 import { readSnapshotAwaitingBackgroundRefresh } from "./snapshot-read";
+import { reviewScheduling } from "./scheduling-review";
 import { summarizeUpstreamSchedulingSnapshot, verifyScheduling } from "./upstream-scheduling-snapshot-summary";
 import { summarizeScoreRanking } from "./score-ranking-summary";
 import { randomUUID } from "node:crypto";
@@ -435,6 +436,7 @@ function help(): Record<string, unknown> {
       "scores get|refresh|rank [--calls N] [--account <id-or-name>] [--group <id-or-exact-name>]|aggregate-smoke",
       "scores pool-quality-refresh [--wait --scope <configured-scope>] --over-api <absolute-http(s)-URL>",
       "scores pool-quality [--scope <configured-scope>] [--platform <same scope>] --over-api <absolute-http(s)-URL> (default codex)",
+      "upstream-scheduling-v2 review --since ISO [--scope codex] [--accounts ids] [--rounds N] --over-api <absolute-http(s)-URL>",
       "upstream-scheduling-v2 verify --since ISO [--scope name,...] [--rounds N] --over-api <absolute-http(s)-URL>",
       "upstream-scheduling-v2 scopes|plan [--scope <configured-scope>] --over-api <absolute-http(s)-URL> (read-only; Codex phase first)",
       "upstream-scheduling-v2 snapshot [--scope <configured-scope>] [--refresh|--cache-only] [--summary] --over-api <absolute-http(s)-URL> (read-only read-model query; default cache with background refresh)",
@@ -1500,7 +1502,7 @@ async function remote(parsed: Parsed, config: ReturnType<typeof loadConfig>, tar
   if (group === "accounts" && action === "idle-probe") {
     const verb = parsed.command[2];
     const accountIds = parsed.accounts ? parseAccountIdSelector(parsed.accounts) : [];
-    if (verb === "review") return probeReview(client, parsed.scope, parsed.windowMinutes ?? 30);
+    if (verb === "review") return probeReview(client, parsed.scope, parsed.windowMinutes ?? 30, Date.now(), config.operations.upstreamSchedulingV2?.scopes.codex?.idleProbeMode === "codex-candy");
     if (verb === 'verify') return verifyIdleProbes(client, config, parsed.scope, parsed.since);
     if (verb === "plan") return await client.idleProbePlan(accountIds, parsed.scope);
     if (verb === "history") return await client.idleProbeHistory(parsed.page ?? 1, parsed.scope);
@@ -1627,6 +1629,8 @@ async function remote(parsed: Parsed, config: ReturnType<typeof loadConfig>, tar
   }
   if (group === "backend" && action === "check") return await client.backendCheck();
   if (group === "upstream-scheduling-v2") {
+    if (action === "review") return reviewScheduling(client, config, parsed.scope, parsed.since,
+      parsed.rounds ?? 2, parsed.accounts ? parseAccountIdSelector(parsed.accounts) : []);
     if (action === "verify") return verifyScheduling(client, parsed.scope, parsed.since, parsed.rounds ?? 2);
     if (action === "scopes") return await client.upstreamSchedulingV2Scopes();
     if (action === "snapshot") {
@@ -1675,7 +1679,7 @@ async function remote(parsed: Parsed, config: ReturnType<typeof loadConfig>, tar
         return await client.upstreamSchedulingV2ModelSyncRun(parsed.scope, accountIds);
       }
     }
-    throw new Error("upstream-scheduling-v2 requires scopes, verify, snapshot, priority-run, plan, or model-sync plan|run|history");
+    throw new Error("upstream-scheduling-v2 requires scopes, review, verify, snapshot, priority-run, plan, or model-sync plan|run|history");
   }
   if (group === "scores" && action === "get") return await client.scores();
   if (group === "scores" && action === "pool-quality") {
@@ -1992,13 +1996,19 @@ export async function runCli(args: string[]): Promise<void> {
     else if (parsed.json && ["observability patrol","observability followup"].includes(summaryCommand)) console.log(parsed.brief?formatPatrolBrief(output):JSON.stringify(output));
     else if (parsed.command.join(" ") === "scores rank") emitScoreRanking(output, parsed.json, parsed.summary);
     else if (parsed.command.join(' ') === 'accounts idle-probe verify' && !parsed.json) printProbeVerification(output);
-    else if (summaryCommand === "upstream-scheduling-v2 verify" && !parsed.json) {
+    else if (["upstream-scheduling-v2 verify","upstream-scheduling-v2 review"].includes(summaryCommand) && !parsed.json) {
       console.log(output.canonicalUrl, "since", output.since, "required", output.required);
       for (const item of output.results as Row[]) {
         const rounds = (item.rounds as Row[] | undefined)?.map(r =>
           [r.created_at, r.status, r.verified_count ?? "?", "/", r.changed_count ?? "?", r.failure_reason, r.score_error].join(" ")).join(" | ");
         console.log(item.scope, item.ok ? "PASS" : "FAIL", (item.probeHealth as Row | undefined)?.state ?? "unknown",
-          rounds ?? "", (item.errors as string[] | undefined)?.join(",") ?? "", item.error ?? "", item.failedSections ?? "");
+          rounds ?? "", (item.errors as string[] | undefined)?.join(",") ?? "", item.error ?? "", item.failedSections ?? "", item.sectionErrors ?? "");
+      }
+      if (output.error) console.error(output.error);
+      if (output.promotion) {
+        const { accounts, ...summary } = output.promotion as Row;
+        console.log("Codex", JSON.stringify(summary));
+        if (parsed.accounts) for (const row of accounts as Row[]) console.log(JSON.stringify(row));
       }
     }
     else if (parsed.command.join(" ") === "priority history") emitPriorityHistory(output, parsed.json, parsed.scope);

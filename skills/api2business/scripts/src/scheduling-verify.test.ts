@@ -29,3 +29,19 @@ test("one failed domain does not discard successful domains", async () => {
   }, null, start, 1);
   expect(result).toMatchObject({ok: false, results: [{scope: "bad", error: "timeout"}, {scope: "good", ok: true}]});
 });
+
+test("invalid or reversed completion times and blocked writes cannot pass", () => {
+  for (const delta of [{completed_at:"invalid"}, {completed_at:"2026-12-11T00:00:00Z"},
+    {automation_blocked_reasons:["incomplete"]}]) {
+    const result = verifyRounds({...snapshot, data:{...snapshot.data, priorityHistory:[{...row,...delta}]}}, Date.parse(start), 1);
+    expect(result.errors).toContain("round-not-verified");
+  }
+});
+
+test("scheduled order follows execution start and exposes section errors", () => {
+  const result = verifyRounds({...snapshot, data:{...snapshot.data, complete:false,
+    sectionStatus:{scores:{state:"failed",error:"read timeout"}},
+    priorityHistory:[{...row,id:"later",execution_started_at:"2026-12-12T10:04:00Z",completed_at:"2026-12-12T10:05:00Z"},
+      {...row,created_at:"2026-12-12T10:01:00Z",completed_at:"2026-12-12T10:02:00Z"}]}}, Date.parse(start),1);
+  expect(result).toMatchObject({ok:false,rounds:[{id:"later"}],sectionErrors:{scores:"read timeout"}});
+});

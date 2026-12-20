@@ -109,7 +109,7 @@ description: >-
 
 - 用 `config add-scope --scope <名称> --file <完整 YAML>` 预览单个新增作用域。
   核对分组、模型和开关后追加 `--confirm`，不替换已存在的其他策略。
-  发布后按[调度发布复验](references/upstream-scheduling.md#调度发布复验)核对独立轮次。
+  发布后按[调度发布复验](references/upstream-scheduling.md#调度发布复验)选择一次只读核验。
 
 - `gateway service-policy [--confirm] --over-api <absolute-http(s)-URL>` 预览或异步收敛
   Sub2API 原生模型准入；状态使用 `workflow status --id <workflow-id>`。
@@ -197,8 +197,8 @@ bun skills/api2business/scripts/api2business-cli.ts --config config/api2business
 - 对缺少采购成本记录的整池账号，先用 `--scope pool --plan-type <type> --unit-cost-cny <CNY>`
   显式声明本批结算单价；该模式只支持单一账号类型，并在计划与确认回读中固定成本。
 - 退役删除按 `operations.accountLifecycle.deleteBatchSize` 分批调用原生批量接口；单批失败会跳过并继续，终态只以排队回读为准，失败且有剩余账号时复用原计划恢复。
-- 调度发布后用 `upstream-scheduling-v2 verify --since <带时区发布时间> --over-api <绝对 URL>`。
-  作用域、观察窗口与异常判读见[调度发布复验](references/upstream-scheduling.md#调度发布复验)。
+- Codex 批次恢复、糖果题提档和兜底流量用 `upstream-scheduling-v2 review`。
+  仅查调度轮次用 `verify`。两者选一，见[调度发布复验](references/upstream-scheduling.md#调度发布复验)。
 - 上游、评分、优先级、探活、定时稳定性观察和截图报错归因的唯一业务权威是
   [上游与调度](references/upstream-scheduling.md)。
 - 模型同步平台禁令、DeepSeek 别名收敛和手动同步要求见

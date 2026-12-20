@@ -118,9 +118,7 @@
   恢复结果的 `tailAccountIds` 表示本批按尾档恢复的账号。
   `unchanged` 表示已启用且无需写入的数量。
   故障停调另查鉴权、权限、余额和供应商状态，不能按样本不足批量清错。
-- 查 `upstream-scheduling-v2 plan --scope codex` 的 `candyPromotion` 和
-  `priorityMode=candy-insufficient-passes`，对照 `priority history --account <ID>` 和原生优先级。
-  区分样本不足、已有足量通过但排名靠后，以及账号自身不可用。
+- 批次核对与单账号异常下钻见[调度发布复验](#调度发布复验)。
 - 调度页「探活题」在答错数和尝试总数右侧显示有效通过进度。达标只代表满足通过次数。
   手机在可用账号的优先级下方同步显示进度，停调和不可用提示优先。
   数字来自评分时刻的快照，不为打开页面额外查询调度计划。复核实际写入按上一条执行。
@@ -816,18 +814,40 @@ bun skills/api2business/scripts/api2business-cli.ts accounts idle-probe review \
 
 ## 调度发布复验
 
-- 收集实际发布时间，等预期轮次结束后运行一次 `upstream-scheduling-v2 verify`。
-  用 `--since` 指定带时区的起点，默认检查所有启用自动调度的作用域。
-  `--scope` 可传逗号列表，`--rounds` 默认 2，最多取快照内最近 25 条历史中的自动轮次。
-  逐域刷新一次，进度写入标准错误；`--json` 保留轮次 ID 和逐域错误。
-- 复验前自查是否使用最终发布时刻，重新发布后重新计时。
-  只认可发布后启动的独立自动轮次，手动轮次、重复记录和旧缓存不能补数。
-  变更零条且回读零条是有效结果。缺值、少轮次、读取失败或回读不符会非零退出。
-  仅对失败域下钻，不重复触发调整。探活历史用 `--page` 分页。
-- 复验后分开报告调度执行、池健康和真实业务质量。
-  先看 `probeHealth`，再核对异常账号的计划与 `accounts inspect` 实际优先级。
-  检查恢复账号是否仍与耗尽账号同档。两轮只能证明短期执行情况，
-  评估防抖需对比同账号多轮反转，不能仅比较变更总数。
+从最终发布或批次恢复回执取带时区的开始时间，等预期轮次结束。
+核对 [Codex 提档](#糖果题提档)时在仓库根执行一次。只查调度执行时将 `review` 换成 `verify`。
+
+```bash
+bun skills/api2business/scripts/api2business-cli.ts upstream-scheduling-v2 review \
+  --since "$released_at" --over-api https://api2business.hwpod.com --json
+```
+
+- 默认核对全部启用自动调度的作用域。只看 Codex 加 `--scope codex`。
+  `--rounds` 默认 2，每域从最近 25 条历史里选取独立自动轮次。
+  `review` 另取一次计划和一次原生批量回读。无需手写 SQL、逐账号查询或重复运行 `verify`。
+- 追加 `--accounts` 和恢复回执里的 ID 列表可查看 `promotion.batch`。
+  仅限制明细输出，全池仍参与检查。原生状态、优先级和当前通过数见 `promotion.accounts`。
+- 发布后没有足量轮次、快照陈旧、轮次失败、实际写回数不符或缺失证据均返回非零。
+  变更和回读同时为零是有效结果。保留其他域的结果，优先看失败域的 `sectionErrors`。
+
+### 账号恢复与提档自查
+
+- [ ] 用户要求的是低优先级自然探活，还是完全隔离？尾档仍能兜底。
+  需要零流量时单独确认隔离方案。核验期间不要重放恢复、手动发题或触发重排。
+- [ ] 核对 `violations` 和 `missing`。未达标账号的目标或原生优先级偏离尾档、批次账号缺失均失败。
+  固定优先级单列。已达标仅获得排名资格，检查 `schedulable` 和 `status` 区分停调及上游错误。
+- [ ] 核对 `mismatches`。计划可能先于下一轮写回，普通排名差异单列。
+  仅对异常账号用 `priority history --scope codex --account <ID>` 对齐生效轮次。
+- [ ] 检查 `groupsSeen`。计划账号可能同时服务候选组以外的业务组。
+  从起点到计划生成时间按左闭右开统计，排除私有探活和配置的中转密钥。
+  自用名单与[用户用量](../../../docs/specs/user-usage.md)共用。
+  `usage` 为计划账号总量，`pendingUsage` 为当前未达标名单的历史用量。
+  外部、自用、身份未知和错误日志行数分别看，候选组内未归入计划的记录见 `outsidePlan`。
+- [ ] `pendingHits` 有命中时核对请求发生时的通过数。当前名单只能用于回溯筛选。
+  错误行可能是切号中间记录，用户影响另查请求链。零命中仅适用于观察窗口。
+- [ ] 分开报告调度执行、`probeHealth`、实际用户影响。比较同账号多轮反转再判断防抖。
+  桌面、手机核图要直接看到逐行进度或停调状态，新增入口要显示初始优先级和兜底提示。
+
 - 成本复盘先查 `observability probe-costs`，再按需对账。
   逐请求关联要先用已知成功记录作阳性对照。对照也未命中时先检查关联键和时间窗，
   不据此声称失败请求全部免费。计费边界见[探活成本](../../../docs/specs/operational-observability.md#探活成本)。

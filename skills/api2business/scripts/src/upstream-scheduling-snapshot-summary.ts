@@ -101,23 +101,28 @@ export function summarizeUpstreamSchedulingSnapshot(snapshot: Row): Row {
 export function verifyRounds(snapshot: Row, since: number, required: number) {
   const data = object(snapshot.data);
   const cache = object(snapshot.cache);
+  const start = (row: Row) => Date.parse(String(row.execution_started_at ?? row.created_at));
   const seen = new Set<unknown>();
   const rounds = rows(data?.priorityHistory).filter(r => {
     if (r.trigger_type !== "automatic" || !r.id || seen.has(r.id)
-      || !(Date.parse(String(r.execution_started_at ?? r.created_at)) >= since)) return false;
+      || !(start(r) >= since)) return false;
     seen.add(r.id);
     return true;
-  }).sort((a,b) => Date.parse(String(b.created_at)) - Date.parse(String(a.created_at)))
-    .slice(0, required).map(r => pick(r, ["id", "created_at", "completed_at", "status",
+  }).sort((a,b) => start(b) - start(a))
+    .slice(0, required).map(r => pick(r, ["id", "created_at", "execution_started_at", "completed_at", "status",
       "changed_count", "verified_count", "failure_reason", "score_error", "automation_blocked_reasons"]));
   const errors: string[] = [];
   if (snapshot.ok !== true || data?.complete !== true || cache?.complete !== true
     || cache.state !== "refreshed" || cache.error) errors.push("snapshot-incomplete-or-stale");
   if (rounds.length < required) errors.push("insufficient-automatic-rounds");
-  if (rounds.some(r => r.status !== "applied" || !r.completed_at || r.failure_reason || r.score_error
+  if (rounds.some(r => r.status !== "applied" || !(Date.parse(String(r.completed_at)) >= start(r))
+    || (Array.isArray(r.automation_blocked_reasons) && r.automation_blocked_reasons.length > 0)
+    || r.failure_reason || r.score_error
     || !Number.isSafeInteger(r.changed_count) || Number(r.changed_count) < 0
     || r.changed_count !== r.verified_count)) errors.push("round-not-verified");
-  return { ok: !errors.length, errors, rounds, probeHealth: data?.probeHealth,
+  const sectionErrors = Object.fromEntries(Object.entries(object(data?.sectionStatus) ?? {})
+    .flatMap(([key, section]) => object(section)?.error ? [[key, object(section)?.error]] : []));
+  return { ok: !errors.length, errors, rounds, sectionErrors, probeHealth: data?.probeHealth,
     failedSections: cache?.failedSections, error: cache?.error ?? snapshot.error };
 }
 
@@ -142,6 +147,7 @@ export async function verifyScheduling(client: {
     const timer = setInterval(progress, 10000);
     try {
       const snapshot = await client.upstreamSchedulingV2Snapshot(name, true);
+      if (snapshot.ok === false && snapshot.error) throw new Error(String(snapshot.error));
       if (snapshot.scope !== name) throw new Error("快照作用域不匹配");
       results.push({ scope: name, ...verifyRounds(snapshot, Date.parse(since), required), elapsedMs: Date.now()-start });
     } catch (error) {

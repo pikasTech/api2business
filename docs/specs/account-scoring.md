@@ -15,7 +15,8 @@
   第二套缺失数据或缓存状态机。
 - 自动优先级调度按作用域功能开关独立运行，计划生成、写入和回读分开验收。
   - Codex 糖果题的最低通过次数只约束动态提档。账号继续保留调度和探活资格，
-    计数、尾档和复验见[糖果题提档](../../skills/api2business/references/upstream-scheduling.md#糖果题提档)。
+    计数与尾档见[糖果题提档](../../skills/api2business/references/upstream-scheduling.md#糖果题提档)。
+    计划、原生写回与流量归属分开核对，见[调度发布复验](../../skills/api2business/references/upstream-scheduling.md#调度发布复验)。
   - 查询预算与保持评分语义的性能验收见
     [评分查询性能与自动调度](../../skills/api2business/references/upstream-scheduling.md#评分查询性能与自动调度)。
 - 零样本账号的暖启动均值、最低档排除和 `150` 空池回退只定义于

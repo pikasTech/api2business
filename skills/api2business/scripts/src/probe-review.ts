@@ -1,3 +1,4 @@
+import { candyPlan } from "./candy-plan";
 import { readSnapshotAwaitingBackgroundRefresh } from "./snapshot-read";
 import type { AdminHttpClient } from "../../../../src/admin-http-client";
 
@@ -45,7 +46,7 @@ function message(error: unknown) {
   return error instanceof Error ? error.message : String(error);
 }
 
-export async function probeReview(client: Client, scope: string | null, minutes: number, now = Date.now()) {
+export async function probeReview(client: Client, scope: string | null, minutes: number, now = Date.now(), expectCandy = false) {
   if (!scope?.trim() || scope.includes(",")) throw new Error("review 需要单个 --scope");
   if (!Number.isInteger(minutes) || minutes < 1 || minutes > 1440)
     throw new Error("--window-minutes 必须为 1 至 1440");
@@ -129,17 +130,17 @@ export async function probeReview(client: Client, scope: string | null, minutes:
   const planRows = new Map<number,Row>();
   let promotion: Row | undefined;
   let planError: string | null = null;
-  if (scope === "codex" && (snapshot.features as Row)?.planRead && client.upstreamSchedulingV2Plan) {
+  if (scope === "codex" && !snapshotError && (expectCandy || (snapshot.features as Row)?.planRead)) {
     try {
+      if (!client.upstreamSchedulingV2Plan) throw new Error("提档计划读取入口缺失");
       const plan: Row = await client.upstreamSchedulingV2Plan(scope);
       requireSuccess(plan,"提档计划");
-      if (plan.profile?.candyMinimumPasses !== undefined) {
-        const changes = rows(plan.changes,"plan");
-        const pending = changes.filter(x => x.priorityMode === "candy-insufficient-passes");
-        const pendingCount = pending.length;
-        if (pendingCount !== plan.profile.candyPendingCount) throw new Error("糖果题待积累数量与明细不符");
-        for (const change of changes) planRows.set(accountId(change),change);
-        promotion = {generatedAt:plan.generatedAt, required:plan.profile.candyMinimumPasses,pendingCount,
+      if (plan.scope !== scope) throw new Error("提档计划作用域不匹配");
+      if (plan.profile?.candyMinimumPasses !== undefined || expectCandy
+          || plan.changes?.some((r: Row) => r.candyPromotion)) {
+        const {changes,pending,required} = candyPlan(plan);
+        for (const change of changes) planRows.set(change.accountId,change);
+        promotion = {generatedAt:plan.generatedAt, required,pendingCount:pending.length,
           pendingTailUpdates:pending.filter(x => x.beforePriority < x.desiredPriority).map(accountId)};
       }
     } catch (error) { planError = message(error); }

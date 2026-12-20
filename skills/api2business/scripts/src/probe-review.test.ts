@@ -142,7 +142,7 @@ test("fresh snapshot already spanning the window avoids a history read and carri
     upstreamSchedulingV2Snapshot:async()=>({...snapshot,features:{planRead:true},data:{...snapshot.data,
       sectionStatus:{"probe-history":{state:"fresh",observedAt:new Date(now).toISOString()}},
       probeHistory:{ok:true,pagination:{page:1,totalPages:1},records:[round]}}}),
-    upstreamSchedulingV2Plan:async()=>({ok:true,profile:{candyMinimumPasses:3,candyPendingCount:1},changes:[
+    upstreamSchedulingV2Plan:async()=>({ok:true,scope:"codex",profile:{candyMinimumPasses:3,candyPendingCount:1},changes:[
       {accountId:1,priorityMode:"candy-insufficient-passes",beforePriority:110,desiredPriority:300,candyPromotion:{passed:1,required:3}},
     ]}),
     idleProbeHistory:async()=>{historyRequests++;throw new Error("not needed");},
@@ -179,4 +179,16 @@ test("partial failures name the unavailable source without discarding other find
     upstreamSchedulingV2Snapshot:async()=>({...await client.upstreamSchedulingV2Snapshot(),features:{planRead:true}}),
   },"codex",30,now);
   expect(planFailed).toMatchObject({ok:false,planError:"transport timeout",observed:1,rounds:2});
+});
+
+test("cross-scope and incomplete promotion plans cannot silently become empty progress", async () => {
+  const client = fixture();
+  for (const plan of [{scope:"gemini"}, {scope:"codex",profile:{}}, {scope:"codex",profile:{candyMinimumPasses:3,candyPendingCount:0},changes:[{accountId:1,priorityMode:"stable-rank"}]}]) {
+    const result = await probeReview({...client,
+      upstreamSchedulingV2Snapshot:async()=>({...await client.upstreamSchedulingV2Snapshot(),features:{planRead:true}}),
+      upstreamSchedulingV2Plan:async()=>({ok:true,...plan})},"codex",30,now,true);
+    expect(result.ok).toBe(false);
+    expect(result.planError).toMatch(/作用域|提档/);
+    expect(result.observed).toBe(1);
+  }
 });
