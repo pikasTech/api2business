@@ -45,6 +45,7 @@ import { runBoundedProcess } from "../../../../src/bounded-process";
 import { readSecret } from "../../../../src/secrets";
 import { runAccountProbeL0, verifyRetirement } from "./account-probe-l0";
 import { probeReview } from "./probe-review";
+import { upstreamCreate } from "./upstream-create";
 import { printProbeVerification, verifyIdleProbes } from "./verify-idle-probes";
 import { balanceNumber } from "../../../../static/balance-format.js";
 import { BugTeamClient } from "./bugteam-client";
@@ -147,15 +148,6 @@ interface Parsed {
 
 function record(value: unknown): Record<string, unknown> | null {
   return typeof value === "object" && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : null;
-}
-
-function parseGroupIds(raw: string | null, command: string): number[] {
-  if (raw === null) throw new Error(`${command} requires --groups <id,id,...>; resolve live business groups before writing`);
-  const values = raw.split(",").map((item) => Number(item.trim()));
-  if (values.length === 0 || values.some((value) => !Number.isSafeInteger(value) || value <= 0)) {
-    throw new Error(`${command} requires --groups with positive integer IDs`);
-  }
-  return [...new Set(values)].sort((left, right) => left - right);
 }
 
 const schedulingPlatforms = ["openai", "anthropic", "grok", "deepseek", "opencode_go", "command_code", "gemini"] as const;
@@ -515,7 +507,7 @@ function help(): Record<string, unknown> {
       "upstreams template [--accounts <id-or-range,...>] [--confirm] --over-api <absolute-http(s)-URL>",
       "upstreams initialize --accounts <id-or-range,...> [--confirm] --over-api <absolute-http(s)-URL> (模板、探活及 Codex 强制 Responses)",
       "upstreams isolation --accounts <id-or-range,...> [--confirm] --over-api <absolute-http(s)-URL>",
-      "upstreams create --platform openai|grok|anthropic|deepseek|gemini --base-url <https-url> --suffix <name> --groups <id,id,...> [--pool-mode true|false] [--rate <temporary CNY/API_USD>] [--priority 1 --capacity 16 --recharge-cny CNY] --api-key-stdin [--confirm] --over-api <absolute-http(s)-URL>",
+      "upstreams create --platform openai|grok|anthropic|deepseek|gemini --base-url <https-url> --suffix <name> --groups <id,id,...> [--pool-mode true|false] [--rate <temporary CNY/API_USD>] [--priority N --capacity N --recharge-cny CNY] --api-key-stdin [--confirm] --over-api <absolute-http(s)-URL>",
       "upstreams update --id <account-id> [--base-url <https-url>] [--suffix <name>] [--rate <CNY/API_USD>] [--groups <id,id,...>] [--template-only] [--confirm] --over-api <absolute-http(s)-URL>",
       "upstreams recharge --base-url <https-url> --recharge-cny <CNY> [--idempotency-key <key>] [--confirm] --over-api <absolute-http(s)-URL>",
       "upstreams recharge-status --id <workflow-id> --over-api <absolute-http(s)-URL>",
@@ -1333,31 +1325,7 @@ async function remote(parsed: Parsed, config: ReturnType<typeof loadConfig>, tar
     return await verifyRechargeWorkflow(client, { workflowId: parsed.id });
   }
   if (group === "upstreams" && action === "create") {
-    if (!parsed.platform || !["openai", "grok", "anthropic", "deepseek", "gemini"].includes(parsed.platform)) throw new Error("upstreams create requires --platform openai|grok|anthropic|deepseek|gemini");
-    if (!parsed.baseUrl || !parsed.suffix) throw new Error("upstreams create requires --base-url and --suffix");
-    const groupIds = parseGroupIds(parsed.groups, "upstreams create");
-    if (!parsed.apiKeyStdin) throw new Error("upstreams create requires --api-key-stdin; API keys are never accepted in argv");
-    const input = { platform: parsed.platform, poolMode: parsed.poolMode ?? false, baseUrl: parsed.baseUrl, suffix: parsed.suffix,
-      ...(parsed.rate === null ? {} : { rateCnyPerApiUsd: parsed.rate }),
-      priority: parsed.priority ?? 1, capacity: parsed.capacity ?? 16,
-      groupIds, rechargeCny: parsed.rechargeCny };
-    if (!parsed.confirm) return {
-      ok: true,
-      mutation: false,
-      action: "upstream-create",
-      plan: {
-        ...input,
-        rateSource: parsed.rate === null
-          ? "operations.upstreamManagement.createBootstrapRateCnyPerApiUsd; create 后自动探测并同步"
-          : "explicit-temporary; create 后自动探测并同步",
-        apiKey: "stdin:redacted",
-        onboarding: { modelMappingSync: true, failoverTemplate: "same-platform", probeIsolation: true, manualProbe: true,
-          responsesMode: parsed.platform === "openai" ? "force_responses" : "not-applicable" },
-      },
-      hint: "add --confirm to execute",
-    };
-    const apiKey = await readSecretLine("--api-key-stdin");
-    return await client.upstreamCreate({ ...input, apiKey }, `upstream-create-${crypto.randomUUID()}`);
+    return await upstreamCreate(client, config, parsed, readSecretLine);
   }
   if (group === "upstreams" && action === "update") {
     const id = Number(parsed.id);

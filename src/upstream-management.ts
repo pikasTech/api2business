@@ -27,6 +27,7 @@ import { providerActualCostUsd, upstreamCostBasisSql } from "./upstream-cost-sql
 import { summarizeQuotaProviderCoverage, summarizeQuotaWindowCoverage } from "./upstream-usage";
 import { configuredWalletKey } from "./upstream-wallet";
 import { initializeUpstreams } from "./upstream-onboarding";
+import { candyEntryPolicy, candyEntryPriority, enteringCandyPool, recoverUpstreams, verifyEntryPriority } from "./candy-entry";
 import { apiKeyTemplatePolicy, compareTemplateRules } from "./converted-api-key-policy";
 
 type Row = Record<string, unknown>;
@@ -446,6 +447,7 @@ export class UpstreamManagementService {
       ok: true,
       defaults: {
         priority: settings.priority,
+        candyEntry: candyEntryPolicy(this.config),
         capacity: settings.capacity,
         groupIds: [...settings.groupIds],
       },
@@ -632,9 +634,11 @@ export class UpstreamManagementService {
     const ids = [...new Set(accountIds)].sort((left, right) => left - right);
     if (ids.length === 0 || ids.some((id) => !positiveInteger(id))) throw new Error("上游恢复需要至少一个有效账号 ID");
     if (!this.runtime) throw new UpstreamManagementError("Api2Business Sub2API runtime mutation service 不可用", 503, { operation: "recovery" });
-    await this.runtime.recoverAccounts(ids, this.config.operations.upstreamManagement.mutationTimeoutMs);
-    const accounts = await Promise.all(ids.map((id) => this.accountQuery(id)));
-    return { ok: true, operation: "recover", recoveredAccountIds: ids, accounts: accounts.filter(Boolean), recovered: ids.length };
+    const before = await this.recoveryAccounts(ids);
+    const recovery = await recoverUpstreams(this.config, this.runtime, before);
+    const recovered = recovery.recoveredAccountIds.length;
+    const accounts = recovered ? await this.recoveryAccounts(ids, true) : before;
+    return { ok: true, operation: "recover", ...recovery, accounts, recovered, unchanged: ids.length - recovered };
   }
 
   async submitPause(accountIds: number[], operationIdValue?: string | null): Promise<Record<string, unknown>> {
@@ -899,6 +903,31 @@ export class UpstreamManagementService {
   async workflowStatus(id: string): Promise<Record<string, unknown>> {
     if (!this.temporal) throw new UpstreamManagementError("Temporal worker 当前不可用", 503, { operation: "status" });
     return await this.temporal.status(id);
+  }
+
+  private async recoveryAccounts(ids: number[], verify = false): Promise<UpstreamAccount[]> {
+    const query = await this.reads.query<Row>({
+      key: `upstream-recovery-accounts:${ids.join(",")}`, kind: "upstream-recovery-accounts",
+      priority: "manual", cacheMode: "bypass-cache",
+      sql: `${accountSelect}
+        WHERE a.deleted_at IS NULL AND LOWER(a.type) = 'apikey'
+          AND a.id = ANY(string_to_array($1::text, ',')::bigint[])
+        GROUP BY a.id ORDER BY a.id`,
+      parameters: [ids.join(",")],
+    });
+    const entries = this.readLedger();
+    const totals = rechargeTotalsByAccount(entries);
+    const accounts = query.rows.map(row => rowToAccount(row, totals, entries));
+    const found = new Set(accounts.filter(a => a.type.toLowerCase() === "apikey").map(a => a.id));
+    const missing = ids.filter(id => !found.has(id));
+    if (missing.length || accounts.length !== ids.length) throw new UpstreamManagementError(
+      `上游恢复目标与 API-key 账号不一致，缺少 ${missing.join(",") || "唯一账号"}`, 502, { operation: "recovery" });
+    if (verify) {
+      const mismatch = accounts.filter(account => account.status !== "active" || !account.schedulable);
+      if (mismatch.length) throw new UpstreamManagementError(
+        `上游恢复回读不一致，账号 ${mismatch.map(account => account.id).join(",")}`, 502, { operation: "recovery", partial: true });
+    }
+    return accounts;
   }
 
   private async accountQuery(id: number): Promise<UpstreamAccount | null> {
@@ -1588,7 +1617,7 @@ export class UpstreamManagementService {
       ? null : validateRecharge(input.rechargeCny);
     const name = formatUpstreamName(baseUrl, suffix, rate);
     const settings = this.config.operations.upstreamManagement;
-    const priority = input.priority === undefined || input.priority === null || input.priority === ""
+    const requestedPriority = input.priority === undefined || input.priority === null || input.priority === ""
       ? settings.priority : validatePriority(input.priority);
     const capacity = input.capacity === undefined || input.capacity === null || input.capacity === ""
       ? settings.capacity : validateCapacity(input.capacity);
@@ -1599,6 +1628,14 @@ export class UpstreamManagementService {
     let createError: unknown = null;
     let account = await this.accountQueryByIdentity(name, baseUrl);
     let recovered = account !== null;
+    const newPriority = candyEntryPriority(this.config, input.platform, groupIds);
+    // Retrying creation after the account has earned a rank must not reset that rank.
+    const creationPriority = (existing: UpstreamAccount | null) => {
+      if (!existing) return newPriority ?? requestedPriority;
+      if (newPriority === undefined) return requestedPriority;
+      return enteringCandyPool(this.config, existing, groupIds) ?? existing.priority ?? requestedPriority;
+    };
+    let priority = creationPriority(account);
     if (account && recharge === null) {
       const existingProbe = this.probeIsolation?.get(account.id) ?? null;
       const expectedGroups = [...new Set([
@@ -1652,6 +1689,7 @@ export class UpstreamManagementService {
     if (createError !== null) recovered = true;
     const resolvedAccountId = account.id;
     const resolvedAccount = account;
+    if (recovered) priority = creationPriority(resolvedAccount);
     // 保留稳定 ID；worker 在同一作业中初始化并核验，不把创建成功当成配置齐全。
     const warnings: string[] = [];
     const postProcess = async () => {
@@ -1703,6 +1741,15 @@ export class UpstreamManagementService {
       }
     };
     await postProcess();
+    if (newPriority !== undefined && (!recovered || enteringCandyPool(this.config, account, groupIds) !== undefined)) {
+      try {
+        if (!this.runtime) throw new Error("Sub2API runtime mutation service 不可用");
+        await verifyEntryPriority(this.runtime, [resolvedAccountId], priority, settings.mutationTimeoutMs);
+        account = { ...account, priority };
+      } catch (error) {
+        warnings.push(`账号 ${resolvedAccountId} 已创建，初始优先级未核实：${safeMessage(error instanceof Error ? error.message : String(error))}`);
+      }
+    }
     let accounting: Record<string, unknown> | null = null;
     if (recharge !== null) {
       try {
@@ -1726,7 +1773,7 @@ export class UpstreamManagementService {
       account = refreshed;
     }
     return {
-      ok: true,
+      ok: warnings.length === 0,
       operation: recovered ? "create-recovered" : "create",
       recovered,
       account,
@@ -1841,9 +1888,11 @@ export class UpstreamManagementService {
       templateRules,
     );
     const groupIds = input.groupIds === undefined ? undefined : validateGroupIds(input.groupIds);
+    const initialPriority = groupIds && enteringCandyPool(this.config, account, groupIds);
     await this.runtime.configureApiKeyAccounts([id], {
       ...(name && name !== account.name ? { name } : {}),
       ...(groupIds ? { group_ids: groupIds } : {}),
+      ...(initialPriority === undefined ? {} : { priority: initialPriority }),
       credentials: {
         ...(baseUrl !== account.baseUrl ? { base_url: baseUrl } : {}),
         ...(templatePolicy.converted ? {
@@ -1862,6 +1911,9 @@ export class UpstreamManagementService {
         }),
       },
     }, this.config.operations.upstreamManagement.mutationTimeoutMs, account.platform);
+    if (initialPriority !== undefined) {
+      await verifyEntryPriority(this.runtime, [id], initialPriority, this.config.operations.upstreamManagement.mutationTimeoutMs);
+    }
     const updated = await this.accountQuery(id);
     if (!updated) throw new UpstreamManagementError("runtime 改名完成但排队查询未找到账号", 502, { operation: "update", accountId: id });
     return { ok: true, operation: "update", account: updated };
@@ -1883,30 +1935,24 @@ export class UpstreamManagementService {
     });
     const walletAccounts = await this.walletAccounts(account.baseUrl);
     const recoveryTargets = walletAccounts.filter((candidate) => candidate.status !== "active" || !candidate.schedulable);
-    const recoveredAccountIds: number[] = [];
-    const recoveryErrors: string[] = [];
+    let recovery: Awaited<ReturnType<typeof recoverUpstreams>> = { recoveredAccountIds: [], tailAccountIds: [] };
+    let refreshed: UpstreamAccount | null;
     if (recoveryTargets.length && !this.runtime) throw new UpstreamManagementError(
       "充值已记账，但 Api2Business Sub2API runtime mutation service 不可用",
       502,
       { operation: "recovery", partial: true, accountId: id, accounting },
     );
-    if (recoveryTargets.length) {
+    if (recoveryTargets.length && this.runtime) {
       try {
-        await this.runtime!.recoverAccounts(
-          recoveryTargets.map((candidate) => candidate.id),
-          this.config.operations.upstreamManagement.mutationTimeoutMs,
-        );
-        recoveredAccountIds.push(...recoveryTargets.map((candidate) => candidate.id));
+        recovery = await recoverUpstreams(this.config, this.runtime, recoveryTargets);
+        const ids = [...new Set([id,...recovery.recoveredAccountIds])];
+        refreshed = (await this.recoveryAccounts(ids, true)).find(candidate => candidate.id === id) ?? null;
       } catch (error) {
-        recoveryErrors.push(error instanceof Error ? error.message : String(error));
+        throw new UpstreamManagementError(
+          `充值已记账，同源账号恢复失败：${error instanceof Error ? error.message : String(error)}`,
+          502, { operation: "recovery", partial: true, accountId: id, accounting });
       }
-    }
-    if (recoveryErrors.length) throw new UpstreamManagementError(
-      `充值已记账，同源账号部分恢复失败：${recoveryErrors.join("；")}`,
-      502,
-      { operation: "recovery", partial: true, accountId: id, accounting },
-    );
-    const refreshed = await this.accountQuery(id);
+    } else refreshed = await this.accountQuery(id);
     if (!refreshed) throw new UpstreamManagementError("充值完成但排队查询未找到账号", 502, {
       operation: "recharge", partial: true, accountId: id, accounting,
     });
@@ -1916,8 +1962,8 @@ export class UpstreamManagementService {
       operation: "recharge",
       account,
       accounting,
-      recovered: recoveredAccountIds.length > 0,
-      recoveredAccountIds,
+      recovered: recovery.recoveredAccountIds.length > 0,
+      ...recovery,
       walletAccountIds: walletAccounts.map((candidate) => candidate.id),
     };
   }

@@ -248,7 +248,7 @@ export function upstreamWriteHelp(action: UpstreamWriteAction): Record<string, u
       "--accounts": "必填；正整数账号 ID，可用逗号列表或闭区间范围；执行前去重并排序",
       "--confirm": "写入确认；省略时只返回账号 IDs 和 mutation=false",
     },
-    behavior: "默认只读预览并返回 mutation=false；--confirm 提交异步恢复作业，将目标账号设为 active 且 schedulable=true。不会充值、切号、改分组、改模板或删除账号。",
+    behavior: "默认只读预览，返回 mutation=false。--confirm 仅恢复尚未启用的 API-key 账号。Codex 糖果题动态账号恢复时同时设为尾档，已启用账号保留原排名。",
     verification: "先用 upstreams status --id <workflow-id> 和同一绝对 URL 追到终态，再原生回读每个账号的 status、schedulable、额度与上游可用性；recovered 计数不证明上游已恢复供给。",
   };
   if (action === "status") return {
@@ -475,7 +475,7 @@ export function upstreamCreateHelp(): Record<string, unknown> {
   return {
     ok: true,
     command: "upstreams create",
-    usage: `${entry} --config <owning-YAML> upstreams create --platform <platform> --base-url <https-url> --suffix <name> --groups <id,id,...> --api-key-stdin [--pool-mode true|false] [--rate <temporary-CNY/API_USD>] [--priority 1 --capacity 16 --recharge-cny <CNY>] [--confirm] --over-api <absolute-http(s)-URL> [--json]`,
+    usage: `${entry} --config <owning-YAML> upstreams create --platform <platform> --base-url <https-url> --suffix <name> --groups <id,id,...> --api-key-stdin [--pool-mode true|false] [--rate <temporary-CNY/API_USD>] [--priority N --capacity N --recharge-cny <CNY>] [--confirm] --over-api <absolute-http(s)-URL> [--json]`,
     options: {
       "--config": configOption,
       "--platform": "必填；openai、grok、anthropic、deepseek 或 gemini",
@@ -484,8 +484,8 @@ export function upstreamCreateHelp(): Record<string, unknown> {
       "--groups": "必填；实时解析出的业务分组 ID，逗号列表；不提供默认业务分组",
       "--pool-mode": "可选；true 或 false，按平台模板与 owning policy 校验",
       "--rate": "可选；创建后探测前的临时 CNY/API_USD 费率，不能替代最终费率回读",
-      "--priority": "可选；正整数账号优先级，默认 1",
-      "--capacity": "可选；正整数账号并发，默认 16",
+      "--priority": "可选。新建 Codex 糖果题动态账号按配置从尾档开始，该参数不能覆盖。其他账号默认使用上游管理配置。",
+      "--capacity": "可选。正整数账号并发，默认使用上游管理配置。",
       "--recharge-cny": "可选；创建后充值的人民币金额",
       "--api-key-stdin": secretStdinOption,
       "--confirm": "执行确认；省略时只返回脱敏计划且不读取 stdin",
