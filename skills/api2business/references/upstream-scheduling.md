@@ -125,15 +125,22 @@ bun skills/api2business/scripts/api2business-cli.ts accounts idle-probe review \
    按轮次开始时间取左闭右开窗口，只统计自动轮次。核对 statuses、modes 和 reasons。
    轮次 partial 时逐项区分答错、格式异常、回执失败和 HTTP 错误。
 2. 对照当前应测名单。missing 表示窗口内缺自动题证据，modelSkipped 表示模型不匹配。
+   coverage.missingAccountIds 表示网关缺少可归属的探活记录，两者分别核对。
+   覆盖接口发现缺口时保留名单，不能把有缺口的有效查询判为读取失败。
    先看高分未测账号的模型、绑定、启停和轮转记录。暂停原因及恢复授权另查，不能凭高分解禁。
    observed 只说明见到题证据。零轮次或没有合格账号时不报全覆盖。
 3. 按账号 ID 和上游 URL 核对。attempts 和 candyWrong 属于观察窗口。
    candy、score 和 priority 来自 snapshotAt 对应快照。页面从左到右先看评分、优先级和账号，
    再看探活题的错数与有效题数。无样本与零错分开显示。桌面和手机都核对首屏顺序。
 4. 高分处于尾档时，对齐优先级计划的排序分、固定规则、候选排名、最近自动写入和回读时间。
+   Codex 的 promotion 给出计划时点、门槛、待积累数和待回尾档的账号。
+   每个账号的 candyPromotion 取自线上计划，不能用 30 分钟复盘次数替代[正式提档窗口](#糖果题提档)。
    快照只证明当前值。需要证明变化时对比切换前后记录，不能从单个优先级反推扣分。
 5. ok 表示查询与证据完整性。快照过期、分项缺失或尝试数超过题证据数时保留结果并退出非零。
-   先读 cacheError、snapshotErrors 和 issues，只下钻异常轮次，不重跑探针。
+   先读 coverageError、snapshotError、cacheError、snapshotErrors、historyError、planError 和 issues。
+   只下钻异常轮次，不重跑探针。覆盖请求失败时只展示已有题证据，不生成漏测名单。
+   历史分页超时保留已读证据。historySource 为 partial-snapshot 时只取到快照首页，
+   未看到的账号标 history_unavailable，不能按漏测或全覆盖报告。
    换题成本见[探活成本](../../../docs/specs/operational-observability.md#探活成本)。
 
 ## 配置收口与事故复盘

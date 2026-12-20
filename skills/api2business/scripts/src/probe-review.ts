@@ -1,7 +1,8 @@
 import { readSnapshotAwaitingBackgroundRefresh } from "./snapshot-read";
 import type { AdminHttpClient } from "../../../../src/admin-http-client";
 
-type Client = Pick<AdminHttpClient, "idleProbeHistory" | "upstreamSchedulingV2Snapshot" | "idleProbeCoverage">;
+type Client = Pick<AdminHttpClient, "idleProbeHistory" | "upstreamSchedulingV2Snapshot" | "idleProbeCoverage">
+  & Partial<Pick<AdminHttpClient, "upstreamSchedulingV2Plan">>;
 type Row = Record<string, any>;
 function accountId(row: Row): number {
   const id = Number(row.accountId);
@@ -19,11 +20,55 @@ function rows(value: unknown, source: string): Row[] {
   return value;
 }
 
+// Coverage ok=false can be a complete query describing uncovered accounts.
+// Validate the counts and IDs before treating it as a finding, not an API failure.
+function coverageRows(coverage: Row) {
+  if (coverage.ok !== true && (coverage.ok !== false || coverage.error || !Array.isArray(coverage.accounts))) {
+    requireSuccess(coverage,"探活覆盖");
+  }
+  const accounts = rows(coverage.accounts,"coverage");
+  if (coverage.ok === true) return accounts;
+  const required = accounts.filter(x => x.coverageRequired === true);
+  const missing = required.filter(x => x.covered === false).map(accountId);
+  const ids = new Set(Array.isArray(coverage.missingAccountIds) ? coverage.missingAccountIds : []);
+  if (!missing.length || missing.length !== coverage.missingCount || ids.size !== missing.length
+      || coverage.missingAccountIds.length !== missing.length || new Set(missing).size !== missing.length
+      || required.some(x => typeof x.covered !== "boolean")
+      || coverage.targetCount !== required.length || coverage.coveredCount !== required.length - missing.length
+      || missing.some(id => !ids.has(id))) {
+    throw new Error("探活覆盖回执缺少一致的应测、已测和缺口明细");
+  }
+  return accounts;
+}
+
+function message(error: unknown) {
+  return error instanceof Error ? error.message : String(error);
+}
+
 export async function probeReview(client: Client, scope: string | null, minutes: number, now = Date.now()) {
   if (!scope?.trim() || scope.includes(",")) throw new Error("review 需要单个 --scope");
   if (!Number.isInteger(minutes) || minutes < 1 || minutes > 1440)
     throw new Error("--window-minutes 必须为 1 至 1440");
   const start = now - minutes * 60000;
+  const [coverageRead, snapshotRead] = await Promise.allSettled([
+    client.idleProbeCoverage(minutes, scope),
+    readSnapshotAwaitingBackgroundRefresh({ read: () => client.upstreamSchedulingV2Snapshot(scope) }),
+  ]);
+  const coverageError = coverageRead.status === "rejected" ? message(coverageRead.reason) : null;
+  const snapshotError = snapshotRead.status === "rejected" ? message(snapshotRead.reason) : null;
+  const coverage: Row = coverageRead.status === "fulfilled" ? coverageRead.value : {};
+  const snapshot: Row = snapshotRead.status === "fulfilled" ? snapshotRead.value : {data:{accounts:[]}};
+  if (!snapshotError) requireSuccess(snapshot, "评分快照");
+  const data = snapshot.data as Row;
+  const cache = snapshot.cache as Row | undefined;
+  const eligible = new Map((coverageError ? [] : coverageRows(coverage)).map((x) => [accountId(x), x]));
+  const scores = new Map(rows(data?.accounts, "snapshot").map((x) => [accountId(x), x]));
+  const cachedPage = data.probeHistory as Row | undefined;
+  const historyPart = data.sectionStatus?.["probe-history"];
+  const currentPage = cachedPage?.ok === true && cachedPage.pagination?.page === 1
+    && historyPart?.state === "fresh" && Date.parse(historyPart.observedAt) >= now;
+  let historyError: string | null = null;
+  let historySource = currentPage ? "snapshot" : "history";
   const seen = new Set<string>();
   const counts = new Map<number, number>();
   const reasons = new Map<string, number>();
@@ -33,7 +78,15 @@ export async function probeReview(client: Client, scope: string | null, minutes:
   const statuses = new Map<string, number>();
   const wrong = new Map<number, number>();
   for (let page = 1; page <= 200; page++) {
-    const h = await client.idleProbeHistory(page, scope);
+    let h: Row;
+    try {
+      h = page === 1 && currentPage ? cachedPage! : await client.idleProbeHistory(page,scope);
+    } catch (error) {
+      historyError = `探活历史第 ${page} 页读取失败：${message(error)}`;
+      if (page !== 1 || cachedPage?.ok !== true || cachedPage.pagination?.page !== 1) break;
+      historySource = "partial-snapshot";
+      h = cachedPage;
+    }
     requireSuccess(h, "探活历史第 " + page + " 页");
     const pages = Number((h.pagination as Row)?.totalPages);
     if (!Number.isSafeInteger(pages) || pages < 1) throw new Error("探活历史分页无效");
@@ -70,23 +123,32 @@ export async function probeReview(client: Client, scope: string | null, minutes:
         modes.set(mode, (modes.get(mode) ?? 0) + 1);
       }
     }
-    if (done || page >= pages) break;
+    if (historyError || done || page >= pages) break;
     if (page === 200) throw new Error("历史超过 200 页，请缩短窗口");
   }
-  const coverage = await client.idleProbeCoverage(minutes, scope);
-  requireSuccess(coverage, "探活覆盖");
-  const snapshot = await readSnapshotAwaitingBackgroundRefresh({
-    read: () => client.upstreamSchedulingV2Snapshot(scope),
-  });
-  requireSuccess(snapshot, "评分快照");
-  const data = snapshot.data as Row;
-  const cache = snapshot.cache as Row | undefined;
-  const eligible = new Map(rows(coverage.accounts, "coverage").map((x) => [accountId(x), x]));
-  const scores = new Map(rows(data?.accounts, "snapshot").map((x) => [accountId(x), x]));
+  const planRows = new Map<number,Row>();
+  let promotion: Row | undefined;
+  let planError: string | null = null;
+  if (scope === "codex" && (snapshot.features as Row)?.planRead && client.upstreamSchedulingV2Plan) {
+    try {
+      const plan: Row = await client.upstreamSchedulingV2Plan(scope);
+      requireSuccess(plan,"提档计划");
+      if (plan.profile?.candyMinimumPasses !== undefined) {
+        const changes = rows(plan.changes,"plan");
+        const pending = changes.filter(x => x.priorityMode === "candy-insufficient-passes");
+        const pendingCount = pending.length;
+        if (pendingCount !== plan.profile.candyPendingCount) throw new Error("糖果题待积累数量与明细不符");
+        for (const change of changes) planRows.set(accountId(change),change);
+        promotion = {generatedAt:plan.generatedAt, required:plan.profile.candyMinimumPasses,pendingCount,
+          pendingTailUpdates:pending.filter(x => x.beforePriority < x.desiredPriority).map(accountId)};
+      }
+    } catch (error) { planError = message(error); }
+  }
   const accounts = [...new Set([...scores.keys(), ...eligible.keys(), ...counts.keys()])].map((id) => {
     const x = scores.get(id);
+    const change = planRows.get(id);
     const current = eligible.get(id);
-    const state = !current
+    const state = coverageError ? "coverage_unavailable" : !current
       ? "outside_coverage"
       : current.modelSkipped
         ? "model_skipped"
@@ -94,13 +156,15 @@ export async function probeReview(client: Client, scope: string | null, minutes:
           ? "inactive"
           : counts.has(id)
             ? "observed"
-            : "missing";
+            : historyError ? "history_unavailable" : "missing";
     return {
       id,
       url: x?.baseUrl ?? null,
       score: x?.score ?? null,
       priority: x?.priority ?? null,
       candy: x?.candy ?? null,
+      ...(change?.candyPromotion ? {candyPromotion:change.candyPromotion, priorityMode:change.priorityMode,
+        desiredPriority:change.desiredPriority} : {}),
       attempts: counts.get(id) ?? 0,
       candyWrong: wrong.get(id) ?? 0,
       state,
@@ -110,7 +174,7 @@ export async function probeReview(client: Client, scope: string | null, minutes:
   const evidenceGap = issues.some((issue) => issue.attempted > issue.evidence);
   return {
     ok:
-      !evidenceGap &&
+      !coverageError && !snapshotError && !historyError && !planError && !evidenceGap &&
       !cache?.error &&
       cache?.state !== "stale" &&
       data.complete !== false &&
@@ -119,6 +183,14 @@ export async function probeReview(client: Client, scope: string | null, minutes:
     start: new Date(start).toISOString(),
     end: new Date(now).toISOString(),
     snapshotAt: data.refreshedAt,
+    snapshotError,
+    coverageError,
+    historySource,
+    historyError,
+    planError,
+    ...(promotion ? {promotion} : {}),
+    coverage: {complete:coverage.ok === true && coverage.targetCount > 0, targetCount:coverage.targetCount, coveredCount:coverage.coveredCount,
+      missingAccountIds:coverage.missingAccountIds,actionableMissingAccountIds:coverage.actionableMissingAccountIds},
     snapshotStatus: data.status,
     snapshotComplete: data.complete,
     cacheState: cache?.state,

@@ -118,3 +118,65 @@ test("review retains partial data and exposes cache and missing evidence failure
     observed: 1,
   });
 });
+
+test("native coverage gaps and automatic candy evidence are separate findings", async () => {
+  const client = fixture();
+  const coverage = {ok:false, targetCount:2, coveredCount:1, missingCount:1, missingAccountIds:[1],
+    actionableMissingAccountIds:[1], accounts:[
+      {accountId:1,coverageRequired:true,covered:false},
+      {accountId:2,coverageRequired:true,covered:true},
+    ]};
+  const result = await probeReview({...client,idleProbeCoverage:async()=>coverage},"codex",30,now);
+  expect(result).toMatchObject({ok:true,missing:[2],coverage:{complete:false,missingAccountIds:[1]},observed:1});
+  for (const invalid of [{missingAccountIds:[2]},{missingCount:3},{coveredCount:2},{error:"upstream disconnected"}]) {
+    await expect(probeReview({...client,idleProbeCoverage:async()=>({...coverage,...invalid})},"codex",30,now))
+      .rejects.toThrow("探活覆盖");
+  }
+});
+
+test("fresh snapshot already spanning the window avoids a history read and carries live minimum passes", async () => {
+  const client = fixture();
+  const snapshot = await client.upstreamSchedulingV2Snapshot();
+  let historyRequests = 0;
+  const result = await probeReview({...client,
+    upstreamSchedulingV2Snapshot:async()=>({...snapshot,features:{planRead:true},data:{...snapshot.data,
+      sectionStatus:{"probe-history":{state:"fresh",observedAt:new Date(now).toISOString()}},
+      probeHistory:{ok:true,pagination:{page:1,totalPages:1},records:[round]}}}),
+    upstreamSchedulingV2Plan:async()=>({ok:true,profile:{candyMinimumPasses:3,candyPendingCount:1},changes:[
+      {accountId:1,priorityMode:"candy-insufficient-passes",beforePriority:110,desiredPriority:300,candyPromotion:{passed:1,required:3}},
+    ]}),
+    idleProbeHistory:async()=>{historyRequests++;throw new Error("not needed");},
+  },"codex",30,now);
+  expect(historyRequests).toBe(0);
+  expect(result).toMatchObject({ok:true,historySource:"snapshot",promotion:{required:3,pendingCount:1,pendingTailUpdates:[1]}});
+  expect(result.accounts[0]).toMatchObject({candyPromotion:{passed:1,required:3},desiredPriority:300});
+});
+
+test("read timeouts retain recovered evidence, expose source and never turn missing pages into missed probes", async () => {
+  const client = fixture();
+  const snapshot = await client.upstreamSchedulingV2Snapshot();
+  for (const page of [1,2]) {
+    const result = await probeReview({...client,
+      upstreamSchedulingV2Snapshot:async()=>({...snapshot,data:{...snapshot.data,
+        probeHistory:{ok:true,pagination:{page:1,totalPages:2},records:[round]}}}),
+      idleProbeHistory:async n=>{if(n===page) throw new Error("transport timeout");return client.idleProbeHistory(n);},
+    },"codex",30,now);
+    expect(result).toMatchObject({ok:false,observed:1,missing:[],rounds:1,
+      historySource:page===1?"partial-snapshot":"history",historyError:`探活历史第 ${page} 页读取失败：transport timeout`});
+    expect(result.accounts.find(x=>x.id===2)?.state).toBe("history_unavailable");
+  }
+});
+
+test("partial failures name the unavailable source without discarding other findings", async () => {
+  const client = fixture();
+  const down = async () => { throw new Error("transport timeout"); };
+  const coverageFailed = await probeReview({...client,idleProbeCoverage:down},"codex",30,now);
+  expect(coverageFailed).toMatchObject({ok:false,coverageError:"transport timeout",rounds:2,missing:[]});
+  expect(coverageFailed.accounts[0]).toMatchObject({state:"coverage_unavailable",attempts:2,score:70});
+  const snapshotFailed = await probeReview({...client,upstreamSchedulingV2Snapshot:down},"codex",30,now);
+  expect(snapshotFailed).toMatchObject({ok:false,snapshotError:"transport timeout",observed:1,missing:[2]});
+  const planFailed = await probeReview({...client,upstreamSchedulingV2Plan:down,
+    upstreamSchedulingV2Snapshot:async()=>({...await client.upstreamSchedulingV2Snapshot(),features:{planRead:true}}),
+  },"codex",30,now);
+  expect(planFailed).toMatchObject({ok:false,planError:"transport timeout",observed:1,rounds:2});
+});

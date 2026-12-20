@@ -316,7 +316,7 @@ export function idleProbeHelp(action?: string): Record<string, unknown> {
     ok: true, command: "accounts idle-probe review",
     usage: `${entry} accounts idle-probe review --scope <scope> [--window-minutes N] --over-api <absolute-http(s)-URL> [--json]`,
     behavior: "只读汇总单域自动轮次，按开始时间取最近 1 至 1440 分钟，默认 30 分钟。评分和优先级取当前快照。",
-    verification: "证据缺失或快照陈旧、残缺时退出非零。账号答错、请求失败和漏测见 reasons、issues 和 missing。",
+    verification: "coverage 为网关归属，missing 为自动题缺口。Codex 查看 promotion 和账号实际通过次数。历史超时保留部分证据并报告 historyError，计划读取失败报告 planError，均退出非零。",
   };
   if (selected === 'verify') return { ok: true, command: 'accounts idle-probe verify',
     usage: `${entry} --config <owning-YAML> accounts idle-probe verify --scope <scope,...> --since <ISO-with-timezone> --over-api <absolute-http(s)-URL> [--json]`,
