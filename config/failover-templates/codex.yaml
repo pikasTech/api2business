@@ -35,6 +35,11 @@ rules:
   - upstream request failed
   durationMinutes: 3
   description: 上游 404 且正文为统一包装 upstream request failed 时短暂冷却当前账号并切号
+- errorCode: 410
+  keywords:
+  - site_retired
+  durationMinutes: 10
+  description: 上游明确返回 410 旧站停服（site_retired）时冷却当前账号并切号；不匹配普通请求错误
 - errorCode: 422
   keywords:
   - upstream request failed
