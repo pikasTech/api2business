@@ -1,4 +1,5 @@
-import type { GatewayServicePolicy } from "./gateway-service-policy";
+import { parseSubscriptionRetirements, type GatewayServicePolicy } from "./gateway-service-policy";
+import { CANDY_WINDOW_SIZE } from "./probe-outcomes";
 import { parseObservabilityConfig, type ObservabilityConfig } from "./observability-config";
 import { readFileSync, statSync } from "node:fs";
 import { dirname, isAbsolute, resolve } from "node:path";
@@ -187,6 +188,7 @@ export interface UpstreamSchedulingV2Features {
 
 export interface UpstreamSchedulingV2Scope {
   idleProbeMode?: 'math' | 'codex-custom' | 'codex-candy' | 'submit_sum';
+  candyMinimumPasses?: number;
   enabled: boolean;
   platform: "openai" | "anthropic" | "grok" | "deepseek" | "opencode_go" | "command_code" | "gemini";
   eligibleGroupIds: number[];
@@ -755,6 +757,11 @@ function readUpstreamSchedulingV2(value: unknown, path: string): UpstreamSchedul
     if (idleProbeMode !== 'math' && idleProbeMode !== 'submit_sum' && !((idleProbeMode === 'codex-custom' || idleProbeMode === 'codex-candy') && name === 'codex' && platform === 'openai')) {
       throw new Error(`${scopePath}.idleProbeMode must be math, submit_sum or (Codex only) codex-custom or codex-candy`);
     }
+    if (scope.candyMinimumPasses !== undefined && (name !== "codex" || platform !== "openai")) {
+      throw new Error(`${scopePath}.candyMinimumPasses applies only to Codex`);
+    }
+    const candyMinimumPasses = idleProbeMode === "codex-candy" || scope.candyMinimumPasses !== undefined
+      ? integerValue(scope, "candyMinimumPasses", scopePath, 2, CANDY_WINDOW_SIZE) : undefined;
     if (name === "opencode-free" && idleProbeEnabled && idleProbeCandidateLimit !== 1) {
       throw new Error(`${scopePath}.idleProbeCandidateLimit must be 1 for shared-outlet protection`);
     }
@@ -768,6 +775,7 @@ function readUpstreamSchedulingV2(value: unknown, path: string): UpstreamSchedul
     scopes[name] = {
       ...(scope.ultraFastGroupIds === undefined ? {} : { ultraFastGroupIds: integers(scope,"ultraFastGroupIds",scopePath,1,Number.MAX_SAFE_INTEGER) }),
       idleProbeMode,
+      ...(candyMinimumPasses === undefined ? {} : { candyMinimumPasses }),
       enabled: booleanValue(scope, "enabled", scopePath),
       platform: platform as UpstreamSchedulingV2Scope["platform"],
       eligibleGroupIds: [...new Set(eligibleGroupIds)].sort((a, b) => a - b),
@@ -1588,5 +1596,13 @@ function readGatewayServicePolicy(value: unknown): GatewayServicePolicy {
   const excludedGroupIds = policy.excludedGroupIds === undefined
     || (Array.isArray(policy.excludedGroupIds) && policy.excludedGroupIds.length === 0)
     ? [] : integers(policy, "excludedGroupIds", path, 1, Number.MAX_SAFE_INTEGER);
-  return { denyAudio: booleanValue(policy, "denyAudio", path), requiredModelsByPlatform, excludedGroupIds };
+  const servicePolicy: GatewayServicePolicy = {
+    denyAudio: booleanValue(policy, "denyAudio", path), requiredModelsByPlatform, excludedGroupIds,
+  };
+  if (policy.subscriptionRetirements !== undefined) {
+    servicePolicy.subscriptionRetirements = parseSubscriptionRetirements(
+      object(policy.subscriptionRetirements, `${path}.subscriptionRetirements`), servicePolicy,
+    );
+  }
+  return servicePolicy;
 }

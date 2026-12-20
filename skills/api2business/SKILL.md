@@ -113,6 +113,9 @@ description: >-
 
 - `gateway service-policy [--confirm] --over-api <absolute-http(s)-URL>` 预览或异步收敛
   Sub2API 原生模型准入；状态使用 `workflow status --id <workflow-id>`。
+- 用户报订阅旧型号反复报错时，按[订阅模型退役](references/upstream-scheduling.md#订阅模型退役)
+  先核对官方范围与业务分组，再用 `config subscription-retirements` 设置，
+  用 `gateway verify-retirement` 验证。供应商关站按[账号操作](references/account-operations.md)独立处理。
 - 配置、自动收敛、语音拒绝与评分排除的唯一规则见
   [不提供语音服务](references/upstream-scheduling.md#不提供语音服务)。
 

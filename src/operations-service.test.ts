@@ -32,7 +32,7 @@ test("priority history account filter returns one transition and hides other acc
     { id: "round-1", status: "applied", created_at: "2026-10-21T08:42:00.000Z",
       priorities: { "1534": 100, "41": 200 },
       result: { changes: [
-        { accountId: 1534, profile: "codex", beforePriority: 132, desiredPriority: 100, change: -32, priorityMode: "dynamic", score: 80.1, failureRate: 0.02 },
+        { accountId: 1534, profile: "codex", beforePriority: 132, desiredPriority: 100, change: -32, priorityMode: "dynamic", score: 80.1, failureRate: 0.02, candyPromotion:{passed:3, required:3} },
         { account_id: 41, profile: "codex", before_priority: 200, desired_priority: 210, change: 10 },
       ] },
       apply_result: { writeMode: "backend-api-paced", verification: "native-api-read-broker", completedChangedCount: 2, verifiedCount: 2 } },
@@ -55,6 +55,7 @@ test("priority history account filter returns one transition and hides other acc
     desired_priority: 100,
     change: -32,
     priority_mode: "dynamic",
+    candy_promotion: {passed:3,required:3},
     score: 80.1,
     failure_rate: 0.02,
   }]);

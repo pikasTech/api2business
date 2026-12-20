@@ -14,10 +14,16 @@ function fixture(mismatch = false) {
   ];
   const calls: unknown[] = [];
   const client = {
-    async request(path: string) { return structuredClone(path.endsWith("/all") ? groups : groups.find((g) => path.endsWith(`/${g.id}`))); },
+    async request() { throw new Error("only broker reads are allowed"); },
     async mutate(method: string, path: string, patch: object) { calls.push({ method, path, patch }); if (!mismatch) Object.assign(groups.find((g) => path.endsWith(`/${g.id}`))!, patch); },
   } as unknown as Sub2ApiClient;
-  const reads = { async query() { return { rows: [ { platform: "openai", models: ["gpt-6-astra", "gpt-4o-realtime-preview", "*"] }, { platform: "grok", models: ["grok-voice-latest"] } ] }; } } as unknown as Sub2ApiReadClient;
+  const reads = { async query({kind,parameters,cacheMode}: {kind:string;parameters:unknown[];cacheMode:string}) {
+    expect(cacheMode).toBe("bypass-cache");
+    if (kind === "gateway.service-policy.groups") {
+      return {rows:structuredClone(groups.filter(g => !parameters.length || g.id === parameters[0]))};
+    }
+    return { rows: [ { platform: "openai", models: ["gpt-6-astra", "gpt-4o-realtime-preview", "*"] }, { platform: "grok", models: ["grok-voice-latest"] } ] };
+  } } as unknown as Sub2ApiReadClient;
   return { client, reads, calls, groups };
 }
 
@@ -84,4 +90,49 @@ test("no write when any targeted platform lacks admissible evidence", async () =
   f.groups[2]!.model_allowlist.models = ["grok-voice", " ", "model*", 7];
   await expect(reconcileGatewayServicePolicy(f.client, f.reads, config, true)).rejects.toThrow("no evidenced");
   expect(f.calls).toEqual([]);
+});
+
+function withRetirement(groupIds = [2], replacement = "gpt-6-astra", denyAudio = true) {
+  return { sub2api:{gatewayServicePolicy:{...policy,denyAudio,
+    subscriptionRetirements:{groupIds, models:{"gpt-5.5":replacement}}}} } as unknown as AppConfig;
+}
+
+test("retirement is exact, scoped and stable across repeated merges, and reversible", async () => {
+  const f = fixture();
+  const retiring = withRetirement();
+  f.groups[0]!.model_allowlist.models.push("GPT-5.5","gpt-5.50","gpt-5.5-openai-compact");
+  await reconcileGatewayServicePolicy(f.client,f.reads,config,true);
+  f.calls.length = 0;
+  const preview = await reconcileGatewayServicePolicy(f.client,f.reads,retiring,false);
+  expect(preview.changedCount).toBe(1);
+  expect(preview.groups).toContainEqual(expect.objectContaining({groupId:2,removedRetiredModels:["GPT-5.5"]}));
+  expect(f.calls).toEqual([]);
+  expect((await reconcileGatewayServicePolicy(f.client,f.reads,retiring,true)).updated).toBe(1);
+  const group = f.groups[0]!;
+  expect(group.model_allowlist.models).not.toContain("GPT-5.5");
+  expect(group.model_allowlist.models).toContain("gpt-5.50");
+  expect(group.model_allowlist.models).toContain("gpt-5.5-openai-compact");
+  expect(f.groups[1]!.model_allowlist.models).toContain("GPT-5.5");
+  expect(group.rate_multiplier).toBe(3);
+  expect((await reconcileGatewayServicePolicy(f.client,f.reads,retiring,true)).updated).toBe(0);
+  expect((await reconcileGatewayServicePolicy(f.client,f.reads,config,true)).updated).toBe(1);
+  expect(group.model_allowlist.models).toContain("GPT-5.5");
+});
+
+test("retirement cannot silently target an absent group, another platform or an unlisted replacement", async () => {
+  for (const invalid of [withRetirement([2,62]),withRetirement([2,404]),withRetirement([2],"not-in-catalog")]) {
+    const f = fixture();
+    await expect(reconcileGatewayServicePolicy(f.client,f.reads,invalid,true)).rejects.toThrow();
+    expect(f.calls).toEqual([]);
+  }
+});
+
+test("retirement alone preserves existing audio support and does not expand unrelated lists", async () => {
+  const f = fixture();
+  const settings = withRetirement([2],"gpt-6-astra",false);
+  f.groups[0]!.model_allowlist = {enabled:true,models:["gpt-5.5","gpt-6-astra","gpt-4o-audio-preview"]};
+  expect((await reconcileGatewayServicePolicy(f.client,f.reads,settings,true)).updated).toBe(1);
+  expect(f.groups[0]!.model_allowlist.models).toEqual(["gpt-6-astra","gpt-4o-audio-preview"]);
+  expect(f.groups[0]!.allow_live).toBeTrue();
+  expect(f.groups[1]!.model_allowlist.enabled).toBeFalse();
 });

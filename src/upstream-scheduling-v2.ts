@@ -476,6 +476,7 @@ export class UpstreamSchedulingV2Service {
         enabled: scope.enabled,
         platform: scope.platform,
         eligibleGroupIds: scope.eligibleGroupIds,
+        ...(scope.idleProbeMode === "codex-candy" ? { candyMinimumPasses: scope.candyMinimumPasses } : {}),
         features: scope.features,
       })),
       valuesPrinted: false,

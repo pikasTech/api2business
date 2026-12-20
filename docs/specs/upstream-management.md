@@ -20,6 +20,12 @@
 - 手动探针不调整账号调度；选题和质量判据见[手动工具探针](../../skills/api2business/references/upstream-scheduling.md#手动工具探针)。
 - 自动探活沿用既有评分和调度规则；切换与验收见[自动空闲探活选题](../../skills/api2business/references/upstream-scheduling.md#自动空闲探活选题)。
 
+## 订阅模型退役
+
+- 对显式声明的 OpenAI 订阅分组，在选路前拒绝退役模型并取消展示。
+  提示可用的替代模型，由调用者决定是否切换。保留鉴权、计费与其他分组的语义。
+  规则、配置、热更新和复验只见[订阅模型退役](../../skills/api2business/references/upstream-scheduling.md#订阅模型退役)。
+
 ## 转接 API-key 上游策略
 
 - 转接 API-key 上游的池模式与临时调度策略唯一由

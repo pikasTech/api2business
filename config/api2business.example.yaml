@@ -251,6 +251,8 @@ sub2api:
   gatewayServicePolicy:
     denyAudio: true
     excludedGroupIds: []
+    # 只覆盖确认使用订阅的分组。完整示例见上游与调度的「订阅模型退役」。
+    # subscriptionRetirements: { groupIds: [2], models: { gpt-5.5: gpt-6.3-astra } }
     requiredModelsByPlatform:
       openai: [gpt-6.1-sol]
       deepseek: [deepseek-flash]
@@ -716,6 +718,7 @@ operations:
         enabled: true
         platform: openai
         idleProbeMode: math
+        candyMinimumPasses: 3
         eligibleGroupIds: [2,3,727]
         ultraFastGroupIds: [727]
         idleProbeModels: ["gpt-6.1-sol","gpt-5.6-terra","gpt-5.6-sol","gpt-6.3-astra","gpt-6.2-sol"]

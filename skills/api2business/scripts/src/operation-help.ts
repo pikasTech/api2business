@@ -848,11 +848,17 @@ export function operationHelp(args: string[]): Record<string, unknown> | null {
   if (position("workflow", "status") >= 0) return workflowStatusHelp();
   if (position("reads", "runtime") >= 0) return readsRuntimeHelp();
   if (position("reads", "query") >= 0) return readsQueryHelp();
+  if (position("gateway","verify-retirement") >= 0) return {ok:true,command:"gateway verify-retirement",
+    usage:"gateway verify-retirement --account-id <id> --model <exact-id> --over-api <absolute-http(s)-URL> [--json]",
+    behavior:"仅用已绑定的独立测试分组。先确认原生准入收敛，再检查模型目录和两种 HTTP 接口的退役错误。不创建凭据，不发送推理内容。"};
   if (position("config","add-scope") >= 0) return {ok:true, command:"config add-scope", usage:"config add-scope --scope <name> --file <YAML> [--confirm]", behavior:"从 YAML 预览新增指定作用域，确认后仅写本地 owning YAML。已存在的不同策略不覆盖。"};
   if (position("config","economics") >= 0) return {ok:true, command:"config economics",
     usage:"config economics --file <json> [--confirm] [--json]",
     behavior:"可传 codexCostWeight、balanceUnitCny 或 accountCostCnyPerApiUsd（账号 ID 到原始 API 美元人民币单价的完整映射，{} 清空）。默认预览，确认后写入本地 YAML，重启 API 生效。不改变支付设置。",verification:"native start --component api --no-build 后核对调度 plan、priority history 和用户用量。"};
-  if (position('config','idle-probes') >= 0) return {ok:true, command:'config idle-probes', usage:'config idle-probes --file <scope-policy.json> [--confirm]', behavior:'只修改本地 owning YAML。输入为作用域到 {mode?, enabled?, intervalSeconds?} 的对象，默认预览；未列出的字段和作用域保持原状。周期修改后重启 worker，并核对自动调度间隔。'};
+  if (position("config","subscription-retirements") >= 0) return {ok:true, command:"config subscription-retirements",
+    usage:"config subscription-retirements --file <policy.json> [--confirm] [--json]",
+    behavior:"预览或替换 owning YAML 的订阅退役策略。JSON 含 groupIds、models 和可选 edgeConfig。指定边缘配置时同步安装提示。清空需传空数组和空映射。热加载后另用 gateway service-policy 核对原生分组准入。"};
+  if (position('config','idle-probes') >= 0) return {ok:true, command:'config idle-probes', usage:'config idle-probes --file <scope-policy.json> [--confirm]', behavior:'只修改本地 owning YAML。输入为作用域到 {mode?, models?, enabled?, intervalSeconds?, candyMinimumPasses?} 的对象，默认预览。Codex 糖果题使用最近 5 次有效判题，完整通过门槛为 2 到 5 次。未列出的字段保持原状。重新加载服务后核对调度计划。'};
   if (position('config','web-profiles') >= 0) return {
     ok:true, command:'config web-profiles', usage:`${entry} --config <owning-YAML> config web-profiles [--confirm] [--json]`,
     behavior:'预览示例 YAML 中的页面验收配置。--confirm 补齐缺少的页面和附加视口，同步同路径页面的就绪选择器，清理已退役的内置独立毛利页。保留已有视口、登录配置和自定义路径。',

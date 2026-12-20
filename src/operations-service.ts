@@ -163,6 +163,7 @@ export function accountPriorityTransition(changes: unknown, accountId: number): 
     desired_priority: finiteNumber(match.desiredPriority ?? match.desired_priority),
     change: match.change ?? null,
     priority_mode: match.priorityMode ?? match.priority_mode ?? null,
+    ...(match.candyPromotion ? { candy_promotion: match.candyPromotion } : {}),
     score: finiteNumber(match.score),
     failure_rate: finiteNumber(match.failureRate ?? match.failure_rate),
   };
@@ -895,7 +896,8 @@ export class OperationsService {
   }
 
   private async reconcileGatewayPolicyForSampling(): Promise<Record<string, unknown> | null> {
-    if (!this.config.sub2api.gatewayServicePolicy?.denyAudio) return null;
+    const policy = this.config.sub2api.gatewayServicePolicy;
+    if (!policy?.denyAudio && !policy?.subscriptionRetirements?.groupIds.length) return null;
     try { return await this.gatewayServicePolicy(true); }
     catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -1759,6 +1761,7 @@ export class OperationsService {
           desired_priority: change.desired_priority ?? null,
           change: change.change ?? null,
           priority_mode: change.priority_mode ?? null,
+          ...(change.candy_promotion ? { candy_promotion: change.candy_promotion } : {}),
           score: change.score ?? null,
           failure_rate: change.failure_rate ?? null,
         }];
