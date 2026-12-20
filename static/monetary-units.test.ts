@@ -89,6 +89,22 @@ test("Codex keeps the wrong-answer count separate from automatic passes toward r
   expect(html).toContain("达标 5 次");
   expect(html).toContain("通过 0/3");
   expect(html.split("candy-progress")).toHaveLength(4);
+  expect(html).toContain('class="priority-progress" data-ready="false">通过 2/3');
+  expect(html).toContain('class="priority-progress" data-ready="true">达标 5 次');
+  expect(html.split("priority-progress")).toHaveLength(4);
+});
+
+test("Codex mobile priority labels preserve stopped and unavailable states before progress", async () => {
+  const view = await renderer();
+  const candyPromotion = {passed:1, required:3};
+  view.state.accounts = [{accountId:1, schedulable:false, candyPromotion},
+    {accountId:2, currentAvailable:false, candyPromotion}];
+  view.renderAccounts();
+  const html = view.node("#v2-account-body").innerHTML;
+  expect(html).toContain("已停调");
+  expect(html).toContain("暂不可用");
+  expect(html).not.toContain("priority-progress");
+  expect(html.split("通过 1/3")).toHaveLength(3);
 });
 
 test("V2 preserves converted CNY debt precision and distinguishes zero from missing money", async () => {

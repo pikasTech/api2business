@@ -14,6 +14,7 @@ function sample() {
         rawSuccessRequests:444,rawFailureRequests:1,ttftP95Ms:430,firstTokenSamples:400},
       quota:{totalRemainingCny:4,history:[{sampledAt:now}],groupHistory:[{label:"private"}]},
       accounts:[{accountName:injection,accountId:7,candyAttempts:{wrong:2},usage:{apiAmountUsd:33},
+        candyPromotion:{passed:2,required:3},
         scoreComponents:{debug:"private"},costProbe:{source:"probe"}}],
       usage:[{accountId:7,baseUrl:"https://upstream.test",billingMultiplier:{hint:"private"}}],
       probeHistory:{cacheSummary:{automatic:{knownCount:5,requestCount:5,hitCount:2,hitRate:0.4}},
@@ -32,6 +33,7 @@ test("Web projection preserves display, sort and per-account probe inputs withou
   expect(out.data.quota).toEqual({totalRemainingCny:4,history:[{sampledAt:now}]});
   expect(snapshot.data.quota.groupHistory).toHaveLength(1);
   expect(out.data.accounts[0]).toMatchObject({accountId:7,accountName:injection,candyAttempts:{wrong:2},usage:{apiAmountUsd:33},costProbe:{source:"probe"}});
+  expect(out.data.accounts[0]).toMatchObject({candyPromotion:{passed:2,required:3}});
   expect(out.data.probeHistory.records[0]).toMatchObject({operationId:"one",cache:{accounts:[{accountId:7,cacheState:"miss"}]}});
   expect(out.data.priorityHistory[0]).toMatchObject({profile_changed_counts:{codex:1}});
   expect(out.data.modelSyncHistory.records[0]).toMatchObject({accounts:[{account_name:"A",status:"succeeded"}]});
@@ -54,6 +56,8 @@ test("home document uses a matching enabled authenticated scope and renders stal
   expect(home?.html).toContain('id="v2-quality-outcomes">444 / 1</dd>');
   expect(home?.html).toContain('id="v2-probe-auto-rate">40%</strong>');
   expect(home?.html).toContain('data-v2-scope="codex"');
+  const initial = home?.html?.match(/<script[^>]*id="page-initial"[^>]*>([^<]*)<\/script>/u)?.[1];
+  expect(JSON.parse(initial ?? "null")?.payload.data.accounts[0]).toMatchObject({candyPromotion:{passed:2,required:3}});
   expect(home?.html).toContain('data-v2-scope="grok" disabled');
   expect(home?.html).not.toContain(injection);
   expect(home?.html).not.toContain("sid=test");
