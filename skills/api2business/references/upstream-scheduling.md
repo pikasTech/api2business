@@ -212,6 +212,41 @@ bun skills/api2business/scripts/api2business-cli.ts accounts idle-probe review \
 - 仅给新建账号套用未变更的现有模板时，可只传该账号 ID。
   - 这是新账号初始化，不适用于平台模板规则更新。
 
+## 按源组批量增删成员
+
+从仓库根预览。第一条把混池成员加入保不降智组，第二条从保不降智组移出 UltraFast 成员。
+两条命令独立使用。
+
+```bash
+bun skills/api2business/scripts/api2business-cli.ts upstreams group-sync \
+  --source-group 混池 --target-group 保不降智 --mode add \
+  --over-api https://api2business.hwpod.com
+bun skills/api2business/scripts/api2business-cli.ts upstreams group-sync \
+  --source-group UltraFast --target-group 保不降智 --mode remove \
+  --over-api https://api2business.hwpod.com
+```
+
+- 从排队查询读取当前有效业务组，排除已删除组、私有探活前缀和含 `probe-` 的组。
+  用实时 ID、全名或唯一名称片段。口语「UF」对应 UltraFast，「保智商」对应保不降智，
+  「混池」按同名片段查，「自用」核对全名。重名时用平台或 ID 消歧。
+  无法确定时再询问，不新建组，不从静态选项或评分候选推导成员。
+- 单账号 `upstreams update --groups` 会替换整张绑定表，须包含原有私有探活组。
+  批量命令逐账号计算完整绑定并复用该更新，沿用平台模板和[首次入池优先级](#糖果题提档)。
+  后续批次提交前重读绑定。避免同时改同一账号，整批操作没有事务回滚。
+
+### 分组操作自查
+
+- [ ] 核对源组、目标组、方向及 `sourceCount`、`overlapBefore`、`changeCount`。
+  计算全员时包含暂停和异常账号，不额外恢复。非 API-key 等不适用账号单列。
+  同时有成本排除要求时先查交集，若同一账号必须同时加入和排除，先明确优先级。
+- [ ] 无变更且无失败就结束。否则核对计划后追加 `--confirm`，命令自动等候并回读。
+  需要全部变更及作业 ID 时在本次执行附加 `--json`。不逐号拼接替换列表。
+- [ ] 验收要求 `ok=true`、`remainingCount=0`。新增时交集覆盖源组，移除时交集为零。
+  不要求目标组总数等于源组人数。糖果题结果用于评分，分组本身不能证明答题通过。
+- [ ] 部分失败时按账号和阶段看 `failures`。已有作业先按 `next` 追原 ID，
+  未拿到作业 ID 时保留 `operationId`，核对实际绑定。重新预览，只补剩余差集。
+  已成功账号不重放。未另行要求时不建立持续同步规则。
+
 ## 创建、分组与切号
 
 - 上游创建、调整、充值、额度查询和评分统一使用 Api2Business CLI 或 API。
@@ -227,6 +262,8 @@ bun skills/api2business/scripts/api2business-cli.ts accounts idle-probe review \
   - 同步成功必须以排队数据库写后回读一致为准，禁止只凭管理 API 成功响应判定；
   - 探测失败不得把创建标为失败，必须返回 warning，并按上述规则落费率后由后续采样重试；
   - 用户显式传入 `--rate` 时，该值也只作为探测前的临时值。
+  - 比例先核对方向和单位。例如 1 元购买 5 钱包美元，钱包汇率为 0.2 元/美元。
+    区分钱包汇率、上游实测倍率和下游售价。只加账号不记充值。
 - 供应商钱包有独立兑换比例时，先用本地 `config economics --file <JSON>` 预览，
   再加 `--confirm`。文件只写 `{"walletCnyPerApiUsd":{"https://vendor.example":0.2}}`。
   汇率为人民币金额除以钱包美元额度，同一钱包的账号共用。该操作不记充值，不需要重启。
@@ -365,18 +402,9 @@ bun skills/api2business/scripts/api2business-cli.ts accounts idle-probe review \
 - CLI 提交传输异常时保留并回显本次幂等键，明确标记结果未知；不得把该异常解释为充值未发生。
 - API key 只通过标准输入或受控请求传入，不进入 argv、日志和账本。
 - 作业输出里出现的 key 材料先脱敏，再保留日志或交付文本。
-- 业务分组以实时分组为准：
-  - 经排队读取查询未删除且 active 的分组。
-  - 名称含 `probe-` 的分组是私有探活分组，不当作业务分组。
-  - `upstreams options` 的静态清单不是分组权威。
-  - 口语只在唯一命中时对应名称：
-    - 自用：名称就是「自用」。
-    - 混池：名称包含「混池」。
-    - 保智商：名称包含「保不降智」。
-  - 命中 0 个或超过 1 个时停止并询问。
-  - 不新建分组，也不把现场数字 ID 写进本技能。
-  - owning YAML 的 `groupIds` 只参与隔离并集，不是省略 `--groups` 时的创建来源。
-  - 用户点名的分组必须全部经 `--groups` 传入。
+- 新增账号时将用户指定的业务组全部传给 `--groups`。
+  实时组名解析和已有账号的变更见[按源组批量增删成员](#按源组批量增删成员)。
+  owning YAML 的 `groupIds` 只参与隔离并集，不代替创建参数。
 - 切号模板匹配边界：
   - 原生能力：
     - 只有 `error_code + keywords + duration_minutes`；
@@ -1270,7 +1298,12 @@ bun skills/api2business/scripts/api2business-cli.ts upstream-scheduling-v2 revie
 - 初始化后使用同作用域的普通网关路径执行一次手动探活。
   - 终态同时展示模板、强制模式、隔离绑定和实际探活的核验结果。
   - `verifiedCount` 是配置回读数，`probeVerifiedCount` 是本次请求验证数。
-  - `status=ready` 要求两者全部通过；失败、无候选或 `in-flight` 跳过显示 `partial`。
+  - 配置或实际探活失败、`in-flight` 跳过时显示 `partial`。
+    若仅因没有匹配模型跳过，且其他检查通过，作业可为 `ready`。
+    此时单列 `probeSkippedCount`，仍须说明哪些账号没有实际通过证据。
+  - 默认状态摘要展示失败账号、模型、HTTP 状态、阶段和错误标记。
+    HTTP 200 仍可能在[糖果题](#codex-糖果题轮转和扣分)首轮出现 `unexpected_text`。
+    分开报告账号已创建、配置核验和答题结果。先查在途作业或失败原因，勿重复创建。
   - 工作流完成、HTTP 受理和 `skipped=true` 均不能冒充实际探活成功。
 - 自动探活继续由目标作用域 owning YAML 的 `features.idleProbe` 控制。
   - 初始化不修改其他作用域开关。

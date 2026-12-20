@@ -43,7 +43,7 @@ description: >-
 - 命令参数或复验方式不确定时，执行完整动作路径的 `<command> --help` 或 `-h`。
   - 操作帮助只展示所选动作，不加载配置、不读取 stdin、不连接运行面。
   - 未知动作帮助返回非零和纠正入口，不回退整份根命令表。
-  - `upstreams create|template|list`、`accounts idle-probe`、
+  - `upstreams create|template|list|group-sync`、`accounts idle-probe`、
     `upstream-scheduling-v2` 和 `scores rank` 都必须使用动作级帮助获取参数。
 - Secret stdin 的统一合同适用于 `--api-key-stdin`、`--ticket-stdin`、`--code-stdin`
   和 `--card-code-stdin`。
@@ -306,14 +306,14 @@ bun skills/api2business/scripts/api2business-cli.ts --config config/api2business
   - 既有账号补齐使用 `upstreams initialize --accounts <id,id,...> [--confirm]`；
     该命令不替代 `upstreams models sync`。
   - 两者都显式携带 `--over-api <绝对 http(s) URL>`；终态使用 `upstreams status`。
-  - 状态默认显示配置与探活摘要；追加 `--json` 查看完整结果。
-- 新增上游省略 `--rate`；占位费率与最终费率回读也只以该参考为准。
+  - 状态默认显示配置、模型映射、费率同步和探活摘要。失败或部分完成时保留回执并退出非零。
+- 将某组全员加入另一组或从另一组移出，直接用 `upstreams group-sync`。
+  操作和验收见[按源组批量增删成员](references/upstream-scheduling.md#按源组批量增删成员)。
+- 新增上游默认省略 `--rate`。汇率、倍率和最终费率核对见[创建与费率](references/upstream-scheduling.md#创建分组与切号)。
 - 已有上游改配置使用 `upstreams update --id <account-id> [--base-url <https-url>] [--groups <id,id,...>] [--suffix <name>] [--rate <CNY/API_USD>] --confirm --over-api <absolute-http(s)-URL>`。
   - `--base-url` 只合并更新 `credentials.base_url`，不会重置 API key、模型映射、池模式或其他凭据字段。
   - Anthropic API-key 的地址应填写供应商 origin；网关会自行拼接 `/v1/messages`，不要把 `/v1` 再写入地址。
-  - `--groups` 整表替换全部分组，并重写切号模板。
-  - 已启用探活账号的私有分组必须列入；隔离后的收回顺序只见
-    `references/upstream-scheduling.md`。
+  - `--groups` 整表替换。保留绑定的要求见[按源组批量增删成员](references/upstream-scheduling.md#按源组批量增删成员)。
 - 创建上游必须显式传入实时读取解析出的 `--groups <id,id,...>`。
   - 不使用固定分组默认值，避免平台或作用域误绑。
   - URL 参数规则只见“运行面与排队诊断”。
@@ -353,7 +353,10 @@ bun skills/api2business/scripts/api2business-cli.ts --config config/api2business
 - 页面普通读取、V2 读模型缓存、额度缓存和刷新终态分别见
   [上游与调度](references/upstream-scheduling.md) 与
   [额度监控](references/quota-monitoring.md)；本技能不复制第二套缓存状态机。
-- 任务收口必须在 Api2Business 仓库根目录同时执行 `bun run check` 和 `bun test`。
+- 在 Api2Business 仓库根目录执行 `cpu-limited bun run test:full`，一次完成严格类型检查、
+  临时 PostgreSQL 下的 Bun 全量测试和 Go worker 测试。
+  - 依赖 PostgreSQL 16 和 `pg_virtualenv`。脚本在临时实例内设置测试开关与连接，退出时销毁。
+    单跑 `bun test` 默认跳过数据库用例。只做定向检查时须注明范围。
   - 运行时测试通过不能替代严格 TypeScript 检查。
   - 在其他工作区执行会检查另一个仓库，不能当作本仓库类型通过。
   - 类型修复应补充真实返回类型、可选字段默认值和测试夹具注解。

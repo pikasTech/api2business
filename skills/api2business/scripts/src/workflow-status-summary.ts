@@ -1,3 +1,4 @@
+import { responseErrorDetail } from "../../../../src/http-response-body";
 import { quotaCoverageProvider } from "../../../../src/upstream-usage";
 
 function record(value: unknown): Record<string, unknown> | null {
@@ -30,7 +31,38 @@ function quotaRefreshGroups(rows: unknown[]) {
 
 function sample(value: unknown) {
   if (typeof value !== "string" || !value.trim()) return null;
-  return value.length > 120 ? value.slice(0, 120) + "…" : value;
+  const message = responseErrorDetail({error:value});
+  return message.length > 120 ? message.slice(0, 120) + "…" : message;
+}
+
+function rateSync(result: Record<string, unknown>) {
+  return record(result.rateSynchronization) ?? record(record(result.detection)?.rateSynchronization);
+}
+
+export function upstreamStatus(value: Record<string, unknown>): Record<string, unknown> {
+  const result = record(value.result);
+  const onboarding = record(result?.onboarding);
+  const modelSync = record(result?.modelSync);
+  const sync = result && rateSync(result);
+  const unresolved = result?.unresolvedRequestedAccountIds;
+  let reason: string | undefined;
+  if (value.ok === false || ["failed","terminated","cancelled","timed_out","not_found"].includes(String(value.state)))
+    reason = "上游作业失败 " + value.state;
+  else if (value.terminal === true && (value.state !== "completed" || !result))
+    reason = "作业终态缺少成功结果";
+  else if (Number(sync?.failedCount) > 0)
+    reason = "费率同步失败 " + sync?.failedCount + " 个账号";
+  else if (result?.operation === "usage" && (Number(result.failed) > 0 || (Array.isArray(unresolved) && unresolved.length)))
+    reason = "额度查询存在失败或未找到的账号";
+  else if (modelSync?.ok === false)
+    reason = responseErrorDetail(modelSync) || "模型映射同步失败";
+  else if (onboarding?.ok === false || onboarding?.status === "partial" || onboarding?.status === "failed")
+    reason = responseErrorDetail(onboarding) || "上游初始化未全部完成";
+  else if (result?.ok === false || result?.status === "partial" || result?.status === "failed"
+    || Number(result?.failedCount) > 0 || Number(result?.misalignedCount) > 0)
+    reason = "上游作业未全部成功 " + (result?.status ?? result?.operation ?? "");
+  if (!reason) return value;
+  return {...value, ok:false, error:responseErrorDetail(value) || responseErrorDetail(result) || reason};
 }
 
 export function summarizeWorkflowStatus(value: Record<string, unknown>): Record<string, unknown> {
@@ -43,7 +75,7 @@ export function summarizeWorkflowStatus(value: Record<string, unknown>): Record<
     runId: value.runId,
     state: value.state,
     terminal: value.terminal,
-    error: value.error,
+    error: responseErrorDetail(value) || null,
   };
   if (result) {
     summary.resultOk = result.ok;
@@ -55,9 +87,34 @@ export function summarizeWorkflowStatus(value: Record<string, unknown>): Record<
     for (const key of ["targetCount", "appliedCount", "verifiedCount", "failedCount", "misalignedCount", "skippedCount"]) {
       if (key in result) summary[key] = result[key];
     }
+    if (Array.isArray(result.warnings) && result.warnings.length) {
+      summary.warningCount = result.warnings.length;
+      summary.warnings = result.warnings.slice(0,10).map(error => responseErrorDetail({error}));
+    }
+    if (["create", "create-recovered", "update"].includes(String(result.operation))) {
+      const account = record(result.account);
+      summary.accountId = account?.id;
+      if (result.operation === "update") summary.groupIds = account?.groupIds;
+    }
+    const detection = record(result.detection);
+    if (detection) summary.detection = {ok:detection.ok, succeeded:detection.succeeded, failed:detection.failed,
+      error:responseErrorDetail(detection) || null};
+    const sync = rateSync(result);
+    if (sync) {
+      summary.rateSynchronization = {synchronized:sync.synchronizedCount, unchanged:sync.alreadySynchronizedCount,
+        retained:sync.retainedCount, failed:sync.failedCount,
+        failures:Array.isArray(sync.failed) ? sync.failed.slice(0,10).map(raw=>({
+          accountId:record(raw)?.accountId,error:responseErrorDetail(raw),
+        })) : []};
+    }
     if (result.operation === "usage") {
       for (const key of ["succeeded", "failed", "providers", "quotaWindowCoverage", "quotaProviderCoverage"]) {
         if (key in result) summary[key] = result[key];
+      }
+      const unresolved = result.unresolvedRequestedAccountIds;
+      if (Array.isArray(unresolved) && unresolved.length) {
+        summary.unresolvedCount = unresolved.length;
+        summary.unresolvedRequestedAccountIds = unresolved.slice(0,20);
       }
       summary.quotaRefreshGroups = Array.isArray(result.results) ? quotaRefreshGroups(result.results) : null;
       const warnings = Array.isArray(result.lowQuotaWarnings)
@@ -70,7 +127,7 @@ export function summarizeWorkflowStatus(value: Record<string, unknown>): Record<
         const row = record(raw);
         if (!row || row.ok === true) continue;
         const provider = String(row.provider ?? "unknown");
-        const rawError = String(row.error ?? "unknown failure");
+        const rawError = responseErrorDetail(row) || "unknown failure";
         const error = rawError.length > 240 ? `${rawError.slice(0, 240)}…` : rawError;
         const errorTruncated = error !== rawError;
         const key = `${provider}\u0000${error}`;
@@ -87,19 +144,42 @@ export function summarizeWorkflowStatus(value: Record<string, unknown>): Record<
         omittedAccountIds: Math.max(0, group.count - group.accountIds.length),
       }));
     }
+    const modelSync = record(result.modelSync);
+    if (modelSync) {
+      const mapping = Array.isArray(modelSync.results)
+        ? modelSync.results.map(record).find(item => Number(item?.accountId) === Number(modelSync.accountId)) : null;
+      summary.modelSync = {ok:modelSync.ok, accountId:modelSync.accountId, persisted:mapping?.persisted,
+        persistedModelCount:mapping?.persistedModelCount, error:responseErrorDetail(modelSync) || null};
+    }
     const onboarding = record(result.onboarding) ?? (result.operation === "initialize" ? result : null);
     if (onboarding) {
       summary.onboardingStatus = onboarding.status;
       summary.configurationVerified = onboarding.verifiedCount;
       summary.probeVerified = onboarding.probeVerifiedCount;
-      summary.onboardingAccounts = Array.isArray(onboarding.accounts) ? onboarding.accounts.slice(0, 20) : [];
+      summary.probeSkipped = onboarding.probeSkippedCount;
+      summary.onboardingAccounts = Array.isArray(onboarding.accounts) ? onboarding.accounts.slice(0, 20).map(raw => {
+        const row = record(raw);
+        return row?.error ? {...row, error:responseErrorDetail(row)} : row;
+      }) : [];
       summary.omittedAccounts = Array.isArray(onboarding.accounts) ? Math.max(0, onboarding.accounts.length - 20) : 0;
       summary.probes = Array.isArray(onboarding.probes) ? onboarding.probes.map((value) => {
         const probe = record(value);
-        return { scope: probe?.scope, verified: probe?.verified, skipped: probe?.skipped, reason: probe?.reason, error: probe?.error };
+        const failed = Array.isArray(probe?.results) ? probe.results.filter(item => record(item)?.ok === false) : [];
+        const failures = failed.slice(0,10).map(item=>{
+          const row = record(item), response = record(row?.response);
+          return {accountId:row?.accountId,model:row?.model,httpStatus:response?.httpStatus,
+            stage:response?.stage,qualityOk:response?.qualityOk,errorMarker:response?.errorMarker,
+            answerClassification:response?.answerClassification};
+        });
+        const skippedIds = Array.isArray(probe?.modelSkippedAccountIds) ? probe.modelSkippedAccountIds : [];
+        return { scope: probe?.scope, modelSkippedAccountIds:skippedIds.slice(0,10),
+          omittedSkipped:Math.max(0,skippedIds.length-10), failures, omittedFailures:failed.length-failures.length, verified: probe?.verified, skipped: probe?.skipped, reason: probe?.reason, error: responseErrorDetail(probe) || null };
       }) : [];
-      summary.onboardingError = onboarding.error;
-      if (onboarding.status === "partial") summary.nextAction = "配置或探活未全部完成；查看 --json，并对原账号执行 upstreams initialize，不要重复创建";
+      summary.onboardingError = responseErrorDetail(onboarding) || null;
+      if (["partial","failed"].includes(String(onboarding.status))) summary.nextAction = onboarding.failedCount || onboarding.status === "failed"
+        ? "在原账号上用 upstreams initialize 补齐配置，不重复创建"
+        : "配置已完成，检查探活失败原因或在途作业后再决定是否复测";
+      if (modelSync?.ok === false) summary.nextAction = "检查映射失败原因，使用 upstreams models sync 同步原账号";
     }
     summary.resultFieldCount = Object.keys(result).length;
     summary.disclosure = "use --json without --summary for the complete workflow result";

@@ -228,7 +228,7 @@ export function rechargeCandidatesHelp(): Record<string, unknown> {
   };
 }
 
-type UpstreamWriteAction = "recover" | "status" | "update" | "models sync";
+type UpstreamWriteAction = "group-sync" | "recover" | "status" | "update" | "models sync";
 
 export function upstreamWriteHelp(action: UpstreamWriteAction): Record<string, unknown> {
   const common = {
@@ -260,7 +260,20 @@ export function upstreamWriteHelp(action: UpstreamWriteAction): Record<string, u
       "--summary": "可选；输出有界终态摘要，保留额度窗口覆盖、低额度告警和失败原因分组；完整结果使用不带 --summary 的 --json",
     },
     behavior: "只读查询原 workflow，不提交新作业、不恢复账号、不修改调度；省略 --json 或追加 --summary 时显示有界终态摘要。",
-    verification: "核对 state、terminal、result.ok、result.status 和各类计数；还在运行时继续查询同一 workflow，不用重新提交或账号成功状态替代。",
+    verification: "失败或部分完成返回非零，核对 state、terminal、result.ok、result.status 和各类计数；还在运行时继续查询同一 workflow，不用重新提交或账号成功状态替代。",
+  };
+  if (action === "group-sync") return {
+    ...common,
+    usage: `${entry} upstreams group-sync --source-group <ID-or-name> --target-group <ID-or-name> --mode add|remove [--platform <platform>] [--confirm] --over-api <absolute-http(s)-URL> [--json]`,
+    options: { ...common.options,
+      "--source-group":"源业务组，按实时成员取全集，包含已暂停或异常账号",
+      "--target-group":"要补加或移出的业务组。两组支持 ID、全名或唯一名称片段，排除私有探活组",
+      "--mode":"add 补齐差集，remove 只移除交集。始终保留源组和其他绑定",
+      "--platform":"可选，限定两组所在平台",
+      "--confirm":"默认只预览，确认后自动等待作业并回读。--json 展开全部账号变更和作业 ID",
+    },
+    behavior:"仅修改本次 API-key 账号的目标分组，沿用单账号更新的切号模板及首次入池优先级规则，不恢复账号。非适用账号单独报错。",
+    verification:"核对 changeCount 和 overlapBefore。执行后检查 ok、overlapAfter、remaining 和 failures。结果未知先查原 workflowId，再用同一命令预览剩余差集。",
   };
   if (action === "update") return {
     ...common,
@@ -570,6 +583,7 @@ export function upstreamsGroupHelp(): Record<string, unknown> {
       "upstreams initialize --help",
       "upstreams template --help",
       "upstreams list --help",
+      "upstreams group-sync --help",
       "upstreams update --help",
       "upstreams recover --help",
       "upstreams status --help",
@@ -908,7 +922,7 @@ export function operationHelp(args: string[]): Record<string, unknown> | null {
   }
   const modelsSync = position("upstreams", "models");
   if (modelsSync >= 0 && args[modelsSync + 2] === "sync") return upstreamWriteHelp("models sync");
-  for (const action of ["recover", "status", "update"] as const) {
+  for (const action of ["recover", "status", "update", "group-sync"] as const) {
     if (position("upstreams", action) >= 0) return upstreamWriteHelp(action);
   }
   const modelAlias = position("upstreams", "model-alias");

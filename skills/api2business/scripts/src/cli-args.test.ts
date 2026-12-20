@@ -456,7 +456,7 @@ test("workflow summary exposes partial initialization and an in-flight probe", (
       probes: [{ scope: "codex", skipped: true, reason: "in-flight", verified: false }] } });
   expect(summary).toMatchObject({ resultOk: false, onboardingStatus: "partial", configurationVerified: 1,
     probeVerified: 0, probes: [{ skipped: true, reason: "in-flight" }] });
-  expect(summary.nextAction).toContain("upstreams initialize");
+  expect(summary.nextAction).toContain("在途作业");
 });
 
 test("usage workflow summary keeps coverage and groups failures without expanding results", () => {

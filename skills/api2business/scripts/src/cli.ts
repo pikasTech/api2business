@@ -1,7 +1,8 @@
 import { configureWebProfiles } from './configure-web-profiles';
 import { samplePoolQuality } from "./sample-workflow";
 import {formatPatrolBrief} from "./patrol-brief";
-import {summarizeWorkflowStatus} from "./workflow-status-summary";
+import {syncGroups} from "./upstream-group-sync";
+import {summarizeWorkflowStatus, upstreamStatus} from "./workflow-status-summary";
 export {summarizeWorkflowStatus};
 import { addSchedulingScope } from "./configure-scope";
 import { followup, summarizeFollowup } from "./patrol-followup";
@@ -94,6 +95,8 @@ interface Parsed {
   capacity: number | null;
   rateMultiplier: number | null;
   groups: string | null;
+  sourceGroup: string | null;
+  targetGroup: string | null;
   proxyId: number | null;
   accounts: string | null;
   costCny: number | null;
@@ -286,7 +289,7 @@ export function parseArgs(args: string[]): Parsed {
   }
   const configPath = value(args, "--config");
   if (!configPath) throw new Error("--config is required; run from the Api2Business repository root (where config/api2business.yaml exists) or pass --config <owning-YAML>");
-  const optionNames = new Set(["--screen", "--over-api", "--config", "--target", "--id", "--workflow-id", "--only", "--request-id", "--limit", "--top", "--draws", "--component", "--tail", "--calls", "--days", "--account", "--accounts", "--group", "--start", "--end", "--since", "--until", "--day", "--period", "--cost-cny", "--unit-cost-cny", "--amount-cny", "--direction", "--category", "--description", "--plan-type", "--scope", "--selection", "--profile", "--session-ttl-seconds", "--burst-count", "--burst-interval", "--manifest", "--click-selector", "--selector", "--model", "--file", "--output", "--priority", "--capacity", "--rate-multiplier", "--groups", "--proxy-id", "--external-costs-json", "--base-url", "--mode", "--account-id", "--stage", "--suffix", "--rate", "--recharge-cny", "--remaining-usd", "--rounds", "--window-minutes", "--page", "--search", "--product", "--quantity", "--format", "--hub-id", "--state", "--before-id", "--idempotency-key", "--platform", "--pool-mode", "--upstream-model"]);
+  const optionNames = new Set(["--screen", "--over-api", "--config", "--target", "--id", "--workflow-id", "--only", "--request-id", "--limit", "--top", "--draws", "--component", "--tail", "--calls", "--days", "--account", "--accounts", "--group", "--start", "--end", "--since", "--until", "--day", "--period", "--cost-cny", "--unit-cost-cny", "--amount-cny", "--direction", "--category", "--description", "--plan-type", "--scope", "--selection", "--profile", "--session-ttl-seconds", "--burst-count", "--burst-interval", "--manifest", "--click-selector", "--selector", "--model", "--file", "--output", "--priority", "--capacity", "--rate-multiplier", "--groups", "--source-group", "--target-group", "--proxy-id", "--external-costs-json", "--base-url", "--mode", "--account-id", "--stage", "--suffix", "--rate", "--recharge-cny", "--remaining-usd", "--rounds", "--window-minutes", "--page", "--search", "--product", "--quantity", "--format", "--hub-id", "--state", "--before-id", "--idempotency-key", "--platform", "--pool-mode", "--upstream-model"]);
   const flags = new Set(["--brief", "--resume", "--confirm", "--check", "--include-records", "--json", "--cache-only", "--refresh", "--summary", "--affected-only", "--api-key-stdin", "--template-only", "--ticket-stdin", "--code-stdin", "--card-code-stdin", "--full-page"]);
   const command: string[] = [];
   flags.add("--wait");
@@ -299,6 +302,17 @@ export function parseArgs(args: string[]): Parsed {
     command.push(item);
   }
   const action = command.join(" ");
+  if (action === "upstreams group-sync") {
+    const allowed = new Set(["--config","--source-group","--target-group","--mode","--platform","--over-api","--confirm","--json"]);
+    const seen = new Set<string>();
+    for (const option of args.filter(arg=>arg.startsWith("--"))) {
+      if (!allowed.has(option) || seen.has(option)) throw new Error("upstreams group-sync 参数无效或重复 " + option);
+      seen.add(option);
+    }
+    if (!overApiUrl) throw new Error("upstreams group-sync requires --over-api <absolute-http(s)-URL>");
+  } else if (args.includes("--source-group") || args.includes("--target-group")) {
+    throw new Error("--source-group and --target-group require upstreams group-sync");
+  }
   if (command[0] === "native" && overApiUrl !== null)
     throw new Error("native 只操作本机配置的实例，请移除 --over-api");
   if (action === "observability web-performance" && args.includes("--profile")
@@ -403,6 +417,7 @@ export function parseArgs(args: string[]): Parsed {
       if (parsed !== null && (parsed < 1 || parsed > 1000000)) throw new Error("--rate-multiplier must be an integer from 1 to 1000000");
       return parsed;
     })(),
+    sourceGroup: value(args, "--source-group"), targetGroup: value(args, "--target-group"),
     groups: value(args, "--groups"), proxyId: integer("--proxy-id"),
     externalCostsJson: value(args, "--external-costs-json"),
     baseUrl: value(args, "--base-url"), mode: value(args, "--mode"), accountId: integer("--account-id"), stage: value(args, "--stage"), suffix: value(args, "--suffix"), upstreamModel: value(args, "--upstream-model"),
@@ -510,6 +525,7 @@ function help(): Record<string, unknown> {
       "upstreams initialize --accounts <id-or-range,...> [--confirm] --over-api <absolute-http(s)-URL> (模板、探活及 Codex 强制 Responses)",
       "upstreams isolation --accounts <id-or-range,...> [--confirm] --over-api <absolute-http(s)-URL>",
       "upstreams create --platform openai|grok|anthropic|deepseek|gemini --base-url <https-url> --suffix <name> --groups <id,id,...> [--pool-mode true|false] [--rate <temporary CNY/API_USD>] [--priority N --capacity N --recharge-cny CNY] --api-key-stdin [--confirm] --over-api <absolute-http(s)-URL>",
+      "upstreams group-sync --source-group <ID-or-name> --target-group <ID-or-name> --mode add|remove [--platform <platform>] [--confirm] --over-api <absolute-http(s)-URL>",
       "upstreams update --id <account-id> [--base-url <https-url>] [--suffix <name>] [--rate <CNY/API_USD>] [--groups <id,id,...>] [--template-only] [--confirm] --over-api <absolute-http(s)-URL>",
       "upstreams recharge --base-url <https-url> --recharge-cny <CNY> [--idempotency-key <key>] [--confirm] --over-api <absolute-http(s)-URL>",
       "upstreams recharge-status --id <workflow-id> --over-api <absolute-http(s)-URL>",
@@ -1320,7 +1336,7 @@ async function remote(parsed: Parsed, config: ReturnType<typeof loadConfig>, tar
   }
   if (group === "upstreams" && action === "status") {
     if (!parsed.id) throw new Error("upstreams status requires --id");
-    return await client.upstreamJob(parsed.id);
+    return upstreamStatus(await client.upstreamJob(parsed.id));
   }
   if (group === "upstreams" && action === "recharge-status") {
     if (!parsed.id) throw new Error("upstreams recharge-status requires --id");
@@ -1328,6 +1344,12 @@ async function remote(parsed: Parsed, config: ReturnType<typeof loadConfig>, tar
   }
   if (group === "upstreams" && action === "create") {
     return await upstreamCreate(client, config, parsed, readSecretLine);
+  }
+  if (group === "upstreams" && action === "group-sync") {
+    return syncGroups(client, parsed, {
+      url:target.baseUrl, prefix:config.sub2api.idleProbe.isolation.groupNamePrefix, timeoutMs:config.monitor.cli.timeoutMs,
+      progress:line => process.stderr.write(line+"\n"),
+    });
   }
   if (group === "upstreams" && action === "update") {
     const id = Number(parsed.id);
