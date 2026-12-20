@@ -66,7 +66,7 @@ test.skipIf(!process.env.TEST_OPERATIONS_POOL)("PostgreSQL drops an observation 
     expect(old).toEqual({events:2,assigned:0});
   } finally { await legacy.close(); }
   for (const prepare of [false,true]) {
-    const attempts: Record<string,string[]> = {web: [], http: [], heartbeat: []};
+    const attempts: Record<string,string[]> = {web: [], http: [], heartbeat: [], probe: []};
     const store = new OperationsStore(url, (uri,max) => {
       const conn = new SQL(uri,{max, prepare});
       // Let PostgreSQL commit the real statement, then simulate losing the
@@ -80,6 +80,7 @@ test.skipIf(!process.env.TEST_OPERATIONS_POOL)("PostgreSQL drops an observation 
           const rows = await Reflect.apply(target, target, args);
           const command = args[0].join("");
           const kind = command.includes("INSERT INTO api2business_observer_instances") ? "heartbeat"
+            : command.includes("INSERT INTO api2business_idle_probe_rounds") ? "probe"
             : /INSERT INTO api2business_(web|http)_observations/u.exec(command)?.[1];
           if (kind) {
             attempts[kind].push(args[1]);
@@ -93,6 +94,16 @@ test.skipIf(!process.env.TEST_OPERATIONS_POOL)("PostgreSQL drops an observation 
     try {
       await store.migrate();
       const completedAt=new Date().toISOString();
+      const evidence = [{accountId:7,requestId:instance,completedAt,qualityOk:true,mode:"codex-candy"}];
+      await store.addIdleProbeRound({operationId:instance,scope:"codex",triggerType:"automatic",
+        startedAt:completedAt,completedAt,status:"succeeded",plannedCount:1,readyCount:1,attemptedCount:1,
+        succeededCount:1,failedCount:0,unreadyCount:0,durationMs:0,errorSummary:null,requestEvidence:evidence});
+      expect(attempts.probe).toHaveLength(2);
+      expect(attempts.probe[0]).toBe(attempts.probe[1]);
+      const probes = await store["sql"]`SELECT attempted_count, request_evidence FROM api2business_idle_probe_rounds
+        WHERE operation_id=${instance}`;
+      expect(Array.from(probes)).toEqual([{attempted_count:1,request_evidence:evidence}]);
+      expect(store.connectionStatus()).toMatchObject({connectionRecycles:1,generation:1,observationGeneration:0});
       await store.observeHttp(completedAt,instance,"/api/ranking",503,6);
       await store.observeHttp(completedAt,instance,"/api/ranking",503,6);
       const event = {id:crypto.randomUUID(),page:"ranking",source:"browser",viewport:"mobile",
@@ -117,7 +128,7 @@ test.skipIf(!process.env.TEST_OPERATIONS_POOL)("PostgreSQL drops an observation 
       expect(new Date(beats[0].last_seen_at).toISOString()).toBe(attempts.heartbeat[0] as string);
       expect(beats[0].failed_writes).toBe(1);
       expect(beats[0].failed_write_times).toEqual([completedAt]);
-      expect(store.connectionStatus()).toMatchObject({connectionRecycles:3,generation:0,observationGeneration:3});
+      expect(store.connectionStatus()).toMatchObject({connectionRecycles:4,generation:1,observationGeneration:3});
     } finally { await store.close(); }
   }
 }, 30000);

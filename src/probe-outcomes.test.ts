@@ -13,6 +13,8 @@ test("deduplicate failed calls, detect all failed and clear on recovery", () => 
   const older = { ...fact, request_id: "b" };
   const outcome = recentProbeOutcomes([fact, fact]);
   expect(outcome.get(1)).toBe("failed");
+  expect(recentProbeOutcomes([fact, {...fact, request_id:null, client_request_id:"same"},
+    {...fact, client_request_id:"same"}]).get(1)).toBe("failed");
   const rows = [{ currentAvailable: true, accountId: 1, probeOutcome: recentProbeOutcomes([fact, older]).get(1) }];
   expect(poolProbeHealth(rows, true).state).toBe("all-failed");
   expect(poolProbeHealth(rows, false).state).toBe("unknown");

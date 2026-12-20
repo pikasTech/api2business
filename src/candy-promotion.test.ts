@@ -68,6 +68,21 @@ test("fixed, OAuth, other platforms and non-candy scopes retain their own policy
   expect(run(account(4,1)).change(4)?.desiredPriority).toBeLessThan(300);
 });
 
+test("a later link between client and gateway IDs cannot turn two passes into three", () => {
+  const passed = {account_id:1, mode:"codex-candy",trigger_type:"automatic",quality_ok:true};
+  const link = {...passed, request_id:"gateway",client_request_id:"client"};
+  const independent = {...passed,request_id:"other"};
+  const client = {...passed,client_request_id:"client"};
+  const gateway = {...passed,request_id:"gateway"};
+  for (const sequence of [[client,gateway,independent,link], [link,gateway,client,independent],
+    [gateway,independent,client,{...link,quality_ok:false,error_marker:"call_count"}]]) {
+    const facts = [...sequence, {...link,account_id:2}];
+    expect(candyAttempts(facts).get(1)?.total).toBe(2);
+    expect(candyPasses(candyScores(facts).get(1) ?? null)).toBe(2);
+    expect(candyPasses(candyScores(facts).get(2) ?? null)).toBe(1);
+  }
+});
+
 test("aliases and non-judgments cannot inflate passes, newest five valid judgments win", () => {
   const pass = {account_id:1, mode:"codex-candy",trigger_type:"automatic",quality_ok:true,request_id:"1",client_request_id:"client:1"};
   const a = [pass,{...pass,request_id:null},{...pass,client_request_id:null}];

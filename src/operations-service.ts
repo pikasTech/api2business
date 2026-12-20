@@ -561,8 +561,10 @@ export class OperationsService {
       }
     }
     const startedAt = new Date();
+    let completed = false;
     try {
       const result = await this.idleProbe.run(accountIds, rounds, context?.scope) as Record<string, unknown>;
+      completed = true;
       if (context) {
         const failed = Number(result.failed ?? 0);
         const attempted = Number(result.attempted ?? 0);
@@ -616,6 +618,8 @@ export class OperationsService {
       return result;
     } catch (error) {
       if (context) {
+        const detail = boundedErrorMessage(error);
+        if (completed) throw new Error(`探活已执行，结果保存未确认（${context.operationId}）${detail}`);
         await this.store.addIdleProbeRound({
           operationId: context.operationId,
           scope: context.scope ?? "codex",
@@ -630,7 +634,11 @@ export class OperationsService {
           failedCount: 0,
           unreadyCount: 0,
           durationMs: Date.now() - startedAt.getTime(),
-          errorSummary: error instanceof Error ? error.message.slice(0, 500) : String(error).slice(0, 500),
+          errorSummary: detail,
+        }).catch(writeError => {
+          const storage = boundedErrorMessage(writeError);
+          throw new AggregateError([detail, storage],
+            `探活失败（${context.operationId}）${detail}。失败记录保存未确认，${storage}`);
         });
       }
       throw error;

@@ -593,6 +593,28 @@ test("探活轮次持久化原生关联证据与数值质量事实，不保留�
   expect(JSON.stringify(saved)).not.toContain("must-not-persist");
 });
 
+test("探活结果写入异常不再补写零尝试记录，执行与保存同时失败时保留两个原因", async () => {
+  const saved:Record<string,unknown>[] = [];
+  const store = {async addIdleProbeRound(input:Record<string,unknown>) {
+    saved.push(input);
+    throw new Error("storage rejected sk-fake-store");
+  }} as unknown as OperationsStore;
+  const service = new OperationsService({} as AppConfig,store,unusedReads);
+  const probe = (service as unknown as { idleProbe:{run:()=>Promise<Record<string,unknown>>} }).idleProbe;
+  const context = {operationId:"test-round",triggerType:"manual" as const};
+  probe.run = async () => ({ok:true,attempted:1,succeeded:1});
+  await expect(service.runIdleProbe([],1,context)).rejects.toThrow("探活已执行，结果保存未确认（test-round）storage rejected [REDACTED]");
+  expect(saved).toHaveLength(1);
+  expect(saved[0]).toMatchObject({attemptedCount:1,succeededCount:1});
+  probe.run = async () => { throw new Error("probe failed sk-fake-request"); };
+  await expect(service.runIdleProbe([],1,context)).rejects.toMatchObject({
+    message:"探活失败（test-round）probe failed [REDACTED]。失败记录保存未确认，storage rejected [REDACTED]",
+    errors:["probe failed [REDACTED]","storage rejected [REDACTED]"],
+  });
+  expect(saved).toHaveLength(2);
+  expect(saved[1]).toMatchObject({status:"failed",errorSummary:"probe failed [REDACTED]"});
+});
+
 test("探活轮次把绑定修复失败写入 errorSummary", async () => {
   let saved: Record<string, unknown> = {};
   const store = { async addIdleProbeRound(input: Record<string, unknown>) { saved = input; } } as unknown as OperationsStore;
