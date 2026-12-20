@@ -7,6 +7,11 @@ import { Sub2ApiClient } from "../../../../src/sub2api-client";
 import { Sub2ApiRuntimeService } from "../../../../src/sub2api-runtime-service";
 import type { parseArgs } from "./cli";
 
+export function verifyRetirement(config: AppConfig, accountId: number, model: string, preview: Record<string,unknown>) {
+  const client = new Sub2ApiClient(config,readSub2ApiCredentials(config));
+  return new ProbeIsolationService(config,client).verifyRetirement(accountId,model,preview);
+}
+
 const ACCOUNT_PROBE_SCOPES = ["codex", "claude", "grok", "deepseek", "opencode", "commandcode", "gemini"] as const;
 
 export function assertAccountProbeScope(operation: string | undefined, scopeName: string): void {

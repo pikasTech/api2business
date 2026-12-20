@@ -1,4 +1,4 @@
-import type { GatewayServicePolicy } from "./gateway-service-policy";
+import { parseSubscriptionRetirements, type GatewayServicePolicy } from "./gateway-service-policy";
 import { CANDY_WINDOW_SIZE } from "./probe-outcomes";
 import { parseObservabilityConfig, type ObservabilityConfig } from "./observability-config";
 import { readFileSync, statSync } from "node:fs";
@@ -1596,5 +1596,13 @@ function readGatewayServicePolicy(value: unknown): GatewayServicePolicy {
   const excludedGroupIds = policy.excludedGroupIds === undefined
     || (Array.isArray(policy.excludedGroupIds) && policy.excludedGroupIds.length === 0)
     ? [] : integers(policy, "excludedGroupIds", path, 1, Number.MAX_SAFE_INTEGER);
-  return { denyAudio: booleanValue(policy, "denyAudio", path), requiredModelsByPlatform, excludedGroupIds };
+  const servicePolicy: GatewayServicePolicy = {
+    denyAudio: booleanValue(policy, "denyAudio", path), requiredModelsByPlatform, excludedGroupIds,
+  };
+  if (policy.subscriptionRetirements !== undefined) {
+    servicePolicy.subscriptionRetirements = parseSubscriptionRetirements(
+      object(policy.subscriptionRetirements, `${path}.subscriptionRetirements`), servicePolicy,
+    );
+  }
+  return servicePolicy;
 }

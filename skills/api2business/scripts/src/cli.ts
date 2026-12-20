@@ -10,6 +10,7 @@ import { verifyObservationWindow } from "./observability-fixture";
 import { observabilityHelp, configureObservability, compactObservation, checkObservability } from "./observability";
 import { configureEconomics } from "./configure-economics";
 import { configureIdleProbes } from './configure-idle-probes';
+import { configureRetirements } from "./configure-retirements";
 import { configureRankingInternalUsers } from './configure-ranking-internal-users';
 import { runWebScreenshot } from "./web-screenshot";
 import { printReview, runWebReview } from "./web-review";
@@ -42,7 +43,7 @@ import { emitDailyProfit } from "./daily-profit-output";
 import { parseAccountIdSelector } from "../../../../src/account-batch-economics";
 import { runBoundedProcess } from "../../../../src/bounded-process";
 import { readSecret } from "../../../../src/secrets";
-import { runAccountProbeL0 } from "./account-probe-l0";
+import { runAccountProbeL0, verifyRetirement } from "./account-probe-l0";
 import { probeReview } from "./probe-review";
 import { printProbeVerification, verifyIdleProbes } from "./verify-idle-probes";
 import { balanceNumber } from "../../../../static/balance-format.js";
@@ -474,7 +475,9 @@ function help(): Record<string, unknown> {
       "accounts import --file <json|ndjson|zip> --unit-cost-cny <CNY> [--plan-type k12|plus|team|free] [--priority 1 --capacity 3 --rate-multiplier 1000 --groups 2,3 --proxy-id 0] [--confirm] --over-api <absolute-http(s)-URL>",
       "accounts status --id <job-id> --over-api <absolute-http(s)-URL>",
       "accounts inspect --accounts <id-or-range,...> [--over-api <absolute-http(s)-URL>]",
+      "config subscription-retirements --file <policy.json> [--confirm]",
       "gateway service-policy [--confirm] --over-api <absolute-http(s)-URL>",
+      "gateway verify-retirement --account-id <id> --model <exact-id> --over-api <absolute-http(s)-URL>",
       "accounts models disable-luna --accounts <id-or-range,...> [--confirm] --over-api <absolute-http(s)-URL>",
       "accounts delete --accounts <id-or-range,...> [--confirm] --over-api <absolute-http(s)-URL>",
       "accounts economics --accounts <id-or-range,...> --cost-cny <amount> (--day YYYY-MM-DD | --start <ISO> --end <ISO>) [--over-api <absolute-http(s)-URL>]",
@@ -1636,6 +1639,10 @@ async function remote(parsed: Parsed, config: ReturnType<typeof loadConfig>, tar
     return await client.accountImportStatus(parsed.id);
   }
   if (group === "gateway" && action === "service-policy") return await client.gatewayServicePolicy(parsed.confirm);
+  if (group === "gateway" && action === "verify-retirement") {
+    if (!parsed.accountId || !parsed.model) throw new Error("gateway verify-retirement requires --account-id and --model");
+    return verifyRetirement(config,parsed.accountId,parsed.model,await client.gatewayServicePolicy(false));
+  }
   if (group === "accounts" && action === "inspect") {
     if (!parsed.accounts) throw new Error("accounts inspect requires --accounts");
     return await client.inspectAccounts(parseAccountIdSelector(parsed.accounts));
@@ -1881,7 +1888,7 @@ export async function runCli(args: string[]): Promise<void> {
     if (wantsHelp && args.some((item, index) => item === "upstreams" && args[index + 1] === "usage-cache" && args[index + 2] === "restore")) return emit(historicalBalanceHelp(), wantsJson);
     if (wantsHelp && args.includes("gateway")) return emit({ ok: true,
       commands: ["gateway service-policy [--confirm] --over-api <absolute-http(s)-URL> [--json]"],
-      behavior: "默认预览；--confirm 提交异步作业，再用 workflow status 查询终态。--json 展开分组。",
+      behavior: "默认预览原生准入和订阅退役名单。--confirm 提交异步作业，再用 workflow status 查询终态。--json 展开分组。",
     }, wantsJson);
     if (wantsHelp && args.includes("observability")) return emit(observabilityHelp,wantsJson);
     if (wantsHelp && isRootHelpRequest(args)) return emit(help(), wantsJson);
@@ -1908,6 +1915,10 @@ export async function runCli(args: string[]): Promise<void> {
     if (parsed.command.join(" ") === "observability configure") {
       if (!parsed.file) throw new Error("observability configure requires --file");
       return emit(configureObservability(parsed.configPath,parsed.file,parsed.confirm),parsed.json);
+    }
+    if (summaryCommand === "config subscription-retirements") {
+      if (!parsed.file || parsed.overApiUrl) throw new Error("config subscription-retirements requires local --file");
+      return emit(configureRetirements(parsed.configPath,parsed.file,parsed.confirm),parsed.json);
     }
     if (summaryCommand === 'config idle-probes') {
       if (!parsed.file || parsed.overApiUrl) throw new Error('config idle-probes requires --file and targets the local owning YAML');

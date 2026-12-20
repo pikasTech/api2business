@@ -14,6 +14,7 @@ import {
 import type { Paginated, Sub2ApiClient } from "./sub2api-client";
 import type { Sub2ApiRuntimeService } from "./sub2api-runtime-service";
 import { runToolProbe, type ToolProbeMode } from "./probe-tool";
+import { checkRetirement } from "./retirement-check";
 import { runComboProbe, runSingleToolProbe, type ComboMode } from "./probe-combo";
 import type { ProbeTool } from "./probe-combo-attribution";
 import { probeCacheUsage } from "./probe-cache-usage";
@@ -778,6 +779,15 @@ export class ProbeIsolationService {
     if (scope && ((record.platform && record.platform !== scope.platform)
       || (!record.platform && scope.platform !== "openai"))) return null;
     return { accountId, groupId: record.groupId, keyCreated: false };
+  }
+
+  async verifyRetirement(accountId: number, model: string, preview: Row) {
+    const stored = this.readFile().records[String(accountId)];
+    if (!stored || !readyRecord(stored) || stored.accountId !== accountId || (stored.platform ?? "openai") !== "openai") {
+      throw new Error(`账号 ${accountId} 缺少已就绪的 Codex 探活绑定`);
+    }
+    const probe = this.config.sub2api.idleProbe;
+    return checkRetirement(probe.isolation.gatewayBaseUrl, stored, model, preview, probe.accountTimeoutMs);
   }
 
   async toolProbe(accountId: number, model: string, mode: ToolProbeMode, timeoutMs: number) {

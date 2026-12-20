@@ -48,6 +48,23 @@ function loadExampleWithMutation(mutator: (raw: ExampleConfig) => void) {
   });
 }
 
+test("retirement config rejects ambiguous policies, supports clearing, and folds exact IDs", () => {
+  const configure = (value: unknown) => loadExampleWithMutation(raw => {
+    const policy = raw.sub2api.gatewayServicePolicy;
+    policy.excludedGroupIds = [723];
+    policy.subscriptionRetirements = value;
+  }).sub2api.gatewayServicePolicy?.subscriptionRetirements;
+  const accepted = {groupIds:[2], models:{"GPT-5.5":"gpt-6-astra"}};
+  expect(configure(accepted)?.models).toEqual({"gpt-5.5":"gpt-6-astra"});
+  expect(configure({groupIds:[],models:{}})?.groupIds).toEqual([]);
+  for (const value of [
+    {groupIds:[2,2]}, {groupIds:[723]}, {groupIds:["2"]}, {groupIds:[]}, {models:{}},
+    {models:{"gpt-5.*":"gpt-6"}}, {models:{"gpt-5.5":"GPT-5.5"}}, {models:{"gpt-5.5":"gpt-6","GPT-5.5":"gpt-7"}},
+    {models:{"gpt-6.1-sol":"gpt-6"}}, {models:{"gpt-5.5":"gpt-6","gpt-6":"gpt-7"}},
+    {models:{"gpt-5.5":"gpt-6\ninvalid"}}, {edgeConfig:"relative/path"}, {groupId:2},
+  ]) expect(()=>configure({...accepted,...value})).toThrow("subscriptionRetirements");
+});
+
 test("gateway service policy accepts only unique positive integer group IDs", () => {
   const withExclusions = (excludedGroupIds: unknown) => loadExampleWithMutation(raw => {
     raw.sub2api.gatewayServicePolicy.excludedGroupIds = excludedGroupIds;

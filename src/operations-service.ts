@@ -896,7 +896,8 @@ export class OperationsService {
   }
 
   private async reconcileGatewayPolicyForSampling(): Promise<Record<string, unknown> | null> {
-    if (!this.config.sub2api.gatewayServicePolicy?.denyAudio) return null;
+    const policy = this.config.sub2api.gatewayServicePolicy;
+    if (!policy?.denyAudio && !policy?.subscriptionRetirements?.groupIds.length) return null;
     try { return await this.gatewayServicePolicy(true); }
     catch (error) {
       const message = error instanceof Error ? error.message : String(error);
