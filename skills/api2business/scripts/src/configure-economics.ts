@@ -1,11 +1,18 @@
 import { randomUUID } from "node:crypto";
 import { readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { isMap, isScalar, parseDocument } from "yaml";
+import { configureWallet } from "./configure-wallet";
 import { loadConfig } from "../../../../src/config";
 
 export function configureEconomics(path: string, file: string, confirm: boolean) {
   const input = JSON.parse(readFileSync(file, "utf8"));
   const keys = Object.keys(input ?? {});
+  if (keys.includes("walletCnyPerApiUsd")) {
+    if (keys.length !== 1) throw new Error("walletCnyPerApiUsd must be applied separately");
+    const ledger = loadConfig(path).operations.ledgerYamlPath;
+    const result = configureWallet(ledger,input.walletCnyPerApiUsd,confirm);
+    return {ok:true,...result,before:{walletCnyPerApiUsd:result.beforeRate},after:{walletCnyPerApiUsd:result.afterRate}};
+  }
   const costKey = "accountCostCnyPerApiUsd";
   if (!keys.length || keys.some(k => k === costKey
     ? !input[k] || typeof input[k] !== "object" || Array.isArray(input[k])

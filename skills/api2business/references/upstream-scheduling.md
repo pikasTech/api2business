@@ -227,6 +227,11 @@ bun skills/api2business/scripts/api2business-cli.ts accounts idle-probe review \
   - 同步成功必须以排队数据库写后回读一致为准，禁止只凭管理 API 成功响应判定；
   - 探测失败不得把创建标为失败，必须返回 warning，并按上述规则落费率后由后续采样重试；
   - 用户显式传入 `--rate` 时，该值也只作为探测前的临时值。
+- 供应商钱包有独立兑换比例时，先用本地 `config economics --file <JSON>` 预览，
+  再加 `--confirm`。文件只写 `{"walletCnyPerApiUsd":{"https://vendor.example":0.2}}`。
+  汇率为人民币金额除以钱包美元额度，同一钱包的账号共用。该操作不记充值，不需要重启。
+  用 `upstreams usage --accounts <ID>` 触发采样，再用 `upstreams list --search <域名>` 核对
+  最终人民币成本等于钱包汇率乘以实测倍率。两个业务命令均需带 `--over-api <绝对 URL>`。
 - 新增上游的性能路径：
   - API-key 账号创建使用 Sub2API 原生 `/admin/accounts/batch`；
   - 创建后的分组、Proxy、并发、优先级和切号模板使用一次 `/admin/accounts/bulk-update`；

@@ -857,7 +857,7 @@ export function operationHelp(args: string[]): Record<string, unknown> | null {
   if (position("config","add-scope") >= 0) return {ok:true, command:"config add-scope", usage:"config add-scope --scope <name> --file <YAML> [--confirm]", behavior:"从 YAML 预览新增指定作用域，确认后仅写本地 owning YAML。已存在的不同策略不覆盖。"};
   if (position("config","economics") >= 0) return {ok:true, command:"config economics",
     usage:"config economics --file <json> [--confirm] [--json]",
-    behavior:"可传 codexCostWeight、balanceUnitCny 或 accountCostCnyPerApiUsd（账号 ID 到原始 API 美元人民币单价的完整映射，{} 清空）。默认预览，确认后写入本地 YAML，重启 API 生效。不改变支付设置。",verification:"native start --component api --no-build 后核对调度 plan、priority history 和用户用量。"};
+    behavior:"可传 codexCostWeight、balanceUnitCny 或 accountCostCnyPerApiUsd（账号 ID 到原始 API 美元人民币单价的完整映射，{} 清空）。默认预览，确认后写入本地 YAML，重启 API 生效。不改变支付设置。也可单独传 walletCnyPerApiUsd（单个 HTTPS 钱包地址到正数汇率的映射），仅更新账本中该钱包，后续采样直接读取。",verification:"钱包汇率用 upstreams usage --accounts <ID> 和 upstreams list 回读同步费率。其他配置用 native start --component api --no-build 后核对调度 plan、priority history 和用户用量。"};
   if (position("config","subscription-retirements") >= 0) return {ok:true, command:"config subscription-retirements",
     usage:"config subscription-retirements --file <policy.json> [--confirm] [--json]",
     behavior:"预览或替换 owning YAML 的订阅退役策略。JSON 含 groupIds、models 和可选 edgeConfig。指定边缘配置时同步安装提示。清空需传空数组和空映射。热加载后另用 gateway service-policy 核对原生分组准入。"};
