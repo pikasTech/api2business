@@ -306,9 +306,13 @@ function renderAccounts() {
     const costTitle = row.costProbe?.source ? `${costSource} · ${row.costProbe.source}` : costSource
     const probe = row.candyAttempts
     const promotion = row.candyPromotion
+    const qualified = promotion && promotion.passed >= promotion.required
+    const label = !promotion ? '' : qualified ? `达标 ${number(promotion.passed)} 次` : `通过 ${number(promotion.passed)}/${number(promotion.required)}`
     const progress = promotion
-      ? `<span class="candy-progress" data-ready="${promotion.passed >= promotion.required}" title="有效通过 ${number(promotion.passed)} 次，提档至少需要 ${number(promotion.required)} 次">${promotion.passed >= promotion.required ? '达标' : '通过'} ${number(promotion.passed)}${promotion.passed >= promotion.required ? ' 次' : '/' + number(promotion.required)}</span>`
+      ? `<span class="candy-progress" data-ready="${qualified}" title="有效通过 ${number(promotion.passed)} 次，提档至少需要 ${number(promotion.required)} 次">${label}</span>`
       : ''
+    const priorityNote = row.schedulable === false ? '已停调' : row.currentAvailable === false ? '暂不可用'
+      : !promotion ? '当前生效' : `<span class="priority-effective">当前生效</span><span class="priority-progress" data-ready="${qualified}">${label}</span>`
     const candyCell = probe?.total
       ? `<b>${number(probe.wrong)} / ${number(probe.total)}</b>${progress}<small>${probe.abnormal ? '异常 ' + number(probe.abnormal) + ' 次' : '答错/总数'}${row.candy?.penalty ? ' 扣' + number(row.candy.penalty) + '分' : ''}</small>`
       : promotion ? `—${progress}<small>暂无自动题</small>` : '—'
@@ -317,7 +321,7 @@ function renderAccounts() {
     const accountMarkup = upstreamUrl
       ? `<a class="upstream-account-link" href="${escapeHtml(upstreamUrl)}" target="_blank" rel="noopener noreferrer" title="在新标签页打开上游页面">${accountLabel}</a>`
       : `<strong>${accountLabel}</strong>`
-    return `<tr><td><b>${row.score == null ? '—' : Number(row.score).toFixed(1)}</b><small>${escapeHtml(row.grade ?? row.confidence ?? '')}</small></td><td>${number(row.priority)}<small>${row.schedulable === false ? '已停调' : row.currentAvailable === false ? '暂不可用' : '当前生效'}</small></td><td>${accountMarkup}<small>#${escapeHtml(row.accountId)}</small></td><td>${candyCell}</td><td>${escapeHtml(row.currentStatus ?? row.status ?? '—')}</td><td>${quotaValue}<small title="${escapeHtml(quotaSample.exact)}">${quotaLabel}</small></td><td title="${escapeHtml(costTitle)}">${cost == null ? '—' : `¥${number(cost, 4)}/API 美元`}<small>${escapeHtml(costSource)}</small></td><td>${usd(row.usage?.apiAmountUsd)}</td><td class="sample-time sample-time-${sample.freshness}" title="北京时间 ${escapeHtml(sample.exact)}">${escapeHtml(sample.label)}</td>${accountQualityMarkup(row, attempts)}${accountTtftMarkup(row)}<td>${number(row.failureRequests)} / ${number(row.failoverRequests)} / ${number(row.failoverRecovered)}<small>${number(attempts)} 次采样 · 未触发 ${number(row.failoverNotTriggered)}</small></td><td><div class="group-list">${(row.groupNames ?? []).map((group) => `<span>${escapeHtml(group)}</span>`).join('') || '—'}</div></td><td><span class="section-state">只读</span></td></tr>`
+    return `<tr><td><b>${row.score == null ? '—' : Number(row.score).toFixed(1)}</b><small>${escapeHtml(row.grade ?? row.confidence ?? '')}</small></td><td>${number(row.priority)}<small>${priorityNote}</small></td><td>${accountMarkup}<small>#${escapeHtml(row.accountId)}</small></td><td>${candyCell}</td><td>${escapeHtml(row.currentStatus ?? row.status ?? '—')}</td><td>${quotaValue}<small title="${escapeHtml(quotaSample.exact)}">${quotaLabel}</small></td><td title="${escapeHtml(costTitle)}">${cost == null ? '—' : `¥${number(cost, 4)}/API 美元`}<small>${escapeHtml(costSource)}</small></td><td>${usd(row.usage?.apiAmountUsd)}</td><td class="sample-time sample-time-${sample.freshness}" title="北京时间 ${escapeHtml(sample.exact)}">${escapeHtml(sample.label)}</td>${accountQualityMarkup(row, attempts)}${accountTtftMarkup(row)}<td>${number(row.failureRequests)} / ${number(row.failoverRequests)} / ${number(row.failoverRecovered)}<small>${number(attempts)} 次采样 · 未触发 ${number(row.failoverNotTriggered)}</small></td><td><div class="group-list">${(row.groupNames ?? []).map((group) => `<span>${escapeHtml(group)}</span>`).join('') || '—'}</div></td><td><span class="section-state">只读</span></td></tr>`
   }).join('') : '<tr><td colspan="14" class="empty">当前作用域没有评分账号</td></tr>'
   updateTableSortHeaders($('#v2-account-table'), state.accountSort)
   $('#v2-account-page').textContent = rows.length ? `${state.accountPage} / ${pages} · 共 ${number(rows.length)} 条` : '0 条'; $('#v2-account-prev').disabled = state.accountPage <= 1; $('#v2-account-next').disabled = state.accountPage >= pages

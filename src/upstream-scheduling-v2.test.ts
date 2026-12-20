@@ -3,6 +3,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadConfig } from "./config";
+import { schedulingDashboard } from "./scheduling-dashboard";
 import { UpstreamSchedulingV2Error, UpstreamSchedulingV2Service } from "./upstream-scheduling-v2";
 
 function fixture(usageRows: unknown[] = [{
@@ -131,11 +132,14 @@ describe("upstream scheduling v2", () => {
     Object.assign(row,{candy:{valid:4,wrong:2},candyAttempts:{total:5,wrong:1,abnormal:3}});
     const snapshot = await service.snapshot("codex");
     expect(snapshot.data.accounts[0].candyPromotion).toEqual({passed:2,required:3});
+    expect(schedulingDashboard(snapshot,service.listScopes()).data.accounts[0]).toMatchObject({candyPromotion:{passed:2,required:3}});
     expect(snapshot.data.automation.candy).toMatchObject({required:3,windowSize:5});
     expect(calls.dispatch).toBe(1);
     expect(row).not.toHaveProperty("candyPromotion");
     config.sub2api.priorityPlan.fixedPriorities = {"101":100};
-    expect((await service.snapshot("codex",true)).data.accounts[0]).not.toHaveProperty("candyPromotion");
+    const fixed = await service.snapshot("codex",true);
+    expect(fixed.data.accounts[0]).not.toHaveProperty("candyPromotion");
+    expect(schedulingDashboard(fixed,service.listScopes()).data.accounts[0]).not.toHaveProperty("candyPromotion");
     expect((await service.snapshot("grok")).data.automation).not.toHaveProperty("candy");
   });
   for (const operation of ["modelSyncPlan", "modelSyncRun"] as const) {
