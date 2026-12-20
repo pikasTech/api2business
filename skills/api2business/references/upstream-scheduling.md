@@ -60,7 +60,7 @@
 - 每个作用域从 `idleProbeMode` 选一道题；缺省 `math`，`submit_sum` 跨域，`codex-custom`（加法）和 `codex-candy`（固定糖果题）仅限 Codex。
 - `features.idleProbe` 仍独立决定是否排程；通过 `config idle-probes --file <策略.json> [--confirm]` 预览或应用。
   糖果题沿用单次试验的题号、工具和回执校验，wrong_answer 表示答案错误，unexpected_text 表示首轮出现文字。
-  策略形如 `{"codex":{"mode":"codex-candy"},"claude":{"mode":"submit_sum"}}`；`enabled` 可选，不传则不改启停。恢复 `math` 不删除历史。
+  糖果题配置见[糖果题提档](#糖果题提档)。`enabled` 可选，不传则不改启停。恢复 `math` 不删除历史。
 - 单工具题复用就绪的单账号隔离绑定，只试本轮所选模型，不切模型或回退数字题。缓存只观察回执轮。
 - 质量按题、计量按请求。历史一条题证据包含首轮和回执轮各自的请求 ID、HTTP；首轮失败没有回执轮。
   首轮与回执均进入正常网关用量；评分不把准备调用再当一个成功，不因无归属的传输错误给账号扣分。
@@ -88,13 +88,29 @@
   已测账号按专用分组上次请求时间从早到晚轮转。
   业务流量充足也参与。保留模型匹配、可调度状态、绑定和每轮数量限制。
 - 评分保留期内，每个账号取最近五次有请求标识的有效自动糖果题。
-  通过和明确答错参与计算。手动试验、协议异常和 HTTP 故障不参与此项。
+  同题的首轮和回执只算一次，重复请求去重。通过和明确答错参与计算。
+  手动试验、协议异常、仅可达、缺请求标识和 HTTP 故障不参与此项。
 - 专项扣分为 60 × 答错次数 ÷ max(3, 有效次数)。
   账号分最低为零。Codex 动态排序从独立计算的综合分扣同样的分值一次。
   candy 字段提供样本数、错数、扣分和原始分。固定优先级保持原规则。
 
 - 题目数字取自[公开糖果题](https://github.com/haowang02/codex-candy-eval/blob/55905f38b5e20ef73eae6796f4eda7857fe26dbc/codex_candy_eval.py#L19-L29)。
   答案为 21。每次只换挑战编号和回执。格式示例使用无关编号和数值，避免泄题。
+
+### 糖果题提档
+
+- Codex 使用 `codex-candy` 时，自动重排和手动计划共用同一规则。
+  以[糖果题评分窗口](#codex-糖果题轮转和扣分)内有效次数减去明确答错次数，得到完整通过次数。
+  只有答案、工具调用和回执都正确才算通过。按账号滚动统计，无须连续，不累计过期样本。
+- `operations.upstreamSchedulingV2.scopes.codex.candyMinimumPasses` 为 2 到 5 的整数。
+  通过 `config idle-probes --file <策略.json>` 预览，再加 `--confirm` 写入 owning YAML。
+  示例为 `{"codex":{"mode":"codex-candy","candyMinimumPasses":3}}`。应用后按[调度发布复验](#调度发布复验)核对。
+- 未达标的动态账号使用 `maximumPriority`。之前已提档的账号在重排时也回到尾档。
+  这类账号不参与成本归一化、探索、暖启动或前排排名。达到门槛后恢复原有排名和错题扣分。
+  不改变调度开关、模型匹配、固定优先级或其他作用域。同档竞争仍可能收到业务请求。
+- 查 `upstream-scheduling-v2 plan --scope codex` 的 `candyPromotion` 和
+  `priorityMode=candy-insufficient-passes`，对照 `priority history --account <ID>` 和原生优先级。
+  区分样本不足、已有足量通过但排名靠后，以及账号自身不可用。
 
 ### 自动探活复盘清单
 
@@ -429,11 +445,11 @@ bun skills/api2business/scripts/api2business-cli.ts accounts idle-probe review \
       `api2business-probe-*` 探活流量；
     - 最终错误仍由 Sub2API 运行面产生；
     - Api2Business 只负责模板声明、批量写入和回读校验。
-- 调度先按账号质量和成本形成排序，再生成有界优先级计划。
+- 调度先确定动态候选，Codex 额外遵循[糖果题提档](#糖果题提档)，再按质量和成本排序。
 - 最终调度分只使用严格线性加权：
   - `S = wR*R + wL*L - wC*C + wE*E + wX*X + wB*B`；
   - 各输入先归一化到 `0–100`，成本 `C` 是线性扣分；
-  - 禁止置信度乘总分、池分与账号分相乘、动态质量反馈和新增硬门槛。
+  - 禁止置信度乘总分、池分与账号分相乘、动态质量反馈和用综合分硬停账号。
 - `R` 与 `L` 分别由 `reliabilityWeight`、`latencyWeight` 调度：
   - TTFT 以成功 usage 记录中的非空 `first_token_ms` 为证据；匹配到成功数值探活时，使用探活 `ttftMs` 覆盖该请求的采样值；
   - 只要存在至少一个有效 TTFT 样本，就计算并输出 `ttftP95Ms`，不用 `stream` 标志或固定最小样本数再次拦截；
@@ -804,7 +820,7 @@ bun skills/api2business/scripts/api2business-cli.ts accounts idle-probe review \
 - 本规则统一适用于 Codex、Claude、Grok、DeepSeek、OpenCode 和 Gemini 优先级作用域。
 - 零样本账号指同一 `platform` 与 `eligibleGroupIds` 内、`score=null` 且
   `observedAttempts=0` 的账号。
-- 仅当作用域 `explorationWeight=0` 时启用暖启动：
+- 仅当作用域 `explorationWeight=0` 时启用暖启动，仍须符合[糖果题提档](#糖果题提档)。
   - 账号必须 `currentAvailable=true`，并排除 `fixedPriorities`。
   - 暖启动优先级取本轮同作用域、当前可用、非固定、且当前 priority 严格落在
     `[minimumPriority, maximumPriority)` 内的账号优先级算术平均，再四舍五入。

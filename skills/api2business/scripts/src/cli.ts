@@ -792,6 +792,7 @@ function emitPriorityHistoryAccount(value: Record<string, unknown>): void {
     return;
   }
   for (const row of transitions) {
+    const promotion = record(row.candy_promotion);
     const failure = typeof row.failure_rate === "number" ? `${(row.failure_rate * 100).toFixed(1)}%` : "-";
     const score = typeof row.score === "number" ? row.score.toFixed(1) : "-";
     console.log([
@@ -804,6 +805,7 @@ function emitPriorityHistoryAccount(value: Record<string, unknown>): void {
       String(row.priority_mode ?? "-").padEnd(10),
       score.padStart(5),
       failure.padStart(6),
+      ...(promotion ? [`candy=${promotion.passed}/${promotion.required}`] : []),
     ].join("  "));
   }
 }
@@ -1907,6 +1909,10 @@ export async function runCli(args: string[]): Promise<void> {
       if (!parsed.file) throw new Error("observability configure requires --file");
       return emit(configureObservability(parsed.configPath,parsed.file,parsed.confirm),parsed.json);
     }
+    if (summaryCommand === 'config idle-probes') {
+      if (!parsed.file || parsed.overApiUrl) throw new Error('config idle-probes requires --file and targets the local owning YAML');
+      return emit(configureIdleProbes(parsed.configPath,parsed.file,parsed.confirm),parsed.json);
+    }
     const config = loadConfig(parsed.configPath);
     if (parsed.command.join(" ") === "config web-profiles") {
       if (parsed.overApiUrl) throw new Error("config web-profiles targets the local owning YAML");
@@ -1919,10 +1925,6 @@ export async function runCli(args: string[]): Promise<void> {
     if (parsed.command.join(" ") === "config economics") {
       if (!parsed.file || parsed.overApiUrl) throw new Error("config economics requires local --file");
       return emit(configureEconomics(parsed.configPath, parsed.file, parsed.confirm), parsed.json);
-    }
-    if (parsed.command.join(' ') === 'config idle-probes') {
-      if (!parsed.file || parsed.overApiUrl) throw new Error('config idle-probes requires --file and targets the local owning YAML');
-      return emit(configureIdleProbes(parsed.configPath,parsed.file,parsed.confirm),parsed.json);
     }
     if (parsed.command.join(' ') === 'config ranking-internal-users') {
       if (!parsed.file || parsed.overApiUrl) throw new Error('config ranking-internal-users requires --file and targets the local owning YAML');

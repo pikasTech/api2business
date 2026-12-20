@@ -10,9 +10,10 @@ export function configureIdleProbes(path: string, changesFile: string, confirm: 
   if (!changes || typeof changes !== 'object' || Array.isArray(changes) || !Object.keys(changes).length) throw new Error('expected scope-to-policy map');
   const edits: { start: number; end: number; text: string }[] = [];
   for (const [scope, value] of Object.entries(changes)) {
-    const policy = value as {mode?: string; models?: string[]; enabled?: boolean; intervalSeconds?: number};
+    const policy = value as {mode?: string; models?: string[]; enabled?: boolean; intervalSeconds?: number; candyMinimumPasses?: number};
     if (!policy || typeof policy !== 'object' || Array.isArray(policy) || !Object.keys(policy).length
-      || Object.keys(policy).some(key => !['mode','models','enabled','intervalSeconds'].includes(key))
+      || Object.keys(policy).some(key => !['mode','models','enabled','intervalSeconds','candyMinimumPasses'].includes(key))
+      || (policy.candyMinimumPasses !== undefined && !Number.isInteger(policy.candyMinimumPasses))
       || (policy.mode !== undefined && !['math','codex-custom','codex-candy','submit_sum'].includes(policy.mode))
       || (policy.intervalSeconds !== undefined && (!Number.isInteger(policy.intervalSeconds) || policy.intervalSeconds < 10 || policy.intervalSeconds > 3600))) {
       throw new Error('invalid probe policy');
@@ -21,7 +22,8 @@ export function configureIdleProbes(path: string, changesFile: string, confirm: 
     const node = doc.getIn(base, true);
     if (!isMap(node) || !node.range) throw new Error(`unknown scope ${scope}`);
     const missing: string[] = [];
-    for (const [key, next] of [['idleProbeMode', policy.mode], ['idleProbeIntervalSeconds', policy.intervalSeconds]] as const) {
+    for (const [key, next] of [['idleProbeMode', policy.mode], ['idleProbeIntervalSeconds', policy.intervalSeconds],
+      ['candyMinimumPasses', policy.candyMinimumPasses]] as const) {
       if (next === undefined) continue;
       const selector = doc.getIn([...base,key], true);
       if (isScalar(selector) && selector.range) edits.push({start:selector.range[0],end:selector.range[1],text:String(next)});

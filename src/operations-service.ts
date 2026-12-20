@@ -163,6 +163,7 @@ export function accountPriorityTransition(changes: unknown, accountId: number): 
     desired_priority: finiteNumber(match.desiredPriority ?? match.desired_priority),
     change: match.change ?? null,
     priority_mode: match.priorityMode ?? match.priority_mode ?? null,
+    ...(match.candyPromotion ? { candy_promotion: match.candyPromotion } : {}),
     score: finiteNumber(match.score),
     failure_rate: finiteNumber(match.failureRate ?? match.failure_rate),
   };
@@ -1759,6 +1760,7 @@ export class OperationsService {
           desired_priority: change.desired_priority ?? null,
           change: change.change ?? null,
           priority_mode: change.priority_mode ?? null,
+          ...(change.candy_promotion ? { candy_promotion: change.candy_promotion } : {}),
           score: change.score ?? null,
           failure_rate: change.failure_rate ?? null,
         }];

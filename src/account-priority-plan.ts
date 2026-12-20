@@ -2,6 +2,7 @@ import type { AppConfig } from "./config";
 import type { PriorityPlanPolicy } from "./config";
 import { buildProcurementAdvice } from "./account-procurement-advice";
 import { isOAuthAccount } from "./account-score-eligibility";
+import { candyPasses } from "./probe-outcomes";
 
 type ScoreRow = Record<string, unknown>;
 
@@ -359,8 +360,20 @@ function buildPriorityProfile(
       && accountId !== null
       && !fixedAccountIds.has(String(accountId));
   });
+  // Apply once, before cost normalization, warm starts, exploration and ranking.
+  const scope = config.operations.upstreamSchedulingV2?.scopes.codex;
+  const required = profile === "codex" && scope?.enabled && scope.idleProbeMode === "codex-candy"
+    ? scope.candyMinimumPasses : undefined;
+  const promotion = new Map<ScoreRow, {passed: number; required: number}>();
+  const pending = new Set<ScoreRow>();
+  if (required !== undefined) for (const row of scopedRows) {
+    const passed = candyPasses(record(row.candy));
+    promotion.set(row, {passed, required});
+    if (passed < required) pending.add(row);
+  }
+  const promotionSummary = required === undefined ? {} : { candyMinimumPasses: required, candyPendingCount: pending.size };
   const availableScopedRows = scopedRows.filter((row) =>
-    (!policy.requireCurrentAvailable || row.currentAvailable === true)
+    !pending.has(row) && (!policy.requireCurrentAvailable || row.currentAvailable === true)
     && !(row.probeOutcome === "repeated-failure" && isZeroSample(row)));
   const scoredRows = availableScopedRows.filter((row) => {
     const attempts = Math.max(0, number(row.observedAttempts) ?? 0);
@@ -425,22 +438,22 @@ function buildPriorityProfile(
   const costEvidenceFallbackReason = trustedCostHasRange
     ? null
     : trustedCosts.length === 0 ? "no-trusted-costs" : "trusted-cost-range-degenerate";
+  const buildTailChanges = (rankedIds = new Set<number | null>()) => scopedRows.flatMap((row) => {
+    const accountId = number(row.accountId);
+    const before = number(row.priority);
+    if (accountId === null || rankedIds.has(accountId) || before === null) return [];
+    const warmStart = zeroSampleAccountIds.has(accountId) ? zeroSampleWarmStart : null;
+    const desired = warmStart?.priority ?? policy.maximumPriority;
+    const mode = pending.has(row) ? "candy-insufficient-passes" : warmStart?.mode ?? "topk-tail";
+    if (before !== desired) priorities[String(accountId)] = desired;
+    return [{
+      ...priorityChange(profile, row, desired, mode),
+      ...(profile === "codex" && row.candy ? { candy: row.candy } : {}),
+      ...(promotion.has(row) ? { candyPromotion: promotion.get(row) } : {}),
+    }];
+  });
   if (costWeighted && costEvidence.length === 0) {
-    const tailChanges = rows.flatMap((row) => {
-      const accountId = number(row.accountId);
-      if (accountId === null || !profileRow(row) || fixedAccountIds.has(String(accountId))) return [];
-      const before = number(row.priority);
-      if (before === null) return [];
-      const warmStart = zeroSampleAccountIds.has(accountId);
-      const desired = warmStart ? zeroSampleWarmStart!.priority : policy.maximumPriority;
-      if (before !== desired) priorities[String(accountId)] = desired;
-      return [priorityChange(
-        profile,
-        row,
-        desired,
-        warmStart ? zeroSampleWarmStart!.mode : "topk-tail",
-      )];
-    });
+    const tailChanges = buildTailChanges();
     return {
       ok: true,
       action: "upstream-scheduling-v2-priority-plan",
@@ -461,6 +474,7 @@ function buildPriorityProfile(
         maximumTtftP95Ms: null,
       },
       eligibleCount: 0,
+      ...promotionSummary,
       fixedCount: fixedChanges.length,
       changedCount: Object.keys(priorities).length,
       priorities,
@@ -628,6 +642,7 @@ function buildPriorityProfile(
       costSource: resolvedCostSource(row),
       combinedScore,
       ...(profile === "codex" && row.candy ? { candy: row.candy } : {}),
+      ...(promotion.has(row) ? { candyPromotion: promotion.get(row) } : {}),
       rank,
       rankCount: ranked.length,
       normalizationTopK: policy.normalizationTopK,
@@ -655,25 +670,7 @@ function buildPriorityProfile(
       change: before === desired ? "noop" : "update",
     };
   });
-  const rankedAccountIds = new Set(ranked.map(({ row }) => number(row.accountId)));
-  const tailChanges = rows.flatMap((row) => {
-    const accountId = number(row.accountId);
-    if (accountId === null
-      || !profileRow(row)
-      || fixedAccountIds.has(String(accountId))
-      || rankedAccountIds.has(accountId)) return [];
-    const before = number(row.priority);
-    if (before === null) return [];
-    const warmStart = zeroSampleAccountIds.has(accountId);
-    const desired = warmStart ? zeroSampleWarmStart!.priority : policy.maximumPriority;
-    if (before !== desired) priorities[String(accountId)] = desired;
-    return [priorityChange(
-      profile,
-      row,
-      desired,
-      warmStart ? zeroSampleWarmStart!.mode : "topk-tail",
-    )];
-  });
+  const tailChanges = buildTailChanges(new Set(ranked.map(({ row }) => number(row.accountId))));
   const procurementAdvice = profile === "codex"
     ? buildProcurementAdvice(rows.filter((row) => !isOAuthAccount(row)), config, {
       minimum: minimumCost ?? 0,
@@ -704,6 +701,7 @@ function buildPriorityProfile(
     },
     latencyNormalizationRange: latencyNormalization,
     eligibleCount: eligible.length,
+    ...promotionSummary,
     fixedCount: fixedChanges.length,
     changedCount: Object.keys(priorities).length,
     priorities,
@@ -820,6 +818,9 @@ export function buildAccountPriorityPlan(
     profiles: {
       codex: {
         eligibleCount: codex.eligibleCount,
+        ...(codex.candyMinimumPasses === undefined ? {} : {
+          candyMinimumPasses: codex.candyMinimumPasses, candyPendingCount: codex.candyPendingCount,
+        }),
         fixedCount: codex.fixedCount,
         changedCount: codex.changedCount,
         anchorScore: codex.anchorScore,

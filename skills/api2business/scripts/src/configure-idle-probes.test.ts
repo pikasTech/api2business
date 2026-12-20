@@ -1,0 +1,30 @@
+import {expect, test} from "bun:test";
+import {readFileSync, writeFileSync} from "node:fs";
+import {join} from "node:path";
+import {withTestConfig} from "../../../../src/config-test-fixture";
+import {loadConfig} from "../../../../src/config";
+import {configureIdleProbes} from "./configure-idle-probes";
+
+test("migrate an existing candy YAML before loading it, validate before write and keep other settings", () => {
+  withTestConfig((path, root) => {
+    const original = readFileSync("config/api2business.example.yaml","utf8")
+      .replace("idleProbeMode: math","idleProbeMode: codex-candy").replace("        candyMinimumPasses: 3\n","");
+    writeFileSync(path,original);
+    expect(()=>loadConfig(path)).toThrow("candyMinimumPasses");
+    const file = join(root,"input.json");
+    writeFileSync(file, JSON.stringify({codex:{candyMinimumPasses:3}}));
+    expect(configureIdleProbes(path,file,false).changed).toBeTrue();
+    expect(readFileSync(path,"utf8")).toBe(original);
+    expect(configureIdleProbes(path,file,true).applied).toBeTrue();
+    expect(configureIdleProbes(path,file,false).changed).toBeFalse();
+    expect(loadConfig(path).operations.upstreamSchedulingV2!.scopes.codex).toMatchObject({
+      idleProbeMode:"codex-candy",candyMinimumPasses:3,
+    });
+    const valid = readFileSync(path,"utf8");
+    for (const patch of [{claude:{candyMinimumPasses:3}},...[0,1,6,2.5,"3"].map(candyMinimumPasses=>({codex:{candyMinimumPasses}}))]) {
+      writeFileSync(file, JSON.stringify(patch));
+      expect(()=>configureIdleProbes(path,file,true)).toThrow();
+      expect(readFileSync(path,"utf8")).toBe(valid);
+    }
+  });
+});

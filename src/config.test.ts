@@ -65,6 +65,7 @@ function loadExampleWithOpencode(platform: string) {
     const codex = raw.operations.upstreamSchedulingV2.scopes.codex;
     raw.operations.upstreamSchedulingV2.scopes.opencode = {
       ...codex,
+      candyMinimumPasses: undefined,
       platform,
       eligibleGroupIds: [191],
     };
@@ -218,6 +219,7 @@ describe("model sync policy validation", () => {
         const codex = raw.operations.upstreamSchedulingV2.scopes.codex;
         raw.operations.upstreamSchedulingV2.scopes[`${platform.replaceAll("_", "-")}-scope`] = {
           ...codex,
+          candyMinimumPasses: undefined,
           platform,
           features: { ...(codex.features as Record<string, unknown>), modelSyncAutomation: true },
         };
