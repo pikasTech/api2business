@@ -392,3 +392,23 @@ test("观测与业务连接独立，所有池合计上限保持八个", async ()
     expect(store.connectionStatus()).toMatchObject({observationGeneration: 0, connectionRecycles: 0});
   } finally { await store.close(); }
 });
+
+test.skipIf(!process.env.TEST_OPERATIONS_POOL)("main pool keeps both query slots after sparse health checks", async () => {
+  const url = process.env.API2BUSINESS_DATABASE_URL;
+  if (!url?.includes("@127.0.0.1:")) throw Error("use isolated PostgreSQL");
+  const store = new OperationsStore(url, undefined, false, 1000);
+  try {
+    const burst = async () => {
+      const rows = await Promise.all(Array.from({length:6}, () =>
+        store["sql"]`SELECT pg_backend_pid() AS pid, pg_sleep(0.02)`));
+      return new Set(rows.map(r => r[0].pid)).size;
+    };
+    await burst();
+    for (let i=0; i<4; i++) {
+      await Bun.sleep(320);
+      await store.health();
+    }
+    expect(await burst()).toBe(2);
+    expect(store.connectionStatus().connectionRecycles).toBe(0);
+  } finally { await store.close(); }
+}, 10000);

@@ -66,7 +66,9 @@ export class OperationsPools {
       max, prepare: this.prepare,
       connection: { application_name: `api2business-operations-${role}` },
       // A reserved session can be idle while its advisory lock is in use.
-      ...(role !== "priority" ? { idleTimeout: Math.ceil(this.idleMs / 1000) } : {}),
+      // On Bun 1.3.13 a health ping keeps one main connection alive but the
+      // other, once idle-retired, stays absent during later concurrent bursts.
+      ...(role !== "priority" && role !== "main" ? { idleTimeout: Math.ceil(this.idleMs / 1000) } : {}),
     });
     this.clients.set(role, sql);
     return sql;

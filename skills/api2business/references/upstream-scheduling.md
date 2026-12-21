@@ -767,7 +767,7 @@ bun skills/api2business/scripts/api2business-cli.ts upstreams group-sync \
     - 原生 SQL 查询超时时调用 `cancel()`，回收对应的读池并最多重试一次只读查询。
     - 第二次失败返回原错误并退役失败池，不留下无期限挂起查询。
     - 健康查询使用更短预算；主池恢复不重建持有优先级 advisory lock 的独立池。
-    - 除锁池外，空闲回收沿用读取预算，向上取整到秒。连接用途见[经营库连接隔离](#经营库连接隔离)。
+    - 主池保留两个连接，避免间歇探测后只剩单连接排队。锁池保留专用连接。其余池空闲回收沿用读取预算，向上取整到秒。连接用途见[经营库连接隔离](#经营库连接隔离)。
       退役旧池必须向驱动传入正数关闭期限，外层等待超时只表示未确认关闭。
       复验时按 `api2business-operations-main` 与 `api2business-operations-priority`
       区分连接，确认旧进程号已从 `pg_stat_activity` 消失，锁连接未更换。
