@@ -10,9 +10,10 @@ export function configureIdleProbes(path: string, changesFile: string, confirm: 
   if (!changes || typeof changes !== 'object' || Array.isArray(changes) || !Object.keys(changes).length) throw new Error('expected scope-to-policy map');
   const edits: { start: number; end: number; text: string }[] = [];
   for (const [scope, value] of Object.entries(changes)) {
-    const policy = value as {mode?: string; models?: string[]; enabled?: boolean; intervalSeconds?: number; candyMinimumPasses?: number};
+    const policy = value as {mode?: string; models?: string[]; enabled?: boolean; intervalSeconds?: number; candyMinimumPasses?: number; fingerprintBatchSize?: number; fingerprintThresholdPercent?: number};
     if (!policy || typeof policy !== 'object' || Array.isArray(policy) || !Object.keys(policy).length
-      || Object.keys(policy).some(key => !['mode','models','enabled','intervalSeconds','candyMinimumPasses'].includes(key))
+      || Object.keys(policy).some(key => !['mode','models','enabled','intervalSeconds','candyMinimumPasses','fingerprintBatchSize','fingerprintThresholdPercent'].includes(key))
+      || [policy.fingerprintBatchSize,policy.fingerprintThresholdPercent].some(n => n !== undefined && !Number.isInteger(n))
       || (policy.candyMinimumPasses !== undefined && !Number.isInteger(policy.candyMinimumPasses))
       || (policy.mode !== undefined && !['math','codex-custom','codex-candy','submit_sum'].includes(policy.mode))
       || (policy.intervalSeconds !== undefined && (!Number.isInteger(policy.intervalSeconds) || policy.intervalSeconds < 10 || policy.intervalSeconds > 3600))) {
@@ -23,6 +24,7 @@ export function configureIdleProbes(path: string, changesFile: string, confirm: 
     if (!isMap(node) || !node.range) throw new Error(`unknown scope ${scope}`);
     const missing: string[] = [];
     for (const [key, next] of [['idleProbeMode', policy.mode], ['idleProbeIntervalSeconds', policy.intervalSeconds],
+      ['fingerprintBatchSize',policy.fingerprintBatchSize], ['fingerprintThresholdPercent',policy.fingerprintThresholdPercent],
       ['candyMinimumPasses', policy.candyMinimumPasses]] as const) {
       if (next === undefined) continue;
       const selector = doc.getIn([...base,key], true);

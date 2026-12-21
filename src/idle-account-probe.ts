@@ -618,7 +618,7 @@ export class IdleAccountProbeService {
     };
   }
 
-  async run(accountIds: number[] = [], rounds = 1, scopeName?: string): Promise<Record<string, unknown>> {
+  async run(accountIds: number[] = [], rounds = 1, scopeName?: string, automatic = false): Promise<Record<string, unknown>> {
     if (!this.isolation) throw new Error("idle probe execution requires isolated probe API key");
     if (!Number.isInteger(rounds) || rounds < 1 || rounds > 10) throw new Error("idle probe rounds must be an integer from 1 to 10");
     const runningScope = scopeName ?? "codex";
@@ -710,7 +710,7 @@ export class IdleAccountProbeService {
           }
         }
         // 探活只执行计划中的 active + schedulable 账号，不改变账号运行状态。
-        const settled = await Promise.all(candidates.map(async (candidate) => {
+        const settled = await Promise.all(candidates.map(async (candidate, position) => {
           const probeModels = candidate.probeModels;
           let model = candidate.probeModel;
           let response: Record<string, unknown> | null = null;
@@ -722,7 +722,8 @@ export class IdleAccountProbeService {
               model = attemptModel;
               const mode = scope?.idleProbeMode ?? 'math';
               const attemptResponse = mode !== 'math' && isolationScope
-                ? await this.isolation!.automaticToolProbe(candidate.accountId, model, mode, isolationScope, policy.accountTimeoutMs)
+                ? await this.isolation!.automaticToolProbe(candidate.accountId, model, mode, isolationScope, policy.accountTimeoutMs,
+                  automatic && mode === "codex-candy" && position < (scope?.fingerprintBatchSize ?? 0))
                 : await this.isolation!.probe(
                 candidate.accountId,
                 attemptModel,

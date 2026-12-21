@@ -22,7 +22,7 @@ const accountFields = [
   "score","priority","grade","confidence","latestSampleAt","attemptCount","selectedCalls","observedAttempts",
   "ttftP95Ms","firstTokenSamples","firstTokenCoverage","successRequests","streamSuccessRequests","failureRequests",
   "failureRate","excludedNonUpstreamErrorRequests","customerErrorRequests","failoverRequests","failoverNotTriggered",
-  "failoverRecovered","costSource","detectedCostRateCnyPerApiUsd","candyAttempts","candy","candyPromotion",
+  "failoverRecovered","costSource","detectedCostRateCnyPerApiUsd","candyAttempts","candy","fingerprint","candyPromotion",
 ];
 const historyFields = [
   "started_at","completed_at","trigger_type","status","created_by","recent_call_limit","profile_changed_counts",

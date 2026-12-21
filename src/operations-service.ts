@@ -163,6 +163,7 @@ export function accountPriorityTransition(changes: unknown, accountId: number): 
     desired_priority: finiteNumber(match.desiredPriority ?? match.desired_priority),
     change: match.change ?? null,
     priority_mode: match.priorityMode ?? match.priority_mode ?? null,
+    ...(match.fingerprint ? {fingerprint: match.fingerprint} : {}),
     ...(match.candyPromotion ? { candy_promotion: match.candyPromotion } : {}),
     score: finiteNumber(match.score),
     failure_rate: finiteNumber(match.failureRate ?? match.failure_rate),
@@ -563,7 +564,7 @@ export class OperationsService {
     const startedAt = new Date();
     let completed = false;
     try {
-      const result = await this.idleProbe.run(accountIds, rounds, context?.scope) as Record<string, unknown>;
+      const result = await this.idleProbe.run(accountIds, rounds, context?.scope, context?.triggerType === "automatic") as Record<string, unknown>;
       completed = true;
       if (context) {
         const failed = Number(result.failed ?? 0);
@@ -610,7 +611,7 @@ export class OperationsService {
                   terminalStatus, finishReason, refusal, ttftMs, durationMs, endToEndMs,
                   requestKind, transport, cacheMode, cachePrefixFingerprint, inputTokens, outputTokens,
                   cacheReadTokens, cacheReadField, cacheHit, errorMarker,
-                  ...(requestKind === 'single-tool' ? { mode: response.mode, stage: response.stage, reason: response.reason, requests: response.requests } : {}),
+                  ...(requestKind === 'single-tool' ? { mode: response.mode, stage: response.stage, reason: response.reason, requests: response.requests, fingerprint: response.fingerprint } : {}),
                 }] : [];
           }) : [],
         });
@@ -1769,6 +1770,7 @@ export class OperationsService {
           desired_priority: change.desired_priority ?? null,
           change: change.change ?? null,
           priority_mode: change.priority_mode ?? null,
+          ...(change.fingerprint ? {fingerprint: change.fingerprint} : {}),
           ...(change.candy_promotion ? { candy_promotion: change.candy_promotion } : {}),
           score: change.score ?? null,
           failure_rate: change.failure_rate ?? null,

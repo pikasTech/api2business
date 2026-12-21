@@ -98,6 +98,24 @@
 - 题目数字取自[公开糖果题](https://github.com/haowang02/codex-candy-eval/blob/55905f38b5e20ef73eae6796f4eda7857fe26dbc/codex_candy_eval.py#L19-L29)。
   答案为 21。每次只换挑战编号和回执。格式示例使用无关编号和数值，避免泄题。
 
+### 自动指纹与糖果题双评分
+
+- 用 `config idle-probes --file <json>` 预览，核对后加 `--confirm`。
+  例 `{"codex":{"fingerprintBatchSize":2,"fingerprintThresholdPercent":95}}`。
+  批量为每轮就绪账号中的前 N 个，覆盖每轮候选上限即全量。设 0 同时停止采集和扣分。
+  只对自动糖果题生效。模型按 `models` 顺序匹配，优先选择有独立参考项的模型。
+- 同一隔离账号、同一模型、同一超时预算内先跑糖果题，再串行发送三条独立挑战。
+  题目由 [Dubias SDK](https://github.com/Ikaleio/dubias) 生成，用锁定版本的本地参考库分析。
+  历史 `requestEvidence[].fingerprint` 保存状态、请求标识、库版本和结果，不存回复正文。
+  指纹请求单独排除出可靠性样本。糖果失败仍可取得独立指纹。
+- 只取三条完整回复校准后**所请求模型**的概率。样本缺失、未校准、超时和 HTTP 错误不判低分。
+  在评分保留期内按账号取最新有效模型和参考库的最近五次去重结果。
+  低于阈值的次数按[糖果题扣分公式](#codex-糖果题轮转和扣分)独立计算。
+  账号分和动态排序分别从各自基分减去两项扣分。指纹不改变分组、启停和糖果通过次数。
+- 发布后核对 `scopes`、自动历史以及计划里的 `fingerprint.valid/low/confidence/penalty`。
+  分开统计已尝试和有效指纹，核对扣分前后差值，再按[调度发布复验](#调度发布复验)查写回。
+  自动覆盖只统计当前可调度且模型匹配的业务账号，单列上游不可用和停调账号。
+
 ### 糖果题提档
 
 - Codex 使用 `codex-candy` 时，自动重排和手动计划共用同一规则。

@@ -448,6 +448,7 @@ function buildPriorityProfile(
     return [{
       ...priorityChange(profile, row, desired, mode),
       ...(profile === "codex" && row.candy ? { candy: row.candy } : {}),
+      ...(profile === "codex" && row.fingerprint ? { fingerprint: row.fingerprint } : {}),
       ...(promotion.has(row) ? { candyPromotion: promotion.get(row) } : {}),
     }];
   });
@@ -536,7 +537,8 @@ function buildPriorityProfile(
       - costPenalty * policy.costWeight) / totalWeight;
   };
   const economicScore = (row: ScoreRow): number => baseEconomicScore(row)
-    - (profile === "codex" ? number(record(row.candy)?.penalty) ?? 0 : 0);
+    - (profile === "codex" ? (number(record(row.candy)?.penalty) ?? 0)
+      + (number(record(row.fingerprint)?.penalty) ?? 0) : 0);
   const observedAnchorScore = eligible.length === 0
     ? null
     : eligible.reduce((best, row) => Math.max(best, economicScore(row)), -Infinity);
@@ -641,6 +643,7 @@ function buildPriorityProfile(
       costSource: resolvedCostSource(row),
       combinedScore,
       ...(profile === "codex" && row.candy ? { candy: row.candy } : {}),
+      ...(profile === "codex" && row.fingerprint ? { fingerprint: row.fingerprint } : {}),
       ...(promotion.has(row) ? { candyPromotion: promotion.get(row) } : {}),
       rank,
       rankCount: ranked.length,

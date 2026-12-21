@@ -875,7 +875,7 @@ export function operationHelp(args: string[]): Record<string, unknown> | null {
   if (position("config","subscription-retirements") >= 0) return {ok:true, command:"config subscription-retirements",
     usage:"config subscription-retirements --file <policy.json> [--confirm] [--json]",
     behavior:"预览或替换 owning YAML 的订阅退役策略。JSON 含 groupIds、models 和可选 edgeConfig。指定边缘配置时同步安装提示。清空需传空数组和空映射。热加载后另用 gateway service-policy 核对原生分组准入。"};
-  if (position('config','idle-probes') >= 0) return {ok:true, command:'config idle-probes', usage:'config idle-probes --file <scope-policy.json> [--confirm]', behavior:'只修改本地 owning YAML。输入为作用域到 {mode?, models?, enabled?, intervalSeconds?, candyMinimumPasses?} 的对象，默认预览。Codex 糖果题使用最近 5 次有效判题，完整通过门槛为 2 到 5 次。未列出的字段保持原状。重新加载服务后核对调度计划。'};
+  if (position('config','idle-probes') >= 0) return {ok:true, command:'config idle-probes', usage:'config idle-probes --file <scope-policy.json> [--confirm]', behavior:'只修改本地 owning YAML。输入为作用域到 {mode?, models?, enabled?, intervalSeconds?, candyMinimumPasses?, fingerprintBatchSize?, fingerprintThresholdPercent?} 的对象，默认预览。指纹仅用于自动 Codex 糖果题，每轮前 N 个账号采样，0 关闭，启用需设置信心阈值（整数百分比）。Codex 糖果题使用最近 5 次有效判题，完整通过门槛为 2 到 5 次。未列出的字段保持原状。重新加载服务后核对调度计划。'};
   if (position('config','web-profiles') >= 0) return {
     ok:true, command:'config web-profiles', usage:`${entry} --config <owning-YAML> config web-profiles [--confirm] [--json]`,
     behavior:'预览示例 YAML 中的页面验收配置。--confirm 补齐缺少的页面和附加视口，同步同路径页面的就绪选择器，清理已退役的内置独立毛利页。保留已有视口、登录配置和自定义路径。',

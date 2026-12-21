@@ -1,0 +1,55 @@
+import { expect, test } from "bun:test";
+import type { Analysis } from "lmfpd-sdk";
+import { runFingerprint, targetConfidence } from "./probe-fingerprint";
+import { fingerprintScores } from "./probe-outcomes";
+import { probeLogFacts, scoreRecentDatabaseRow } from "./account-score-database";
+import { loadConfig } from "./config";
+
+const model = "gpt-6.3-astra";
+const analysis = {decision:"scored", used_outputs:3, prediction:"other", probability_status:"reference_calibrated",
+  results:[{model:"other", probability:0.99}, {model, probability:0.01}]} as Analysis;
+
+test("only the target probability from a complete calibrated batch counts", async () => {
+  const output = "private sample";
+  const result = await runFingerprint(model, async () => Response.json(
+    {status:"completed", output:[{type:"message",content:[{type:"output_text",text:output}]}]},
+    {headers:{"x-request-id":crypto.randomUUID()}}), async samples => {
+      expect(samples.map(s=>s.text)).toEqual([output,output,output]);
+      return {bank:"v1",analysis};
+    });
+  expect(result).toMatchObject({reason:"scored",confidence:0.01,prediction:"other",completed:3});
+  expect(JSON.stringify(result)).not.toContain(output);
+  expect(targetConfidence(analysis, "absent")).toBeNull();
+  expect(targetConfidence({...analysis,decision:"partial"}, model)).toBeNull();
+  expect(targetConfidence({...analysis,used_outputs:2}, model)).toBeNull();
+  for (const [response,reason] of [[new Response("",{status:503}),"http_503"],
+    [Response.json({status:"incomplete"}),"incomplete"],[new Response("invalid"),"invalid_json"]] as const) {
+    const failed = await runFingerprint(model,async () => response);
+    expect(failed).toMatchObject({reason,confidence:null,completed:0});
+    expect(failed.requests).toHaveLength(1);
+  }
+});
+
+function fact(i: number, confidence: number) {
+  return {account_id:1,mode:"codex-candy",trigger_type:"automatic",model,reachability_only:true,
+    fingerprint:{model,confidence,bank:"v1",reason:"scored",completed:3,
+      requests:[1,2,3].map(j=>({requestId:i+"-"+j}))}};
+}
+
+test("recent five separate automatic judgments ignore retries, other models, missing and manual results", () => {
+  const first = fact(1,0.94999);
+  const different = fact(7,0);
+  different.model = different.fingerprint.model = "other";
+  const facts = [first,first,different,{...fact(8,0),trigger_type:"manual"}, {...fact(9,0),fingerprint:null},
+    fact(2,0.95),fact(3,1),fact(4,0.1),fact(5,1),fact(6,0)];
+  expect(fingerprintScores(facts,0.95).get(1)).toMatchObject({valid:5,low:2,penalty:24,model});
+  const fp = fingerprintScores([first],0.95).get(1)!;
+  expect(fp.penalty).toBe(20);
+  expect(probeLogFacts([first])).toMatchObject([{reachability_only:true,setup_keys:["1-1","1-2","1-3"]}]);
+  const policy = loadConfig("config/api2business.example.yaml").sub2api.scorePolicy;
+  const row = {success_requests:100, observed_attempts:100, failure_requests:0};
+  const base = scoreRecentDatabaseRow(row,100,policy);
+  expect(base.score).toBeGreaterThan(40);
+  expect(scoreRecentDatabaseRow(row,100,policy,Date.now(),[],{valid:4,wrong:1,penalty:15},fp).score)
+    .toBeCloseTo(Number(base.score)-35);
+});

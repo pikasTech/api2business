@@ -941,3 +941,21 @@ test("idle probe coverage distinguishes business-traffic samples from probe gaps
   expect(coverage.actionableMissingAccountIds).toEqual([]);
   expect((coverage.accounts as Array<Record<string, unknown>>)[0].trafficSampled).toBe(true);
 });
+
+test("automatic fingerprint sampling respects the ready batch and never applies to manual probes", async () => {
+  const codex = {platform:"openai",enabled:true,eligibleGroupIds:[51],features:{idleProbe:true},
+    idleProbeModels:["target"],idleProbeMode:"codex-candy",fingerprintBatchSize:1,fingerprintThresholdPercent:95};
+  const testConfig = {...config,operations:{upstreamSchedulingV2:{enabled:true,scopes:{codex}}}} as unknown as AppConfig;
+  const sampled: number[] = [];
+  const isolation = {get:()=>({groupId:51}),automaticToolProbe:async (id:number,...args:unknown[])=>{
+    if (args.at(-1) === true) sampled.push(id);
+    return {qualityOk:false,ordinaryLogRecorded:true,httpStatus:200,answerClassification:"wrong_answer"};
+  }};
+  const candidates = [1,2].map(account_id=>({account_id,platform:"openai",account_status:"active",
+    schedulable:true,group_ids:[51],model_mapping_keys:["target"]}));
+  const service = new IdleAccountProbeService(testConfig,reads(candidates),null,isolation as never);
+  await service.run([],1,"codex");
+  expect(sampled).toEqual([]);
+  await service.run([],1,"codex",true);
+  expect(sampled).toEqual([1]);
+});

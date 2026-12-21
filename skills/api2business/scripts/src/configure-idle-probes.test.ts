@@ -28,3 +28,22 @@ test("migrate an existing candy YAML before loading it, validate before write an
     }
   });
 });
+
+test("staged fingerprint policy is validated before writing the owning YAML", () => {
+  withTestConfig((path,root) => {
+    const file = join(root,"fp.json");
+    writeFileSync(path,readFileSync("config/api2business.example.yaml"));
+    const apply = (policy:unknown) => {
+      writeFileSync(file,JSON.stringify({codex:policy}));
+      return configureIdleProbes(path,file,true);
+    };
+    expect(()=>apply({fingerprintBatchSize:2})).toThrow();
+    apply({mode:"codex-candy",fingerprintBatchSize:2,fingerprintThresholdPercent:95});
+    expect(()=>apply({fingerprintThresholdPercent:101})).toThrow();
+    apply({fingerprintBatchSize:10});
+    expect(loadConfig(path).operations.upstreamSchedulingV2!.scopes.codex).toMatchObject({
+      fingerprintBatchSize:10,fingerprintThresholdPercent:95,
+    });
+    expect(apply({fingerprintBatchSize:0}).changed).toBeTrue();
+  });
+});

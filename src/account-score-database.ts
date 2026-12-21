@@ -13,9 +13,20 @@ import {
   stableUpstreamErrorPatternsSql,
 } from "./scoring-error-policy";
 
-import { probeWindows } from "./probe-outcomes";
+import { probeWindows, fingerprintScores, type FingerprintScore } from "./probe-outcomes";
 
 type Row = Record<string, unknown>;
+
+// The three diagnostic calls must not improve reliability or multiply a transport failure.
+export function probeLogFacts(facts: Row[]) {
+  return facts.flatMap(({fingerprint, ...fact}) => {
+    const requests = (fingerprint as Row | null)?.requests;
+    const ids = Array.isArray(requests) ? requests.flatMap(hop =>
+      [hop?.requestId, hop?.clientRequestId && "client:" + hop.clientRequestId].filter(Boolean)) : [];
+    if (fact.reachability_only && !ids.length) return [];
+    return [{...fact, setup_keys: [...(Array.isArray(fact.setup_keys) ? fact.setup_keys : []), ...ids]}];
+  });
+}
 
 const recentAccountAggregateSql = `
 WITH bounded_probe_facts AS MATERIALIZED (
@@ -27,11 +38,12 @@ WITH bounded_probe_facts AS MATERIALIZED (
       completed_at, quality_ok, ttft_ms, error_marker, setup_keys,
       ROW_NUMBER() OVER (PARTITION BY account_id ORDER BY completed_at DESC) AS fact_rank
     FROM jsonb_to_recordset($9::jsonb) AS p(
+      reachability_only boolean,
       account_id bigint, request_id text, client_request_id text,
       completed_at timestamptz, quality_ok boolean, ttft_ms numeric, error_marker text, setup_keys jsonb
     )
     WHERE account_id IS NOT NULL
-      AND completed_at IS NOT NULL
+      AND completed_at IS NOT NULL AND NOT COALESCE(reachability_only,false)
   ) facts
   WHERE fact_rank <= $1
 ), probe_request_keys AS MATERIALIZED (
@@ -66,7 +78,8 @@ WITH bounded_probe_facts AS MATERIALIZED (
   GROUP BY account_id
 ), setup_by_account AS MATERIALIZED (
   SELECT account_id, jsonb_object_agg(key, true) AS keys
-  FROM bounded_probe_facts, LATERAL jsonb_array_elements_text(setup_keys) AS setup(key)
+  FROM jsonb_to_recordset($9::jsonb) AS p(account_id bigint, setup_keys jsonb),
+    LATERAL jsonb_array_elements_text(setup_keys) AS setup(key)
   WHERE key IS NOT NULL GROUP BY account_id
 ), failed_probe_facts AS MATERIALIZED (
   SELECT probe.account_id, probe.request_key, probe.completed_at,
@@ -307,7 +320,9 @@ account_stats AS (
               CONCAT('api2business-probe-', a.platform, '-', a.account_id::text)
             )
         ) o
-        WHERE LOWER(COALESCE(o.error_type, '')) <> 'failover_event'
+        LEFT JOIN setup_by_account setup ON setup.account_id = a.account_id
+        WHERE NOT COALESCE(setup.keys ? o.request_id, false)
+          AND LOWER(COALESCE(o.error_type, '')) <> 'failover_event'
           AND o.created_at >= NOW() - ($5::int * INTERVAL '1 hour')
           AND LOWER(CONCAT_WS(' ', o.requested_model, o.model, o.upstream_model)) NOT LIKE '%luna%'
           AND NOT ${audioRequestSql("o", true)}
@@ -477,6 +492,7 @@ export function scoreRecentDatabaseRow(
   now = Date.now(),
   billingErrorPatterns: string[] = [],
   candy?: { valid: number; wrong: number; penalty: number },
+  fingerprint?: FingerprintScore,
 ): Row {
   if (policy.ttftZeroScoreMs <= policy.ttftFullScoreMs) throw new Error("ttft zero-score boundary must exceed full-score boundary");
   const totalWeight = policy.reliabilityWeight + policy.failoverWeight + policy.latencyWeight + policy.baselineWeight;
@@ -538,7 +554,7 @@ export function scoreRecentDatabaseRow(
   const baseScore = observedAttempts > 0
     ? Math.round(((reliability ?? 0) + (failover ?? 0) + (latency ?? 0) + policy.baselineWeight) / availableWeight * 1_000) / 10
     : null;
-  const score = baseScore === null ? null : Math.max(0, Math.round((baseScore - (candy?.penalty ?? 0)) * 10) / 10);
+  const score = baseScore === null ? null : Math.max(0, Math.round((baseScore - (candy?.penalty ?? 0) - (fingerprint?.penalty ?? 0)) * 10) / 10);
   const comparable = observedAttempts >= 10 && firstTokenSamples >= 5;
   const accountGrade = grade(score);
   const untilActive = (value: unknown): boolean => {
@@ -579,6 +595,7 @@ export function scoreRecentDatabaseRow(
     weeklyRemainingPercent,
     score,
     grade: accountGrade,
+    ...(fingerprint ? { fingerprint: {...fingerprint, baseScore} } : {}),
     ...(candy ? { candy: { ...candy, baseScore } } : {}),
     assessment: ({ A: "preferred", B: "healthy", C: "watch", D: "degraded", E: "poor" } as Row)[accountGrade] ?? "insufficient-evidence",
     confidence: observedAttempts >= 50 && firstTokenSamples >= 20 ? "high" : observedAttempts >= 10 && firstTokenSamples >= 5 ? "medium" : "low",
@@ -709,7 +726,7 @@ export async function collectRecentCallScoresFromDatabase(
       config.sub2api.scoreSamplePolicy.decayBucketSize,
       config.sub2api.scoreSamplePolicy.decayStep,
       config.sub2api.scoreSamplePolicy.minimumWeight,
-      JSON.stringify(idleProbeFacts.filter((fact) => !fact.reachability_only)),
+      JSON.stringify(probeLogFacts(idleProbeFacts)),
       scopeFilter?.platform ?? null,
       scopeFilter?.groupIds.join(",") ?? null,
     ],
@@ -749,6 +766,9 @@ export async function collectRecentCallScoresFromDatabase(
           : platform === "opencode_go"
             ? (config.sub2api.opencodePriorityPlan ?? config.sub2api.priorityPlan)
             : config.sub2api.priorityPlan;
+    const scope = config.operations?.upstreamSchedulingV2?.scopes.codex;
+    const fingerprints = scope?.idleProbeMode === "codex-candy" && scope.fingerprintBatchSize && scope.fingerprintThresholdPercent
+      ? fingerprintScores(idleProbeFacts, scope.fingerprintThresholdPercent / 100) : new Map<number, FingerprintScore>();
     const {attempts, candy, reachability} = probeWindows(idleProbeFacts);
     const accounts = sortScores(selected
       .filter((row) => !isOAuthAccount(row))
@@ -759,6 +779,7 @@ export async function collectRecentCallScoresFromDatabase(
         Date.now(),
         priorityPlanFor(String(row.platform)).procurementAdvice.billingErrorPatterns,
         row.platform === "openai" ? candy.get(Number(row.account_id)) : undefined,
+        row.platform === "openai" ? fingerprints.get(Number(row.account_id)) : undefined,
       )).map((row) => ({ ...row, candyAttempts: attempts.get(Number(row.accountId)), probeOutcome: reachability.get(Number(row.accountId)) ?? "unknown" })));
   return {
       ok: true,

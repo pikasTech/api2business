@@ -101,3 +101,13 @@ test("aliases and non-judgments cannot inflate passes, newest five valid judgmen
     expect(candyPasses(bad)).toBe(0);
   }
 });
+
+test("dynamic Codex rank applies each quality deduction once, with no fingerprint admission rule", () => {
+  const {run} = fixture();
+  const fingerprint = {valid:1,low:1,penalty:20};
+  const {change} = run({...account(1,4,1),fingerprint},account(2,4,1));
+  expect(change(1)?.fingerprint).toEqual(fingerprint);
+  expect(change(1)?.combinedScore).toBeCloseTo(change(1)?.baseCombinedScore - 35);
+  expect(change(2)?.combinedScore).toBeCloseTo(change(1)?.combinedScore + 20);
+  expect(change(1)?.candyPromotion).toEqual({passed:3,required:3});
+});

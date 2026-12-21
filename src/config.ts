@@ -189,6 +189,8 @@ export interface UpstreamSchedulingV2Features {
 export interface UpstreamSchedulingV2Scope {
   idleProbeMode?: 'math' | 'codex-custom' | 'codex-candy' | 'submit_sum';
   candyMinimumPasses?: number;
+  fingerprintBatchSize?: number;
+  fingerprintThresholdPercent?: number;
   enabled: boolean;
   platform: "openai" | "anthropic" | "grok" | "deepseek" | "opencode_go" | "command_code" | "gemini";
   eligibleGroupIds: number[];
@@ -760,6 +762,13 @@ function readUpstreamSchedulingV2(value: unknown, path: string): UpstreamSchedul
     if (scope.candyMinimumPasses !== undefined && (name !== "codex" || platform !== "openai")) {
       throw new Error(`${scopePath}.candyMinimumPasses applies only to Codex`);
     }
+    const fingerprintBatchSize = scope.fingerprintBatchSize === undefined ? undefined
+      : integerValue(scope, "fingerprintBatchSize", scopePath, 0, 1000);
+    const fingerprintThresholdPercent = scope.fingerprintThresholdPercent === undefined ? undefined
+      : integerValue(scope, "fingerprintThresholdPercent", scopePath, 1, 100);
+    if (fingerprintBatchSize && (idleProbeMode !== "codex-candy" || !fingerprintThresholdPercent)) {
+      throw new Error(`${scopePath}.fingerprintBatchSize requires codex-candy and fingerprintThresholdPercent`);
+    }
     const candyMinimumPasses = idleProbeMode === "codex-candy" || scope.candyMinimumPasses !== undefined
       ? integerValue(scope, "candyMinimumPasses", scopePath, 2, CANDY_WINDOW_SIZE) : undefined;
     if (name === "opencode-free" && idleProbeEnabled && idleProbeCandidateLimit !== 1) {
@@ -775,6 +784,8 @@ function readUpstreamSchedulingV2(value: unknown, path: string): UpstreamSchedul
     scopes[name] = {
       ...(scope.ultraFastGroupIds === undefined ? {} : { ultraFastGroupIds: integers(scope,"ultraFastGroupIds",scopePath,1,Number.MAX_SAFE_INTEGER) }),
       idleProbeMode,
+      ...(fingerprintBatchSize === undefined ? {} : {fingerprintBatchSize}),
+      ...(fingerprintThresholdPercent === undefined ? {} : {fingerprintThresholdPercent}),
       ...(candyMinimumPasses === undefined ? {} : { candyMinimumPasses }),
       enabled: booleanValue(scope, "enabled", scopePath),
       platform: platform as UpstreamSchedulingV2Scope["platform"],

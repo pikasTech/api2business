@@ -93,7 +93,7 @@ export function candyScores(facts: Row[], keys = requestKeys(facts)) {
     windows.set(id, sample);
   }
   return new Map(Array.from(windows, ([id, {valid, wrong}]) => {
-    const penalty = 60 * wrong / Math.max(3, valid);
+    const penalty = probePenalty(wrong, valid);
     return [id, { valid, wrong, penalty }] as const;
   }));
 }
@@ -115,4 +115,45 @@ export function candyAttempts(facts: Row[], keys = requestKeys(facts)) {
     summaries.set(id,summary);
   }
   return summaries;
+}
+
+export interface FingerprintScore {
+  valid: number;
+  low: number;
+  penalty: number;
+  threshold: number;
+  model: string;
+  confidence: number;
+  bank: string;
+}
+
+// Each round already contains three independent replies. Never combine models or bank versions.
+export function fingerprintScores(facts: Row[], threshold: number) {
+  const result = new Map<number, FingerprintScore>();
+  const seen = new Set<string>();
+  for (const fact of facts) {
+    if (fact.mode !== "codex-candy" || fact.trigger_type !== "automatic") continue;
+    const fp = fact.fingerprint as Row | undefined;
+    const id = Number(fact.account_id);
+    if (!Number.isSafeInteger(id) || fp?.reason !== "scored" || fp.completed !== 3 ||
+        typeof fp.model !== "string" || fp.model !== fact.model || typeof fp.bank !== "string" || !fp.bank ||
+        typeof fp.confidence !== "number" || !(fp.confidence >= 0 && fp.confidence <= 1) ||
+        !Array.isArray(fp.requests) || fp.requests.length !== 3) continue;
+    const keys = fp.requests.map(hop => hop?.requestId || hop?.clientRequestId);
+    if (keys.some(key => typeof key !== "string" || !key.trim()) || new Set(keys).size !== 3) continue;
+    const aliases = fp.requests.flatMap(hop => [hop.requestId,hop.clientRequestId].filter(Boolean).map(k => id + ":" + k));
+    if (aliases.some(k => seen.has(k))) continue;
+    const score = result.get(id) ?? {valid:0, low:0, penalty:0, threshold, confidence:fp.confidence, model:fp.model, bank:fp.bank};
+    if (score.model !== fp.model || score.bank !== fp.bank || score.valid >= CANDY_WINDOW_SIZE) continue;
+    for (const key of aliases) seen.add(key);
+    score.valid++;
+    if (fp.confidence < threshold) score.low++;
+    score.penalty = probePenalty(score.low, score.valid);
+    result.set(id,score);
+  }
+  return result;
+}
+
+function probePenalty(failed: number, valid: number) {
+  return 60 * failed / Math.max(3, valid);
 }

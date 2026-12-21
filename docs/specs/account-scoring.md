@@ -14,6 +14,7 @@
   [额度监控](../../skills/api2business/references/quota-monitoring.md) 定义；本规格不复制
   第二套缺失数据或缓存状态机。
 - 自动优先级调度按作用域功能开关独立运行，计划生成、写入和回读分开验收。
+  - Codex 动态调度和账号分采用[自动指纹与糖果题双评分](../../skills/api2business/references/upstream-scheduling.md#自动指纹与糖果题双评分)。
   - Codex 糖果题的最低通过次数只约束动态提档。账号继续保留调度和探活资格，
     计数与尾档见[糖果题提档](../../skills/api2business/references/upstream-scheduling.md#糖果题提档)。
     计划、原生写回与流量归属分开核对，见[调度发布复验](../../skills/api2business/references/upstream-scheduling.md#调度发布复验)。

@@ -18,6 +18,7 @@ import { checkRetirement } from "./retirement-check";
 import { runComboProbe, runSingleToolProbe, type ComboMode } from "./probe-combo";
 import type { ProbeTool } from "./probe-combo-attribution";
 import { probeCacheUsage } from "./probe-cache-usage";
+import { runFingerprint } from "./probe-fingerprint";
 import { runAutomaticToolProbe } from './automatic-tool-probe';
 
 type Row = Record<string, unknown>;
@@ -817,7 +818,7 @@ export class ProbeIsolationService {
     return mode === "mixed" || mode === "functions" ? runComboProbe(model, mode, transport, send) : runSingleToolProbe(model, mode, transport, send);
   }
 
-  async automaticToolProbe(accountId: number, model: string, mode: 'codex-custom' | 'codex-candy' | 'submit_sum', scope: ProbeIsolationScope, timeoutMs: number): Promise<Record<string, unknown>> {
+  async automaticToolProbe(accountId: number, model: string, mode: 'codex-custom' | 'codex-candy' | 'submit_sum', scope: ProbeIsolationScope, timeoutMs: number, fingerprint = false): Promise<Record<string, unknown>> {
     const binding = this.get(accountId, scope);
     const stored = this.readFile().records[String(accountId)];
     if (!binding || !stored || binding.groupId !== stored.groupId) throw new Error('账号缺少就绪的单账号隔离绑定');
@@ -825,10 +826,13 @@ export class ProbeIsolationService {
     const signal = AbortSignal.timeout(timeoutMs);
     const chat = transport === 'chat_completions';
     const url = `${this.config.sub2api.idleProbe.isolation.gatewayBaseUrl}${chat ? '/chat/completions' : '/responses'}`;
-    return runAutomaticToolProbe(accountId, binding.groupId, model, mode, transport, (body) => fetch(url, {
+    const send = (body: Row) => fetch(url, {
       method: 'POST', redirect: 'error', signal,
-      headers: { accept: chat ? 'application/json' : 'text/event-stream', 'content-type': 'application/json', authorization: `Bearer ${stored.apiKey}` }, body: JSON.stringify(body),
-    }));
+      headers: { accept: chat || body.stream === false ? 'application/json' : 'text/event-stream', 'content-type': 'application/json', authorization: `Bearer ${stored.apiKey}` }, body: JSON.stringify(body),
+    });
+    const result = await runAutomaticToolProbe(accountId, binding.groupId, model, mode, transport, send);
+    if (!fingerprint || mode !== "codex-candy") return result;
+    return { ...result, fingerprint: await runFingerprint(model, send) };
   }
 
   async request(accountId: number, input: string, model: string, maxOutputTokens: number, timeoutMs: number): Promise<Record<string, unknown>> {
