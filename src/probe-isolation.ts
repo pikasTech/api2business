@@ -833,7 +833,8 @@ export class ProbeIsolationService {
     const send = (body: Row) => request(body, signal);
     const result = await runAutomaticToolProbe(accountId, binding.groupId, model, mode, transport, send);
     if (!fingerprintParallelism || mode !== "codex-candy") return result;
-    return { ...result, fingerprint: await runFingerprint(model, request, result.ordinaryLogRecorded ? fingerprintParallelism : 1, undefined, {timeoutMs,roundDeadline}) };
+    return { ...result, fingerprint: await runFingerprint(model, request, result.ordinaryLogRecorded ? fingerprintParallelism : 1,
+      undefined, {timeoutMs,roundDeadline,candyStatus:result.httpStatus}) };
   }
 
   async request(accountId: number, input: string, model: string, maxOutputTokens: number, timeoutMs: number): Promise<Record<string, unknown>> {

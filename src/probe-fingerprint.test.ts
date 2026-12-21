@@ -155,6 +155,18 @@ test("round budget ends dispatch, pre-header failures are counted and sanitized"
   expect(calls).toBe(1);
 });
 
+test("respect candy authorization and rate-limit responses before starting a fingerprint", async()=>{
+  let calls = 0;
+  const send = async () => { calls++; return new Response("",{status:503}); };
+  for (const candyStatus of [401,403,429]) {
+    const result = await runFingerprint(model,send,2,undefined,{timeoutMs:500,roundDeadline:Infinity,candyStatus});
+    expect(result).toMatchObject({reason:`skipped_candy_http_${candyStatus}`,requests:[],completed:0,confidence:null});
+  }
+  expect(calls).toBe(0);
+  await runFingerprint(model,send,2,undefined,{timeoutMs:500,roundDeadline:Infinity,candyStatus:200});
+  expect(calls).toBe(1);
+});
+
 test("each stream has its own timeout capped by the enclosing round",async()=>{
   const signals = new Set<AbortSignal>();
   const result = await runFingerprint(model, async (_,signal)=>{

@@ -39,7 +39,7 @@ function failureReason(error: unknown) {
 }
 
 export async function runFingerprint(model: string, send: Send, parallelism: 1 | 2 = 1,
-  score = analyze, budget?: {timeoutMs:number; roundDeadline:number}) {
+  score = analyze, budget?: {timeoutMs:number; roundDeadline:number; candyStatus?:number|null}) {
   const started = Date.now();
   const {base, prefix, cachePrefixFingerprint} = candyCachePrefix(model);
   // Text challenges do not replay reasoning items into a tool receipt.
@@ -48,6 +48,8 @@ export async function runFingerprint(model: string, send: Send, parallelism: 1 |
   const samples: Output[] = [];
   const finish = (reason: string, confidence: number | null = null, bank?: string, prediction?: string) =>
     ({ model, reason, confidence, bank, prediction, requests, parallelism, completedAt:new Date().toISOString(), cachePrefixFingerprint, cacheMode:"full", stream:true, completed: samples.length, durationMs: Date.now() - started });
+  const status = budget?.candyStatus;
+  if (status === 401 || status === 403 || status === 429) return finish(`skipped_candy_http_${status}`);
   try {
     const challenges = generateChallenges(3);
     for (let i = 0; i < challenges.length;) {
