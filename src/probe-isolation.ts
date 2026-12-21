@@ -826,13 +826,15 @@ export class ProbeIsolationService {
     const signal = AbortSignal.timeout(timeoutMs);
     const chat = transport === 'chat_completions';
     const url = `${this.config.sub2api.idleProbe.isolation.gatewayBaseUrl}${chat ? '/chat/completions' : '/responses'}`;
-    const send = (body: Row) => fetch(url, {
-      method: 'POST', redirect: 'error', signal,
+    const request = (body: Row, deadline: AbortSignal) => fetch(url, {
+      method: 'POST', redirect: 'error', signal: deadline,
       headers: { accept: chat ? 'application/json' : 'text/event-stream', 'content-type': 'application/json', authorization: `Bearer ${stored.apiKey}` }, body: JSON.stringify(body),
     });
+    const send = (body: Row) => request(body, signal);
+    const sendChallenge = (body: Row) => request(body, AbortSignal.timeout(timeoutMs));
     const result = await runAutomaticToolProbe(accountId, binding.groupId, model, mode, transport, send);
     if (!fingerprintParallelism || mode !== "codex-candy") return result;
-    return { ...result, fingerprint: await runFingerprint(model, send, result.ordinaryLogRecorded ? fingerprintParallelism : 1) };
+    return { ...result, fingerprint: await runFingerprint(model, sendChallenge, result.ordinaryLogRecorded ? fingerprintParallelism : 1) };
   }
 
   async request(accountId: number, input: string, model: string, maxOutputTokens: number, timeoutMs: number): Promise<Record<string, unknown>> {
