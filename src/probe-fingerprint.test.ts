@@ -142,3 +142,27 @@ test("alias collisions within a batch cannot become three independent replies",(
   Object.assign(selfAlias.fingerprint.requests[0],{clientRequestId:"2-1"});
   expect(fingerprintScores([selfAlias],0.95).get(1)?.valid).toBe(1);
 });
+
+test("round budget ends dispatch, pre-header failures are counted and sanitized", async()=>{
+  let calls = 0;
+  const send = async () => { calls++; throw new Error("private URL"); };
+  const expired = await runFingerprint(model,send,2,undefined,{timeoutMs:500,roundDeadline:Date.now()-1});
+  expect(expired.reason).toBe("round_timeout");
+  expect(calls).toBe(0);
+  const result = await runFingerprint(model,send);
+  expect(result.requests).toMatchObject([{index:0,httpStatus:null,reason:"transport",requestId:null}]);
+  expect(JSON.stringify(result)).not.toContain("private URL");
+  expect(calls).toBe(1);
+});
+
+test("each stream has its own timeout capped by the enclosing round",async()=>{
+  const signals = new Set<AbortSignal>();
+  const result = await runFingerprint(model, async (_,signal)=>{
+    signals.add(signal);
+    if (signals.size === 1) return reply("ok",1024);
+    return new Promise<Response>((_,reject)=>signal.addEventListener("abort",()=>reject(signal.reason)));
+  },2,undefined,{timeoutMs:5000,roundDeadline:Date.now()+125});
+  expect(signals.size).toBe(3);
+  expect(result.reason).toBe("round_timeout");
+  expect(result.requests.map(r=>r.reason)).toEqual(["ok","round_timeout","round_timeout"]);
+});

@@ -948,7 +948,7 @@ test("automatic fingerprint sampling respects the ready batch and never applies 
   const testConfig = {...config,operations:{upstreamSchedulingV2:{enabled:true,scopes:{codex}}}} as unknown as AppConfig;
   const sampled: number[] = [];
   const isolation = {get:()=>({groupId:51}),automaticToolProbe:async (id:number,...args:unknown[])=>{
-    if (args.at(-1) === 2) sampled.push(id);
+    if (args.at(-2) === 2 && Number(args.at(-1)) > Date.now()) sampled.push(id);
     return {qualityOk:false,ordinaryLogRecorded:true,httpStatus:200,answerClassification:"wrong_answer"};
   }};
   const candidates = [1,2].map(account_id=>({account_id,concurrency:4,platform:"openai",account_status:"active",

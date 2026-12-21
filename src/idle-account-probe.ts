@@ -641,6 +641,7 @@ export class IdleAccountProbeService {
     this.runningScopeStartedAt.set(runningScope, Date.now());
     const startedAt = Date.now();
     const policy = this.config.sub2api.idleProbe;
+    const roundDeadline = startedAt + policy.roundTimeoutSeconds * 1000;
     const scope = scopeName ? this.config.operations.upstreamSchedulingV2?.scopes[scopeName] : undefined;
     const defaultProbeModel = scope?.idleProbeModels?.[0]
       ?? policy.platformModels?.[scope?.platform ?? this.config.sub2api.priorityPlan.platform]?.[0] ?? policy.model;
@@ -660,7 +661,7 @@ export class IdleAccountProbeService {
     try {
       let balanceChecked = false;
       for (let round = 1; round <= rounds; round += 1) {
-        if (Date.now() - startedAt >= policy.roundTimeoutSeconds * 1000) {
+        if (Date.now() >= roundDeadline) {
           results.push({ round, skipped: true, reason: "round-timeout" });
           break;
         }
@@ -726,7 +727,7 @@ export class IdleAccountProbeService {
               const attemptResponse = mode !== 'math' && isolationScope
                 ? await this.isolation!.automaticToolProbe(candidate.accountId, model, mode, isolationScope, policy.accountTimeoutMs,
                   automatic && mode === "codex-candy" && position < (scope?.fingerprintBatchSize ?? 0)
-                    ? (candidate.concurrency ?? 1) > 2 ? 2 : 1 : 0)
+                    ? (candidate.concurrency ?? 1) > 2 ? 2 : 1 : 0, roundDeadline)
                 : await this.isolation!.probe(
                 candidate.accountId,
                 attemptModel,
