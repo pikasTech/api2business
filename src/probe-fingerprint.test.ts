@@ -3,14 +3,15 @@ import type { Analysis } from "lmfpd-sdk";
 import { runFingerprint, targetConfidence } from "./probe-fingerprint";
 import { fingerprintScores } from "./probe-outcomes";
 import { probeLogFacts, scoreRecentDatabaseRow } from "./account-score-database";
+import { PROBE_CACHE_HISTORY } from "./probe-math";
 import { loadConfig } from "./config";
 
 const model = "gpt-6.3-astra";
 const analysis = {decision:"scored", used_outputs:3, prediction:"other", probability_status:"reference_calibrated",
   results:[{model:"other", probability:0.99}, {model, probability:0.01}]} as Analysis;
 
-function reply(text: string) {
-  const event = {type:"response.completed",response:{status:"completed",output:[
+function reply(text: string, cached?: number) {
+  const event = {type:"response.completed",response:{status:"completed",usage:{input_tokens_details:{cached_tokens:cached}},output:[
     {type:"message",content:[{type:"output_text",text}]}
   ]}};
   return new Response("data: "+JSON.stringify(event)+"\n\n",{headers:{"x-request-id":crypto.randomUUID()}});
@@ -19,13 +20,15 @@ function reply(text: string) {
 test("only the target probability from a complete calibrated batch counts", async () => {
   const output = "private sample";
   const result = await runFingerprint(model, async body => {
-    expect(body).toMatchObject({stream:true,store:false,input:[{role:"user",content:expect.any(String)}]});
-    return reply(output);
+    expect(body).toMatchObject({stream:true,store:false,prompt_cache_key:expect.stringMatching(/^[0-9a-f]{64}$/)});
+    expect(body.input).toEqual([...PROBE_CACHE_HISTORY,{role:"user",content:expect.any(String)}]);
+    return reply(output,1024);
   }, 3, async samples => {
       expect(samples.map(s=>s.text)).toEqual([output,output,output]);
       return {bank:"v1",analysis};
     });
   expect(result).toMatchObject({reason:"scored",confidence:0.01,prediction:"other",completed:3});
+  expect(result.requests.every(r => r.cacheHit && r.cacheReadTokens === 1024)).toBeTrue();
   expect(JSON.stringify(result)).not.toContain(output);
   expect(targetConfidence(analysis, "absent")).toBeNull();
   expect(targetConfidence({...analysis,decision:"partial"}, model)).toBeNull();
@@ -72,4 +75,18 @@ test("parallel transport records all launched requests, even when one fails earl
   },3);
   expect(result).toMatchObject({confidence:null,reason:"http_503",completed:2,parallelism:3});
   expect(result.requests).toHaveLength(3);
+});
+
+test("cache key is stable across independent streamed challenges, missing usage stays unknown", async () => {
+  const keys = new Set<string>();
+  const prompts = new Set<string>();
+  const result = await runFingerprint(model,async body => {
+    keys.add(String(body.prompt_cache_key));
+    prompts.add(JSON.stringify((body.input as unknown[]).at(-1)));
+    return reply("answer",keys.size && prompts.size === 1 ? 0 : undefined);
+  },1,async()=>({bank:"v1",analysis}));
+  expect(keys).toEqual(new Set([result.cachePrefixFingerprint]));
+  expect(prompts.size).toBe(3);
+  expect(result.requests.map(r=>r.cacheHit)).toEqual([false,null,null]);
+  expect(result).toMatchObject({stream:true,cacheMode:"full"});
 });

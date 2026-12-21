@@ -1,9 +1,13 @@
 import { generateChallenges, loadDetector, type Analysis, type Output } from "lmfpd-sdk";
 import { fileURLToPath } from "node:url";
+import { PROBE_CACHE_HISTORY } from "./probe-math";
+import { createHash } from "node:crypto";
+import { probeCacheUsage } from "./probe-cache-usage";
 import { readToolTurn, ToolProbeError } from "./probe-tool-stream";
 
 type Send = (body: Record<string, unknown>) => Promise<Response>;
-type Hop = { requestId: string | null; clientRequestId: string | null; httpStatus: number };
+const cachePrefixFingerprint = createHash("sha256").update(JSON.stringify(PROBE_CACHE_HISTORY)).digest("hex");
+type Hop = ReturnType<typeof probeCacheUsage> & { requestId: string | null; clientRequestId: string | null; httpStatus: number };
 let detector: ReturnType<typeof loadDetector> | undefined;
 
 async function analyze(samples: Output[]) {
@@ -14,8 +18,8 @@ async function analyze(samples: Output[]) {
   return { bank: bank.builtAt, analysis: bank.analyze(samples, { strict: true }) };
 }
 
-async function answer(response: Response) {
-  const output = await readToolTurn(response);
+async function answer(response: Response, request: Hop) {
+  const output = await readToolTurn(response, usage => Object.assign(request, probeCacheUsage(usage)));
   const text = output.flatMap(item => item.type === "message" && Array.isArray(item.content) ? item.content : [])
     .filter(part => part?.type === "output_text" && typeof part.text === "string")
     .map(part => part.text).join("");
@@ -35,16 +39,18 @@ export async function runFingerprint(model: string, send: Send, parallelism: 1 |
   const requests: Hop[] = [];
   const samples: Output[] = [];
   const finish = (reason: string, confidence: number | null = null, bank?: string, prediction?: string) =>
-    ({ model, reason, confidence, bank, prediction, requests, parallelism, completed: samples.length, durationMs: Date.now() - started });
+    ({ model, reason, confidence, bank, prediction, requests, parallelism, cachePrefixFingerprint, cacheMode:"full", stream:true, completed: samples.length, durationMs: Date.now() - started });
   try {
     const challenges = generateChallenges(3);
     for (let i = 0; i < challenges.length; i += parallelism) {
       // Drain all launched requests, including late failures, before persisting their IDs.
       const batch = await Promise.allSettled(challenges.slice(i,i+parallelism).map(async ({prompt,expected_count}) => {
-        const response = await send({model,input:[{role:"user",content:prompt}],stream:true,store:false});
-        requests.push({requestId:response.headers.get("x-request-id"),
-          clientRequestId:response.headers.get("x-client-request-id"),httpStatus:response.status});
-        return {text:await answer(response),expected_count};
+        const response = await send({model, stream:true, store:false, prompt_cache_key:cachePrefixFingerprint,
+          input:[...PROBE_CACHE_HISTORY, {role:"user",content:prompt}]});
+        const request = {requestId:response.headers.get("x-request-id"), ...probeCacheUsage(null),
+          clientRequestId:response.headers.get("x-client-request-id"),httpStatus:response.status};
+        requests.push(request);
+        return {text:await answer(response, request),expected_count};
       }));
       for (const item of batch) if (item.status === "fulfilled") samples.push(item.value);
       const failed = batch.find(item => item.status === "rejected");
