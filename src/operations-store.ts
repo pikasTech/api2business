@@ -728,7 +728,16 @@ export class OperationsStore {
     return rates;
   }
 
+  // Only concurrent callers share a read. No result survives settlement or a local write.
+  private usageRead?: ReturnType<OperationsStore["loadUpstreamUsageCache"]>;
   async getUpstreamUsageCache(accountIds: number[]) {
+    if (accountIds.length) return this.loadUpstreamUsageCache(accountIds);
+    const read = this.usageRead ??= this.loadUpstreamUsageCache([]);
+    try { return await read; }
+    finally { if (this.usageRead === read) this.usageRead = undefined; }
+  }
+
+  private async loadUpstreamUsageCache(accountIds: number[]) {
     if (!accountIds.length) return await this.readQuery(() => this.sql`
       SELECT account_id, result, queried_at, last_success_result, last_success_at
       FROM api2business_upstream_usage_cache ORDER BY account_id
@@ -782,6 +791,7 @@ export class OperationsStore {
         `;
       }
     });
+    this.usageRead = undefined;
   }
 
   async walletFlowSamples(start: string, end: string) {
@@ -1038,9 +1048,21 @@ export class OperationsStore {
         ${evidence}::text::jsonb)
       ON CONFLICT (operation_id) DO NOTHING
     `));
+    this.historyReads.clear();
   }
 
+  private readonly historyReads = new Map<string, ReturnType<OperationsStore["loadIdleProbeHistoryPage"]>>();
   async idleProbeHistoryPage(limit: number, offset: number, scope = "codex") {
+    const key = JSON.stringify([scope,limit,offset]);
+    const current = this.historyReads.get(key);
+    if (current) return current;
+    const read = this.loadIdleProbeHistoryPage(limit,offset,scope);
+    this.historyReads.set(key,read);
+    try { return await read; }
+    finally { if (this.historyReads.get(key) === read) this.historyReads.delete(key); }
+  }
+
+  private async loadIdleProbeHistoryPage(limit: number, offset: number, scope: string) {
     return await this.readQuery(() => this.sql`
       WITH page AS MATERIALIZED (
         SELECT * FROM api2business_idle_probe_rounds
@@ -1297,6 +1319,7 @@ export class OperationsStore {
         last_success_result=EXCLUDED.last_success_result,
         last_success_at=EXCLUDED.last_success_at
     `;
+    this.usageRead = undefined;
   }
 
   async withPriorityOptimizationQueue<T>(

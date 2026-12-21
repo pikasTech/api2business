@@ -434,3 +434,34 @@ test("slow ordinary reads sample server waits without requiring a health request
       lastPressure:{ok:true,counts:{waitingLock:2}}});
   } finally {release([]); await store.close();}
 });
+
+test("concurrent history reads share only the same page and discard settled reads",async()=>{
+  let queries=0;
+  const store = new OperationsStore("postgres://fixture",()=>sqlClient(async()=>{
+    queries++;
+    return [];
+  }));
+  try {
+    await Promise.all([store.idleProbeHistoryPage(10,0),store.idleProbeHistoryPage(10,0),
+      store.idleProbeHistoryPage(10,10),store.idleProbeHistoryPage(10,0,"other")]);
+    expect(queries).toBe(3);
+    await store.idleProbeHistoryPage(10,0);
+    expect(queries).toBe(4);
+  } finally {await store.close();}
+});
+
+test("quota readers coalesce identical full reads, never sticky errors or filtered results",async()=>{
+  let queries=0;
+  const store = new OperationsStore("postgres://fixture",()=>sqlClient(async()=>{
+    if (++queries===1) throw Error("test failure");
+    return [];
+  }));
+  try {
+    const first = await Promise.allSettled([store.getUpstreamUsageCache([]),store.getUpstreamUsageCache([])]);
+    expect(first.map(x=>x.status)).toEqual(["rejected","rejected"]);
+    expect(queries).toBe(1);
+    await Promise.all([store.getUpstreamUsageCache([]),store.getUpstreamUsageCache([]),
+      store.getUpstreamUsageCache([7])]);
+    expect(queries).toBe(3);
+  } finally {await store.close();}
+});
