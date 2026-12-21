@@ -23,7 +23,7 @@ test("only the target probability from a complete calibrated batch counts", asyn
     expect(body).toMatchObject({stream:true,store:false,prompt_cache_key:expect.stringMatching(/^[0-9a-f]{64}$/)});
     expect(body.input).toEqual([...PROBE_CACHE_HISTORY,{role:"user",content:expect.any(String)}]);
     return reply(output,1024);
-  }, 3, async samples => {
+  }, 2, async samples => {
       expect(samples.map(s=>s.text)).toEqual([output,output,output]);
       return {bank:"v1",analysis};
     });
@@ -69,11 +69,11 @@ test("parallel transport records all launched requests, even when one fails earl
   let active = 0;
   const result = await runFingerprint(model, async () => {
     const order = ++active;
-    if (order === 1) return new Response("",{status:503});
+    if (order === 2) return new Response("",{status:503});
     await Bun.sleep(10);
     return reply("reply");
-  },3);
-  expect(result).toMatchObject({confidence:null,reason:"http_503",completed:2,parallelism:3});
+  },2);
+  expect(result).toMatchObject({confidence:null,reason:"http_503",completed:2,parallelism:2});
   expect(result.requests).toHaveLength(3);
 });
 
@@ -89,4 +89,18 @@ test("cache key is stable across independent streamed challenges, missing usage 
   expect(prompts.size).toBe(3);
   expect(result.requests.map(r=>r.cacheHit)).toEqual([false,null,null]);
   expect(result).toMatchObject({stream:true,cacheMode:"full"});
+});
+
+test("first stream finishes before the next challenges use the same cache prefix", async () => {
+  let active = 0;
+  const overlap: number[] = [];
+  await runFingerprint(model, async () => {
+    overlap.push(++active);
+    await Bun.sleep(5);
+    active--;
+    return reply("ok",1024);
+  },2,async()=>({bank:"v1",analysis}));
+  expect(overlap).toEqual([1,1,2]);
+  const failed = await runFingerprint(model,async()=>new Response("",{status:503}),2);
+  expect(failed.requests).toHaveLength(1);
 });

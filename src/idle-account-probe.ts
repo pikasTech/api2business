@@ -726,7 +726,7 @@ export class IdleAccountProbeService {
               const attemptResponse = mode !== 'math' && isolationScope
                 ? await this.isolation!.automaticToolProbe(candidate.accountId, model, mode, isolationScope, policy.accountTimeoutMs,
                   automatic && mode === "codex-candy" && position < (scope?.fingerprintBatchSize ?? 0)
-                    ? (candidate.concurrency ?? 1) > 3 ? 3 : 1 : 0)
+                    ? (candidate.concurrency ?? 1) > 2 ? 2 : 1 : 0)
                 : await this.isolation!.probe(
                 candidate.accountId,
                 attemptModel,

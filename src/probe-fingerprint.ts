@@ -34,7 +34,7 @@ export function targetConfidence(analysis: Analysis, model: string) {
   return typeof p === "number" && p >= 0 && p <= 1 ? p : null;
 }
 
-export async function runFingerprint(model: string, send: Send, parallelism: 1 | 3 = 1, score = analyze) {
+export async function runFingerprint(model: string, send: Send, parallelism: 1 | 2 = 1, score = analyze) {
   const started = Date.now();
   const requests: Hop[] = [];
   const samples: Output[] = [];
@@ -42,9 +42,11 @@ export async function runFingerprint(model: string, send: Send, parallelism: 1 |
     ({ model, reason, confidence, bank, prediction, requests, parallelism, cachePrefixFingerprint, cacheMode:"full", stream:true, completed: samples.length, durationMs: Date.now() - started });
   try {
     const challenges = generateChallenges(3);
-    for (let i = 0; i < challenges.length; i += parallelism) {
+    for (let i = 0; i < challenges.length;) {
+      // Finish the first streamed challenge before sharing its cache with the rest.
+      const width = i === 0 ? 1 : parallelism;
       // Drain all launched requests, including late failures, before persisting their IDs.
-      const batch = await Promise.allSettled(challenges.slice(i,i+parallelism).map(async ({prompt,expected_count}) => {
+      const batch = await Promise.allSettled(challenges.slice(i,i+width).map(async ({prompt,expected_count}) => {
         const response = await send({model, stream:true, store:false, prompt_cache_key:cachePrefixFingerprint,
           input:[...PROBE_CACHE_HISTORY, {role:"user",content:prompt}]});
         const request = {requestId:response.headers.get("x-request-id"), ...probeCacheUsage(null),
@@ -52,6 +54,7 @@ export async function runFingerprint(model: string, send: Send, parallelism: 1 |
         requests.push(request);
         return {text:await answer(response, request),expected_count};
       }));
+      i += width;
       for (const item of batch) if (item.status === "fulfilled") samples.push(item.value);
       const failed = batch.find(item => item.status === "rejected");
       if (failed) {
