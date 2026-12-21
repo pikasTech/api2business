@@ -23,7 +23,7 @@ export function probeLogFacts(facts: Row[]) {
     const requests = (fingerprint as Row | null)?.requests;
     const ids = Array.isArray(requests) ? requests.flatMap(hop =>
       [hop?.requestId, hop?.clientRequestId && "client:" + hop.clientRequestId].filter(Boolean)) : [];
-    if (fact.reachability_only && !ids.length) return [];
+    if (fact.reachability_only && !ids.length && !(Array.isArray(fact.setup_keys) && fact.setup_keys.some(Boolean))) return [];
     return [{...fact, setup_keys: [...(Array.isArray(fact.setup_keys) ? fact.setup_keys : []), ...ids]}];
   });
 }
@@ -270,6 +270,7 @@ account_stats AS (
           AND NOT ${audioRequestSql("u", false)}
           AND NOT COALESCE(failed.failed_requests ? u.request_id, false)
           AND NOT COALESCE(setup.keys ? u.request_id, false)
+          AND NOT COALESCE(setup.keys ? u.upstream_request_id, false)
         ORDER BY u.created_at DESC
         LIMIT $1
       )
@@ -322,6 +323,7 @@ account_stats AS (
         ) o
         LEFT JOIN setup_by_account setup ON setup.account_id = a.account_id
         WHERE NOT COALESCE(setup.keys ? o.request_id, false)
+          AND NOT COALESCE(setup.keys ? ('client:' || NULLIF(o.client_request_id, '')), false)
           AND LOWER(COALESCE(o.error_type, '')) <> 'failover_event'
           AND o.created_at >= NOW() - ($5::int * INTERVAL '1 hour')
           AND LOWER(CONCAT_WS(' ', o.requested_model, o.model, o.upstream_model)) NOT LIKE '%luna%'

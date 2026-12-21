@@ -1,5 +1,5 @@
 import { expect,test } from "bun:test";
-import { sourceCoverageFacts,sourceCoverageSql,taskScopeSourceCoverage } from "./observability-source-coverage";
+import { probeCoverageKeys,sourceCoverageFacts,sourceCoverageSql,taskScopeSourceCoverage } from "./observability-source-coverage";
 
 test("source warnings do not invent terminal or latency samples",()=>{
   expect(sourceCoverageFacts({unrepresentedRequests:0,suppressedWarningRecords:0}).complete).toBeTrue();
@@ -31,4 +31,18 @@ test("source read keeps exact window, dedup, probe and audio boundaries without 
   expect(sourceCoverageSql).toContain('l.created_at >= pr."startedAt"');
   expect(sourceCoverageSql).not.toContain("l.extra,");
   expect(sourceCoverageSql).not.toContain("credentials");
+});
+
+test("coverage attributes each diagnostic hop and projects only its own identifiers",()=>{
+  const data = {accountId:3,startedAt:"start",requestId:"receipt",clientRequestId:"parent",
+    requests:[{requestId:"call"},{requestId:"receipt"}],
+    fingerprint:{requests:[{clientRequestId:"a",startedAt:"later"},{requestId:"b"},{requestId:""},null]}};
+  const expected = [
+    {accountId:3,startedAt:"start",requestId:"call",clientRequestId:null},
+    {accountId:3,startedAt:"start",requestId:"receipt",clientRequestId:null},
+    {accountId:3,startedAt:"later",requestId:null,clientRequestId:"a"},
+    {accountId:3,startedAt:"start",requestId:"b",clientRequestId:null},
+  ];
+  for (const evidence of [data,JSON.stringify(data)]) expect(probeCoverageKeys({evidence})).toEqual(expected);
+  expect(probeCoverageKeys({evidence:expected[0]})).toEqual(expected.slice(0,1));
 });

@@ -419,3 +419,8 @@ test("wrong candy answers are not diluted by a thousand ordinary successes", () 
   expect(after.score).toBe(Number(before.score)-40);
   expect(after.grade).not.toBe(before.grade);
 });
+
+test("setup and fingerprint exclusions include native upstream and client aliases",()=>{
+  expect(recentAccountAggregateQuery).toContain("setup.keys ? u.upstream_request_id");
+  expect(recentAccountAggregateQuery).toContain("setup.keys ? ('client:' || NULLIF(o.client_request_id, ''))");
+});

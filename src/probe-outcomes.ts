@@ -139,10 +139,18 @@ export function fingerprintScores(facts: Row[], threshold: number) {
         typeof fp.model !== "string" || fp.model !== fact.model || typeof fp.bank !== "string" || !fp.bank ||
         typeof fp.confidence !== "number" || !(fp.confidence >= 0 && fp.confidence <= 1) ||
         !Array.isArray(fp.requests) || fp.requests.length !== 3) continue;
-    const keys = fp.requests.map(hop => hop?.requestId || hop?.clientRequestId);
-    if (keys.some(key => typeof key !== "string" || !key.trim()) || new Set(keys).size !== 3) continue;
-    const aliases = fp.requests.flatMap(hop => [hop.requestId,hop.clientRequestId].filter(Boolean).map(k => id + ":" + k));
-    if (aliases.some(k => seen.has(k))) continue;
+    const aliases = new Set<string>();
+    const duplicateOrMissing = fp.requests.some(hop => {
+      const keys = new Set([hop?.requestId, hop?.clientRequestId]
+        .filter((k): k is string => typeof k === "string" && !!k.trim()).map(k => id + ":" + k.trim()));
+      if (!keys.size) return true;
+      for (const key of keys) {
+        if (aliases.has(key) || seen.has(key)) return true;
+        aliases.add(key);
+      }
+      return false;
+    });
+    if (duplicateOrMissing) continue;
     const score = result.get(id) ?? {valid:0, low:0, penalty:0, threshold, confidence:fp.confidence, model:fp.model, bank:fp.bank};
     if (score.model !== fp.model || score.bank !== fp.bank || score.valid >= CANDY_WINDOW_SIZE) continue;
     for (const key of aliases) seen.add(key);

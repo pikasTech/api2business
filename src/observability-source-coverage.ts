@@ -1,10 +1,25 @@
 import { audioRequestSql } from "./scoring-error-policy";
 
+// Project just the join keys. Never copy full replies or nested evidence into a row per hop.
+export function probeCoverageKeys(entry: Record<string, unknown>) {
+  const e = typeof entry.evidence === "string" ? JSON.parse(entry.evidence) : entry.evidence;
+  if (!e || typeof e !== "object") return [];
+  const requests = Array.isArray(e.requests) && e.requests.length ? e.requests : [e];
+  const challenges = Array.isArray(e.fingerprint?.requests) ? e.fingerprint.requests : [];
+  const id = (value: unknown) => typeof value === "string" && value.trim() ? value : null;
+  return [...requests, ...challenges].flatMap(hop => {
+    const requestId = id(hop?.requestId);
+    const clientRequestId = id(hop?.clientRequestId);
+    if (!requestId && !clientRequestId) return [];
+    return [{accountId:e.accountId, startedAt:hop.startedAt ?? e.startedAt, requestId, clientRequestId}];
+  });
+}
+
 // Missing-usage warnings are evidence gaps, not additional successes or failures.
 // Never return the free-form extra object, request bodies, session IDs or credentials.
 export const sourceCoverageSql = `WITH probe_requests AS (
   SELECT * FROM jsonb_to_recordset($3::jsonb) AS p("clientRequestId" text,"requestId" text,"accountId" bigint,
-    "startedAt" timestamptz,"completedAt" timestamptz)
+    "startedAt" timestamptz)
 ), probe_keys AS (
   SELECT k.id FROM api_keys k LEFT JOIN users u ON u.id=k.user_id
   WHERE u.email='monitor-user@sub2api.platform-infra.local'

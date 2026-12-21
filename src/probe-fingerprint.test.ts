@@ -127,3 +127,18 @@ test("long fingerprint streams accept SSE framing overhead and remain bounded",a
   expect(overflow.reason).toBe("response_too_large");
   expect(overflow.confidence).toBeNull();
 });
+
+test("a failed receipt without fingerprint still excludes a successful setup",()=>{
+  const setup = {reachability_only:true,setup_keys:["initial"]};
+  expect(probeLogFacts([setup])).toEqual([setup]);
+});
+
+test("alias collisions within a batch cannot become three independent replies",()=>{
+  const duplicated = fact(1,0);
+  Object.assign(duplicated.fingerprint.requests[0],{clientRequestId:"same"});
+  Object.assign(duplicated.fingerprint.requests[2],{clientRequestId:"same"});
+  expect(fingerprintScores([duplicated],0.95).size).toBe(0);
+  const selfAlias = fact(2,0.99);
+  Object.assign(selfAlias.fingerprint.requests[0],{clientRequestId:"2-1"});
+  expect(fingerprintScores([selfAlias],0.95).get(1)?.valid).toBe(1);
+});

@@ -12,7 +12,7 @@ import { readUpstreamValuationPolicy } from "./upstream-valuation";
 import { statSync } from "node:fs";
 import { dailyCostSql, dailyWalletCosts } from "./observability-costs";
 import { probeCostReport, probeCostSql } from "./observability-probe-costs";
-import { taskScopeSourceCoverage, sourceCoverageFacts, sourceCoverageSql } from "./observability-source-coverage";
+import { probeCoverageKeys, taskScopeSourceCoverage, sourceCoverageFacts, sourceCoverageSql } from "./observability-source-coverage";
 import {
   consumptionStallSql,
   consumptionStallWalletAccounts,
@@ -454,10 +454,7 @@ export class OperationalObservability {
       const probeEvidence=await this.store.idleProbeRequestEvidence(evidenceStart,window.end);
       const sourceQuery=await this.reads.query<Row>({key:`observability.source-coverage:${window.start}:${window.end}`,
         kind:"observability.window",sql:sourceCoverageSql,
-        parameters:[window.start,window.end,JSON.stringify(probeEvidence.flatMap((entry:Row)=> {
-          const evidence = typeof entry.evidence === 'string' ? JSON.parse(entry.evidence) : entry.evidence;
-          return Array.isArray(evidence?.requests) ? evidence.requests.map((hop:Row) => ({...evidence,...hop})) : [evidence];
-        }))],priority:"manual",cacheMode:"bypass-cache"});
+        parameters:[window.start,window.end,JSON.stringify(probeEvidence.flatMap(probeCoverageKeys))],priority:"manual",cacheMode:"bypass-cache"});
       return {...taskScopeSourceCoverage(sourceQuery.rows[0]?.coverage ?? null),status:"available",
         complete:sourceCoverageFacts(sourceQuery.rows[0]?.coverage ?? null).complete,
         queryStartedAt:sourceQuery.queryStartedAt,queryCompletedAt:sourceQuery.queryCompletedAt,
