@@ -17,7 +17,7 @@ async function analyze(samples: Output[]) {
 }
 
 async function answer(response: Response, request: Hop) {
-  const output = await readToolTurn(response, usage => Object.assign(request, probeCacheUsage(usage)));
+  const output = await readToolTurn(response, usage => Object.assign(request, probeCacheUsage(usage)), 4 * 1024 * 1024);
   const text = output.flatMap(item => item.type === "message" && Array.isArray(item.content) ? item.content : [])
     .filter(part => part?.type === "output_text" && typeof part.text === "string")
     .map(part => part.text).join("");
@@ -35,6 +35,8 @@ export function targetConfidence(analysis: Analysis, model: string) {
 export async function runFingerprint(model: string, send: Send, parallelism: 1 | 2 = 1, score = analyze) {
   const started = Date.now();
   const {base, prefix, cachePrefixFingerprint} = candyCachePrefix(model);
+  // Text challenges do not replay reasoning items into a tool receipt.
+  delete base.include;
   const requests: Hop[] = [];
   const samples: Output[] = [];
   const finish = (reason: string, confidence: number | null = null, bank?: string, prediction?: string) =>
@@ -46,7 +48,7 @@ export async function runFingerprint(model: string, send: Send, parallelism: 1 |
       const width = i === 0 ? 1 : parallelism;
       // Drain all launched requests, including late failures, before persisting their IDs.
       const batch = await Promise.allSettled(challenges.slice(i,i+width).map(async ({prompt,expected_count}) => {
-        const response = await send({...base, stream:true, tool_choice:"none",
+        const response = await send({...base, stream:true, tool_choice:"none", reasoning:{effort:"low"},
           input:[...prefix, {role:"user",content:prompt}]});
         const request = {requestId:response.headers.get("x-request-id"), ...probeCacheUsage(null),
           clientRequestId:response.headers.get("x-client-request-id"),httpStatus:response.status};

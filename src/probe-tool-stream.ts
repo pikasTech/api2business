@@ -11,7 +11,7 @@ function cancelProbeStream(stream: ReadableStream | ReadableStreamDefaultReader,
   });
 }
 
-async function* readChunks(response: Response) {
+async function* readChunks(response: Response, maxBytes = 1024 * 1024) {
   if (!response.ok) {
     if (response.body) cancelProbeStream(response.body, response.status);
     throw new ToolProbeError(`http_${response.status}`);
@@ -26,7 +26,7 @@ async function* readChunks(response: Response) {
       const chunk = await reader.read();
       if (chunk.done) break;
       bytes += chunk.value.byteLength;
-      if (bytes > 1024 * 1024) {
+      if (bytes > maxBytes) {
         throw new ToolProbeError("response_too_large");
       }
       yield decoder.decode(chunk.value, { stream: true });
@@ -44,10 +44,10 @@ export async function readProbeBody(response: Response): Promise<string> {
   return body;
 }
 
-async function* eventBlocks(response: Response) {
+async function* eventBlocks(response: Response, maxBytes?: number) {
   let pending = "";
   try {
-    for await (const chunk of readChunks(response)) {
+    for await (const chunk of readChunks(response, maxBytes)) {
       const blocks = (pending + chunk).split(/\r?\n\r?\n/u);
       pending = blocks.pop()!;
       yield* blocks;
@@ -59,10 +59,10 @@ async function* eventBlocks(response: Response) {
   }
 }
 
-export async function readToolTurn(response: Response, onUsage?: (usage: unknown) => void): Promise<Item[]> {
+export async function readToolTurn(response: Response, onUsage?: (usage: unknown) => void, maxBytes?: number): Promise<Item[]> {
   const items: Item[] = [];
   let terminal: Item[] | undefined;
-  for await (const block of eventBlocks(response)) {
+  for await (const block of eventBlocks(response, maxBytes)) {
     const data = block.split(/\r?\n/u).filter((line) => line.startsWith("data:"))
       .map((line) => line.slice(5).trimStart()).join("\n");
     if (!data) continue;

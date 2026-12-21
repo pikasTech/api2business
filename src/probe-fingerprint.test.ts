@@ -35,7 +35,8 @@ test("only the target probability from a complete calibrated batch counts", asyn
     });
   expect(bodies).toHaveLength(3);
   for (const body of bodies) {
-    expect(body).toMatchObject({stream:true,store:false,tool_choice:"none"});
+    expect(body).toMatchObject({stream:true,store:false,tool_choice:"none",reasoning:{effort:"low"}});
+    expect(body).not.toHaveProperty("include");
     expect(body.prompt_cache_key).toMatch(/^[0-9a-f]{64}$/);
     expect(body.prompt_cache_key).toBe(candy.cachePrefixFingerprint);
     expect(body.input).toEqual([...prefix,{role:"user",content:expect.any(String)}]);
@@ -116,4 +117,13 @@ test("first stream finishes before the next challenges use the same cache prefix
   expect(overlap).toEqual([1,1,2]);
   const failed = await runFingerprint(model,async()=>new Response("",{status:503}),2);
   expect(failed.requests).toHaveLength(1);
+});
+
+test("long fingerprint streams accept SSE framing overhead and remain bounded",async()=>{
+  const stream = async (size:number)=>new Response(":"+" ".repeat(size)+"\n\n"+await reply("answer",1024).text());
+  const result = await runFingerprint(model,()=>stream(1024*1024),2,async()=>({bank:"v1",analysis}));
+  expect(result.reason).toBe("scored");
+  const overflow = await runFingerprint(model,()=>stream(4*1024*1024));
+  expect(overflow.reason).toBe("response_too_large");
+  expect(overflow.confidence).toBeNull();
 });
