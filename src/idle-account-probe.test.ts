@@ -948,10 +948,10 @@ test("automatic fingerprint sampling respects the ready batch and never applies 
   const testConfig = {...config,operations:{upstreamSchedulingV2:{enabled:true,scopes:{codex}}}} as unknown as AppConfig;
   const sampled: number[] = [];
   const isolation = {get:()=>({groupId:51}),automaticToolProbe:async (id:number,...args:unknown[])=>{
-    if (args.at(-1) === true) sampled.push(id);
+    if (args.at(-1) === 3) sampled.push(id);
     return {qualityOk:false,ordinaryLogRecorded:true,httpStatus:200,answerClassification:"wrong_answer"};
   }};
-  const candidates = [1,2].map(account_id=>({account_id,platform:"openai",account_status:"active",
+  const candidates = [1,2].map(account_id=>({account_id,concurrency:4,platform:"openai",account_status:"active",
     schedulable:true,group_ids:[51],model_mapping_keys:["target"]}));
   const service = new IdleAccountProbeService(testConfig,reads(candidates),null,isolation as never);
   await service.run([],1,"codex");

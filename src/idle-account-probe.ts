@@ -20,7 +20,7 @@ const idleProbeCandidatesSql = `
 WITH target_accounts AS MATERIALIZED (
   SELECT a.id::int AS account_id, a.name AS account_name, a.platform,
     COALESCE(jsonb_typeof(a.credentials->'model_mapping') = 'object', false) AS model_mapping_configured,
-    a.priority::int AS priority, a.status AS account_status, a.schedulable,
+    a.priority::int AS priority, a.status AS account_status, a.schedulable, a.concurrency,
     a.rate_limit_reset_at, a.overload_until, a.temp_unschedulable_until,
     COALESCE(array_agg(DISTINCT all_binding.group_id::int ORDER BY all_binding.group_id::int)
       FILTER (WHERE all_binding.group_id IS NOT NULL), '{}') AS group_ids,
@@ -148,7 +148,7 @@ WITH target_accounts AS MATERIALIZED (
 SELECT ta.account_id, ta.account_name, ta.platform, ta.priority,
   ta.account_status, ta.schedulable, ta.rate_limit_reset_at,
   ta.overload_until, ta.temp_unschedulable_until, ta.group_ids,
-  ta.model_mapping_keys, ta.model_mapping_configured,
+  ta.model_mapping_keys, ta.model_mapping_configured, ta.concurrency,
   COALESCE(sc.available_sample_count, 0)::int AS available_sample_count,
   COALESCE(cb.cache_known_samples, 0)::int AS cache_known_samples,
   COALESCE(cb.cache_hit_samples, 0)::int AS cache_hit_samples,
@@ -191,6 +191,7 @@ export interface IdleProbeCandidate {
   groupIds: number[];
   probeModel: string;
   probeModels: string[];
+  concurrency?: number;
   probeCacheMode?: MathProbeCacheMode;
   probeCacheKnownSamples?: number;
   probeCacheHitSamples?: number;
@@ -439,6 +440,7 @@ export class IdleAccountProbeService {
             Number(row.cache_hit_samples ?? 0),
             Number(row.platform_cache_hit_samples ?? 0),
           ),
+          ...(scope?.fingerprintBatchSize ? {concurrency: Number(row.concurrency ?? 1)} : {}),
           probeModel: probeModels[0],
           probeModels,
         } satisfies IdleProbeCandidate;
@@ -723,7 +725,8 @@ export class IdleAccountProbeService {
               const mode = scope?.idleProbeMode ?? 'math';
               const attemptResponse = mode !== 'math' && isolationScope
                 ? await this.isolation!.automaticToolProbe(candidate.accountId, model, mode, isolationScope, policy.accountTimeoutMs,
-                  automatic && mode === "codex-candy" && position < (scope?.fingerprintBatchSize ?? 0))
+                  automatic && mode === "codex-candy" && position < (scope?.fingerprintBatchSize ?? 0)
+                    ? (candidate.concurrency ?? 1) > 3 ? 3 : 1 : 0)
                 : await this.isolation!.probe(
                 candidate.accountId,
                 attemptModel,

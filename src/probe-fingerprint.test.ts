@@ -13,7 +13,7 @@ test("only the target probability from a complete calibrated batch counts", asyn
   const output = "private sample";
   const result = await runFingerprint(model, async () => Response.json(
     {status:"completed", output:[{type:"message",content:[{type:"output_text",text:output}]}]},
-    {headers:{"x-request-id":crypto.randomUUID()}}), async samples => {
+    {headers:{"x-request-id":crypto.randomUUID()}}), 3, async samples => {
       expect(samples.map(s=>s.text)).toEqual([output,output,output]);
       return {bank:"v1",analysis};
     });
@@ -52,4 +52,16 @@ test("recent five separate automatic judgments ignore retries, other models, mis
   expect(base.score).toBeGreaterThan(40);
   expect(scoreRecentDatabaseRow(row,100,policy,Date.now(),[],{valid:4,wrong:1,penalty:15},fp).score)
     .toBeCloseTo(Number(base.score)-35);
+});
+
+test("parallel transport records all launched requests, even when one fails early", async () => {
+  let active = 0;
+  const result = await runFingerprint(model, async () => {
+    const order = ++active;
+    if (order === 1) return new Response("",{status:503});
+    await Bun.sleep(10);
+    return Response.json({status:"completed",output_text:"reply"});
+  },3);
+  expect(result).toMatchObject({confidence:null,reason:"http_503",completed:2,parallelism:3});
+  expect(result.requests).toHaveLength(3);
 });

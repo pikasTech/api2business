@@ -32,31 +32,36 @@ export function targetConfidence(analysis: Analysis, model: string) {
   return typeof p === "number" && p >= 0 && p <= 1 ? p : null;
 }
 
-export async function runFingerprint(model: string, send: Send, score = analyze) {
+export async function runFingerprint(model: string, send: Send, parallelism: 1 | 3 = 1, score = analyze) {
   const started = Date.now();
   const requests: Hop[] = [];
   const samples: Output[] = [];
   const finish = (reason: string, confidence: number | null = null, bank?: string, prediction?: string) =>
-    ({ model, reason, confidence, bank, prediction, requests, completed: samples.length, durationMs: Date.now() - started });
-  let stage = "detector";
+    ({ model, reason, confidence, bank, prediction, requests, parallelism, completed: samples.length, durationMs: Date.now() - started });
   try {
-    // Serialize challenges per binding. A failed round cannot yield a calibrated score.
-    for (const {prompt, expected_count} of generateChallenges(3)) {
-      stage = "transport";
-      const response = await send({ model, input: prompt, stream: false, store: false, max_output_tokens: 4096 });
-      requests.push({requestId: response.headers.get("x-request-id"),
-        clientRequestId: response.headers.get("x-client-request-id"), httpStatus: response.status});
-      const body = await readProbeBody(response);
-      stage = "invalid_json";
-      samples.push({ text: answer(JSON.parse(body)), expected_count });
+    const challenges = generateChallenges(3);
+    for (let i = 0; i < challenges.length; i += parallelism) {
+      // Drain all launched requests, including late failures, before persisting their IDs.
+      const batch = await Promise.allSettled(challenges.slice(i,i+parallelism).map(async ({prompt,expected_count}) => {
+        const response = await send({model,input:prompt,stream:false,store:false,max_output_tokens:4096});
+        requests.push({requestId:response.headers.get("x-request-id"),
+          clientRequestId:response.headers.get("x-client-request-id"),httpStatus:response.status});
+        const body = await readProbeBody(response);
+        return {text:answer(JSON.parse(body)),expected_count};
+      }));
+      for (const item of batch) if (item.status === "fulfilled") samples.push(item.value);
+      const failed = batch.find(item => item.status === "rejected");
+      if (failed) {
+        const error = failed.reason;
+        return finish(error instanceof ToolProbeError ? error.message : error instanceof SyntaxError ? "invalid_json"
+          : error instanceof Error && /Timeout|Abort/u.test(error.name) ? "timeout" : "transport");
+      }
     }
-    stage = "detector";
     const {bank, analysis} = await score(samples);
     const confidence = targetConfidence(analysis, model);
     return finish(confidence !== null ? "scored" : analysis.decision === "scored"
       ? "uncalibrated_target" : analysis.decision, confidence, bank, analysis.prediction);
-  } catch (error) {
-    return finish(error instanceof ToolProbeError ? error.message
-      : error instanceof Error && /Timeout|Abort/u.test(error.name) ? "timeout" : stage);
+  } catch {
+    return finish("detector");
   }
 }
