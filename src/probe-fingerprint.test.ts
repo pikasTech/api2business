@@ -35,7 +35,7 @@ test("only the target probability from a complete calibrated batch counts", asyn
     });
   expect(bodies).toHaveLength(3);
   for (const body of bodies) {
-    expect(body).toMatchObject({stream:true,store:false});
+    expect(body).toMatchObject({stream:true,store:false,tool_choice:"none"});
     expect(body.prompt_cache_key).toMatch(/^[0-9a-f]{64}$/);
     expect(body.prompt_cache_key).toBe(candy.cachePrefixFingerprint);
     expect(body.input).toEqual([...prefix,{role:"user",content:expect.any(String)}]);
