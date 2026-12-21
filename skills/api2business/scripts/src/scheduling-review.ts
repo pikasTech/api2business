@@ -99,7 +99,7 @@ export function comparePromotion(plan: ReturnType<typeof candyPlan>, rows: Row[]
 }
 
 export async function reviewScheduling(client: Client, config: AppConfig, scope: string | null,
-  since: string | null, rounds: number, ids: number[]) {
+  since: string | null, rounds: number, ids: number[], summary = false) {
   const policy = candyEntryPolicy(config);
   if (!policy || (scope && !scope.split(",").some(s => s.trim() === "codex")))
     throw new Error("提档复验需要启用 Codex 糖果题并包含 codex，其他范围请用 verify");
@@ -121,8 +121,9 @@ export async function reviewScheduling(client: Client, config: AppConfig, scope:
         JSON.stringify(config.ranking.internalIdentities.map(s => s.trim().toLowerCase()))],
     });
     const promotion = comparePromotion(plan,result.rows,policy.priority,ids);
+    const {accounts, ...totals} = promotion;
     return {...verified, ok:verified.ok && promotion.ok,
-      promotion:{...promotion, end, readAt:result.queryCompletedAt, eligibleGroupIds:policy.groupIds}};
+      promotion:{...(summary ? totals : promotion), end, readAt:result.queryCompletedAt, eligibleGroupIds:policy.groupIds}};
   } catch (error) {
     return {...verified,ok:false,error:stage+" 读取失败，"+(error instanceof Error ? error.message : String(error))};
   }

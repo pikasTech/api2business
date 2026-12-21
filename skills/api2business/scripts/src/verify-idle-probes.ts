@@ -1,3 +1,4 @@
+import { probeHistoryPage } from "./probe-history-page";
 import type { AppConfig } from '../../../../src/config';
 import type { AdminHttpClient } from '../../../../src/admin-http-client';
 
@@ -13,15 +14,13 @@ function rows(value: unknown): Row[] {
 async function latestAutomatic(client: Pick<AdminHttpClient, 'idleProbeHistory'>, scope: string, since: number) {
   for (let page = 1; page <= 10; page++) {
     const history = await client.idleProbeHistory(page, scope);
-    if (history.ok !== true) throw new Error('探活历史 API 未返回成功');
-    for (const round of rows(history.records)) {
+    const {pages, records} = probeHistoryPage(history,page);
+    for (const round of records) {
       const started = Date.parse(String(round.startedAt));
       if (!Number.isFinite(started)) throw new Error('探活历史缺少开始时间');
       if (started < since) return null;
       if (round.triggerType === 'automatic') return round;
     }
-    const pages = Number((history.pagination as Row | undefined)?.totalPages);
-    if (!Number.isSafeInteger(pages) || pages < 1) throw new Error('探活历史分页无效');
     if (page >= pages) return null;
   }
   throw new Error('已读 10 页历史，未定位窗口内的自动轮次');

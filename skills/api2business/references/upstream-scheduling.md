@@ -107,20 +107,21 @@
 - 同一隔离账号、同一模型先跑糖果题，再发送三条独立挑战。
   糖果题各步骤共用一次 `accountTimeoutMs`，每条指纹流分别从发送时按该值计时。
   每条指纹流同时受本轮剩余时间约束。用尽后不再发下一条，标记 `round_timeout`。
-  按[指纹采集规格](../../../docs/specs/account-scoring.md)构造请求，校验流式完成事件并逐条核对缓存用量。
+  按[指纹采集规格](../../../docs/specs/account-scoring.md#指纹采集与处置边界)构造请求，校验流式完成事件并逐条核对缓存用量。
   首条挑战完成后再复用缓存。账号并发大于二且糖果请求正常落账时后两条并行，否则串行。失败后停止追加请求。
   题目由 [Dubias SDK](https://github.com/Ikaleio/dubias) 生成，用锁定版本的本地参考库分析。
   历史 `requestEvidence[].fingerprint` 保存状态、请求标识、库版本和结果，不存回复正文。
   逐条记录发送顺序、耗时和失败原因。响应头前失败仍计请求，状态与缓存用量为空。
   同组不同请求的任一标识重复时不计分。按请求标识排除探活的用量缺口告警。
-  指纹请求单独排除出可靠性样本。糖果失败仍可取得独立指纹。
+  指纹请求单独排除出可靠性样本。糖果答错仍可取得独立指纹。
+  糖果请求返回 401、403、429 时，当轮跳过该账号的指纹请求，
+  记录 `skipped_candy_http_<状态码>`、空请求列表和空置信度。
+  [HTTP 403](https://www.rfc-editor.org/rfc/rfc9110#section-15.5.4) 只能证明请求遭拒，不能据此判定封号。
 - 只取三条完整回复校准后**所请求模型**的概率。样本缺失、未校准、超时和 HTTP 错误不判低分。
   在评分保留期内按账号取最新有效模型和参考库的最近五次去重结果。
   低于阈值的次数按[糖果题扣分公式](#codex-糖果题轮转和扣分)独立计算。
   账号分和动态排序分别从各自基分减去两项扣分。指纹不改变分组、启停和糖果通过次数。
-- 发布后核对 `scopes`、自动历史以及计划里的 `fingerprint.valid/low/confidence/penalty`。
-  分开统计已尝试和有效指纹，核对扣分前后差值，再按[调度发布复验](#调度发布复验)查写回。
-  自动覆盖只统计当前可调度且模型匹配的业务账号，单列上游不可用和停调账号。
+- 发布与异常复测按[自动探活复盘清单](#自动探活复盘清单)核验。
 
 ### 糖果题提档
 
@@ -151,30 +152,50 @@
 
 ### 自动探活复盘清单
 
-在 Api2Business 根目录执行一次。默认最近 30 分钟，可指定 1 到 1440 分钟。
+在 Api2Business 根目录只读执行。默认最近 30 分钟，`--window-minutes` 支持 1 到 1440 分钟。
+复盘已知时段时用 `--since` 和 `--until` 取代分钟数，时间必须带时区，最长 24 小时。
+只传起点则查到当前。观察过程中复用同一起点，按轮次 ID 判断进展，不能累加重叠的窗口。
+命令只读已经落库的轮次，提前查询不能替代持续观察。
+修复后继续观察，分版本保留修复前后的失败和恢复证据。
 
 ```bash
 bun skills/api2business/scripts/api2business-cli.ts accounts idle-probe review \
-  --scope codex --over-api https://api2business.hwpod.com --json
+  --scope codex --summary --over-api https://api2business.hwpod.com --json
 ```
+
+- [ ] 确认[指纹采集与处置边界](../../../docs/specs/account-scoring.md#指纹采集与处置边界)。
+  摘要直接读覆盖、分页历史和适用的当前计划，跳过整页评分快照。
+  `issueCount` 统计问题轮次，只展示最近三项并截短错误。查明细时去掉 `--summary`。
+- [ ] 核对 `fingerprint`。每组对应一次轮内指纹记录，`attempted` 为发过请求的组数，
+  `unsent` 为未发请求，`withoutFingerprint` 为糖果题没有指纹记录。后者可能来自灰度或关闭采集。
+  `attemptedAccounts` 和 `scoredAccounts` 分别按实际发送和取得有效分数的账号去重。
+  `low` 按当前配置阈值复算，阈值缺失时为 null。按 `reasons` 区分跳过、拒绝、超时和不可判分。
+  关注 `roundsWithoutScores`，有探活轮次不代表已取得指纹。
+- [ ] `requests` 含响应头前失败，逐条核对 `cache.hit/miss/unknown` 与读取的 token。
+  `invalidAccountIds` 标记发送配置异常或证据不完整的账号。只查异常记录，避免为核验重新发题。
+- [ ] `penalties.checked` 仅计有排序分的计划行。核对 `mismatches` 和计划生成时间。
+  异常时查计划的基分、两项扣分和最终分。窗口统计不替代[正式双评分](#自动指纹与糖果题双评分)。
+  需要写回证据时再做[调度发布复验](#调度发布复验)。
 
 1. 先核对业务分组归属。UltraFast 随 Codex 查询，不另建作用域。
    按轮次开始时间取左闭右开窗口，只统计自动轮次。核对 statuses、modes 和 reasons。
    轮次 partial 时逐项区分答错、格式异常、回执失败和 HTTP 错误。
-2. 对照当前应测名单。missing 表示窗口内缺自动题证据，modelSkipped 表示模型不匹配。
+2. 对照当前应测名单。历史复盘的网关覆盖仍为查询时点往前相同时长，向上取整到分钟。
+   missing 表示窗口内缺自动题证据，modelSkipped 表示模型不匹配。
    coverage.missingAccountIds 表示网关缺少可归属的探活记录，两者分别核对。
    覆盖接口发现缺口时保留名单，不能把有缺口的有效查询判为读取失败。
    先看高分未测账号的模型、绑定、启停和轮转记录。暂停原因及恢复授权另查，不能凭高分解禁。
    observed 只说明见到题证据。零轮次或没有合格账号时不报全覆盖。
-3. 按账号 ID 和上游 URL 核对。attempts 和 candyWrong 属于观察窗口。
+3. 完整输出按账号 ID 和上游 URL 核对。attempts 和 candyWrong 属于观察窗口。
    candy、score 和 priority 来自 snapshotAt 对应快照。页面从左到右先看评分、优先级和账号，
    再看探活题的错数与尝试总数。无样本与零错分开显示。桌面和手机都核对首屏顺序。
-   错数和异常统计最近五次尝试，提档进度统计最近五次有效作答。两个窗口可能覆盖不同的题。
+   页面错数和异常取最近五次尝试，提档进度取最近五次有效作答。
 4. 高分处于尾档时，对齐优先级计划的排序分、固定规则、候选排名、最近自动写入和回读时间。
    Codex 的 promotion 给出计划时点、门槛、待积累数和待回尾档的账号。
    每个账号的 candyPromotion 取自线上计划，不能用 30 分钟复盘次数替代[正式提档窗口](#糖果题提档)。
    快照只证明当前值。需要证明变化时对比切换前后记录，不能从单个优先级反推扣分。
-5. ok 表示查询与证据完整性。快照过期、分项缺失或尝试数超过题证据数时保留结果并退出非零。
+5. ok 表示所查证据与扣分核对结果，不保证上游可用。完整模式另验快照新鲜度。
+   分页中断、扣分不符或尝试数超过题证据数时，保留已读结果并退出非零。
    先读 coverageError、snapshotError、cacheError、snapshotErrors、historyError、planError 和 issues。
    只下钻异常轮次，不重跑探针。覆盖请求失败时只展示已有题证据，不生成漏测名单。
    如果探活已执行但保存未确认，沿原 operationId 查证。只有连接中断会自动重试原记录一次。
@@ -872,10 +893,10 @@ bun skills/api2business/scripts/api2business-cli.ts upstreams group-sync \
 ## 调度发布复验
 
 从最终发布或批次恢复回执取带时区的开始时间，等预期轮次结束。
-核对 [Codex 提档](#糖果题提档)时在仓库根执行一次。只查调度执行时将 `review` 换成 `verify`。
+核对 [Codex 提档](#糖果题提档)时在仓库根执行一次。只查调度执行时将 `review --summary` 换成 `verify`。
 
 ```bash
-bun skills/api2business/scripts/api2business-cli.ts upstream-scheduling-v2 review \
+bun skills/api2business/scripts/api2business-cli.ts upstream-scheduling-v2 review --summary \
   --since "$released_at" --over-api https://api2business.hwpod.com --json
 ```
 
@@ -883,9 +904,13 @@ bun skills/api2business/scripts/api2business-cli.ts upstream-scheduling-v2 revie
   `--rounds` 默认 2，每域从最近 25 条历史里选取独立自动轮次。
   `review` 另取一次计划和一次原生批量回读。无需手写 SQL、逐账号查询或重复运行 `verify`。
 - 追加 `--accounts` 和恢复回执里的 ID 列表可查看 `promotion.batch`。
-  仅限制明细输出，全池仍参与检查。原生状态、优先级和当前通过数见 `promotion.accounts`。
+  全池仍参与检查。去掉 `--summary` 后从 `promotion.accounts` 查原生状态、优先级和通过数。
+- 每域写回查 `results[].rounds`。全池差异和违规查顶层 `promotion.mismatches`、
+  `promotion.violations`。字段缺失不能解读成空列表。
 - 发布后没有足量轮次、快照陈旧、轮次失败、实际写回数不符或缺失证据均返回非零。
-  变更和回读同时为零是有效结果。保留其他域的结果，优先看失败域的 `sectionErrors`。
+  变更和回读同时为零是有效结果。失败域看 `sectionErrors` 和 `sectionFailures` 的耗时与采样时间。
+  超时再查 `reads status` 的 `operationsDatabase`，区分读池排队、连接回收和数据库等待。
+  按版本分开看累计计数。单次锁等待不能定位持锁方，优化后未复现也不能证明根因消失。
 
 ### 账号恢复与提档自查
 

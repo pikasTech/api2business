@@ -46,7 +46,7 @@ import { parseAccountIdSelector } from "../../../../src/account-batch-economics"
 import { runBoundedProcess } from "../../../../src/bounded-process";
 import { readSecret } from "../../../../src/secrets";
 import { runAccountProbeL0, verifyRetirement } from "./account-probe-l0";
-import { probeReview } from "./probe-review";
+import { readProbeReview } from "./probe-review";
 import { upstreamCreate } from "./upstream-create";
 import { printProbeVerification, verifyIdleProbes } from "./verify-idle-probes";
 import { balanceNumber } from "../../../../static/balance-format.js";
@@ -451,7 +451,7 @@ function help(): Record<string, unknown> {
       "scores get|refresh|rank [--calls N] [--account <id-or-name>] [--group <id-or-exact-name>]|aggregate-smoke",
       "scores pool-quality-refresh [--wait --scope <configured-scope>] --over-api <absolute-http(s)-URL>",
       "scores pool-quality [--scope <configured-scope>] [--platform <same scope>] --over-api <absolute-http(s)-URL> (default codex)",
-      "upstream-scheduling-v2 review --since ISO [--scope codex] [--accounts ids] [--rounds N] --over-api <absolute-http(s)-URL>",
+      "upstream-scheduling-v2 review --since ISO [--summary] [--scope codex] [--accounts ids] [--rounds N] --over-api <absolute-http(s)-URL>",
       "upstream-scheduling-v2 verify --since ISO [--scope name,...] [--rounds N] --over-api <absolute-http(s)-URL>",
       "upstream-scheduling-v2 scopes|plan [--scope <configured-scope>] --over-api <absolute-http(s)-URL> (read-only; Codex phase first)",
       "upstream-scheduling-v2 snapshot [--scope <configured-scope>] [--refresh|--cache-only] [--summary] --over-api <absolute-http(s)-URL> (read-only read-model query; default cache with background refresh)",
@@ -495,7 +495,7 @@ function help(): Record<string, unknown> {
       "accounts oauth-runtime [--profile codex|grok] [--over-api <absolute-http(s)-URL>]",
       "accounts oauth-runtime-sample --over-api <absolute-http(s)-URL>",
       "accounts idle-probe plan [--accounts <id-or-range,...>] [--scope <configured-scope>] --over-api <absolute-http(s)-URL>",
-      "accounts idle-probe review --scope <scope> [--window-minutes N] --over-api <absolute-http(s)-URL>",
+      "accounts idle-probe review --scope <scope> [--window-minutes N | --since ISO [--until ISO]] [--summary] --over-api <absolute-http(s)-URL>",
       "accounts idle-probe verify --scope <scope,...> --since <ISO> --over-api <absolute-http(s)-URL>",
       "accounts idle-probe history [--scope <configured-scope>] [--page N] --over-api <absolute-http(s)-URL>",
       "accounts idle-probe coverage [--scope <configured-scope>] [--window-minutes N] --over-api <absolute-http(s)-URL>",
@@ -1524,7 +1524,7 @@ async function remote(parsed: Parsed, config: ReturnType<typeof loadConfig>, tar
   if (group === "accounts" && action === "idle-probe") {
     const verb = parsed.command[2];
     const accountIds = parsed.accounts ? parseAccountIdSelector(parsed.accounts) : [];
-    if (verb === "review") return probeReview(client, parsed.scope, parsed.windowMinutes ?? 30, Date.now(), config.operations.upstreamSchedulingV2?.scopes.codex?.idleProbeMode === "codex-candy");
+    if (verb === "review") return readProbeReview(client,parsed,config.operations.upstreamSchedulingV2?.scopes.codex);
     if (verb === 'verify') return verifyIdleProbes(client, config, parsed.scope, parsed.since);
     if (verb === "plan") return await client.idleProbePlan(accountIds, parsed.scope);
     if (verb === "history") return await client.idleProbeHistory(parsed.page ?? 1, parsed.scope);
@@ -1652,7 +1652,7 @@ async function remote(parsed: Parsed, config: ReturnType<typeof loadConfig>, tar
   if (group === "backend" && action === "check") return await client.backendCheck();
   if (group === "upstream-scheduling-v2") {
     if (action === "review") return reviewScheduling(client, config, parsed.scope, parsed.since,
-      parsed.rounds ?? 2, parsed.accounts ? parseAccountIdSelector(parsed.accounts) : []);
+      parsed.rounds ?? 2, parsed.accounts ? parseAccountIdSelector(parsed.accounts) : [], parsed.summary);
     if (action === "verify") return verifyScheduling(client, parsed.scope, parsed.since, parsed.rounds ?? 2);
     if (action === "scopes") return await client.upstreamSchedulingV2Scopes();
     if (action === "snapshot") {
@@ -1903,8 +1903,8 @@ export async function runCli(args: string[]): Promise<void> {
       throw new Error("--refresh/--cache-only 只适用于 upstream-scheduling-v2 snapshot");
     }
     const summaryCommand = parsed.command.join(" ");
-    if (parsed.summary && !["upstream-scheduling-v2 snapshot","scores rank","upstreams status","upstreams usage-cache","observability followup","observability web-performance"].includes(summaryCommand)) {
-      throw new Error("--summary 只适用于 upstream-scheduling-v2 snapshot、scores rank、upstreams usage-cache、upstreams status、observability followup 或 observability web-performance");
+    if (parsed.summary && !["accounts idle-probe review","upstream-scheduling-v2 review","upstream-scheduling-v2 snapshot","scores rank","upstreams status","upstreams usage-cache","observability followup","observability web-performance"].includes(summaryCommand)) {
+      throw new Error("--summary 只适用于 accounts idle-probe review、upstream-scheduling-v2 review、upstream-scheduling-v2 snapshot、scores rank、upstreams usage-cache、upstreams status、observability followup 或 observability web-performance");
     }
     if (parsed.command.join(" ") === "observability configure") {
       if (!parsed.file) throw new Error("observability configure requires --file");

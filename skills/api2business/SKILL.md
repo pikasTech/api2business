@@ -197,7 +197,7 @@ bun skills/api2business/scripts/api2business-cli.ts --config config/api2business
 - 对缺少采购成本记录的整池账号，先用 `--scope pool --plan-type <type> --unit-cost-cny <CNY>`
   显式声明本批结算单价；该模式只支持单一账号类型，并在计划与确认回读中固定成本。
 - 退役删除按 `operations.accountLifecycle.deleteBatchSize` 分批调用原生批量接口；单批失败会跳过并继续，终态只以排队回读为准，失败且有剩余账号时复用原计划恢复。
-- Codex 批次恢复、糖果题提档和兜底流量用 `upstream-scheduling-v2 review`。
+- Codex 批次恢复、糖果题提档和兜底流量用 `upstream-scheduling-v2 review --summary`。
   仅查调度轮次用 `verify`。两者选一，见[调度发布复验](references/upstream-scheduling.md#调度发布复验)。
 - 上游、评分、优先级、探活、定时稳定性观察和截图报错归因的唯一业务权威是
   [上游与调度](references/upstream-scheduling.md)。
@@ -239,7 +239,8 @@ bun skills/api2business/scripts/api2business-cli.ts --config config/api2business
   通过原生 worker 执行一次指定作用域的手动优先级调整；作用域的
   `scoreRead`、`planRead`、`planWrite`、`priorityAutomation`、`idleProbe` 和
   `upstreamWrite` 只认 owning YAML；Codex、Claude、Grok、DeepSeek、Gemini 使用同一套平等作用域接口。
-  跟踪自动探活、漏测和扣分先用 `accounts idle-probe review`，见[单域复盘清单](references/upstream-scheduling.md#自动探活复盘清单)。
+  跟踪自动探活、指纹、缓存和扣分，先用 `accounts idle-probe review --summary`。
+  固定时间复盘、异常下钻与验收边界见[单域复盘清单](references/upstream-scheduling.md#自动探活复盘清单)。
   自动探活的首次启用、换题和跨域验收走[自动选题与验收清单](references/upstream-scheduling.md#自动空闲探活选题)。
   V2 是唯一调度运行面；旧全局页面、工作流、写入 API、CLI 命令和
   配置字段已经删除，配置加载会拒绝这些退役字段，禁止兼容复活。

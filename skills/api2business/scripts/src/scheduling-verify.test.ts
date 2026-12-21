@@ -45,3 +45,17 @@ test("scheduled order follows execution start and exposes section errors", () =>
       {...row,created_at:"2026-12-12T10:01:00Z",completed_at:"2026-12-12T10:02:00Z"}]}}, Date.parse(start),1);
   expect(result).toMatchObject({ok:false,rounds:[{id:"later"}],sectionErrors:{scores:"read timeout"}});
 });
+
+test("failed snapshot sections keep timing and verified writes even on an API failure",async()=>{
+  const quota = {state:"stale",error:"quota timeout",durationMs:60004,observedAt:start};
+  const data = {...snapshot.data,sectionStatus:{quota}};
+  const result = await verifyScheduling({
+    upstreamSchedulingV2Scopes:async()=>({ok:true,scopes:[{name:"good",enabled:true,features:{priorityAutomation:true}}]}),
+    upstreamSchedulingV2Snapshot:async()=>({...snapshot,ok:false,error:"partial read",data}),
+  },"good",start,1);
+  expect(result).toMatchObject({ok:false,results:[{ok:false,error:"partial read",sectionFailures:{quota},
+    rounds:[{id:row.id}],sectionErrors:{quota:"quota timeout"}}]});
+  expect(verifyRounds({...snapshot,data},Date.parse(start),1).ok).toBe(false);
+  const unsupported = {...data,sectionStatus:{quota:{state:"unsupported",error:"not applicable"}}};
+  expect(verifyRounds({...snapshot,data:unsupported},Date.parse(start),1).ok).toBe(true);
+});

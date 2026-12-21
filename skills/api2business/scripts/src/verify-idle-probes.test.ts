@@ -54,3 +54,9 @@ test('receipt cache counts exclude first-turn failures and never decide verifica
   expect(await verifyIdleProbes({ idleProbeHistory: async () => page([record]) }, config(), 'codex', since))
     .toMatchObject({ ok: true, scopes: [{ receiptCache: { hit: 1, miss: 1, unknown: 1 } }] });
 });
+
+test('verify retains the failing page and API cause instead of reporting an empty round',async()=>{
+  const result = await verifyIdleProbes({idleProbeHistory:async n=>n===1?page([],2):
+    {ok:false,error:{message:"source unavailable"}}},config(),'codex',since);
+  expect(result).toMatchObject({ok:false,scopes:[{reason:"history_error",error:"探活历史第 2 页读取失败：source unavailable"}]});
+});

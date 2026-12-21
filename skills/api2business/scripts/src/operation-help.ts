@@ -327,8 +327,8 @@ export function idleProbeHelp(action?: string): Record<string, unknown> {
   if (action && !selected && action !== "--help") throw new Error(`unknown accounts idle-probe action ${action}`);
   if (selected === "review") return {
     ok: true, command: "accounts idle-probe review",
-    usage: `${entry} accounts idle-probe review --scope <scope> [--window-minutes N] --over-api <absolute-http(s)-URL> [--json]`,
-    behavior: "只读汇总单域自动轮次，按开始时间取最近 1 至 1440 分钟，默认 30 分钟。评分和优先级取当前快照。",
+    usage: `${entry} accounts idle-probe review --scope <scope> [--window-minutes N | --since ISO [--until ISO]] [--summary] --over-api <absolute-http(s)-URL> [--json]`,
+    behavior: "自动轮次按开始时间取最近 1 至 1440 分钟，默认 30 分钟。也可指定带时区的起止时间，含起不含止。覆盖和计划为当前读取。--summary 跳过评分快照和逐账号输出，保留 fingerprint、penalties 和最近三项问题。",
     verification: "coverage 为网关归属，missing 为自动题缺口。Codex 查看 promotion 和账号实际通过次数。历史超时保留部分证据并报告 historyError，计划读取失败报告 planError，均退出非零。",
   };
   if (selected === 'verify') return { ok: true, command: 'accounts idle-probe verify',
@@ -402,6 +402,7 @@ export function upstreamSchedulingV2Help(action?: string, subaction?: string): R
     "--json": jsonOption,
   };
   if (selected === "review" || selected === "verify") {
+    if (selected === "review") options["--summary"] = "省略 promotion.accounts，保留顶层 promotion 的 mismatches、violations 和每域 results 中的写回轮次";
     if (selected === "review") options["--accounts"] = "仅筛选批次明细，支持账号 ID 逗号列表或范围，仍核验全池";
     options["--scope"] = "逗号分隔，默认所有已启用自动优先级的作用域";
     options["--since"] = "必填，带时区的 ISO 发布时间";
@@ -419,7 +420,7 @@ export function upstreamSchedulingV2Help(action?: string, subaction?: string): R
     if (!modelSyncAction || modelSyncAction === "history") options["--page"] = "可选；正整数页码，省略为 1";
   }
   const usage = selected === "review"
-    ? `${entry} upstream-scheduling-v2 review --since ISO [--scope codex] [--rounds N] [--accounts ids] --over-api <absolute-http(s)-URL> [--json]`
+    ? `${entry} upstream-scheduling-v2 review --since ISO [--summary] [--scope codex] [--rounds N] [--accounts ids] --over-api <absolute-http(s)-URL> [--json]`
     : selected === "verify"
     ? `${entry} upstream-scheduling-v2 verify --since ISO [--scope name,...] [--rounds N] --over-api <absolute-http(s)-URL> [--json]`
     : selected === "priority-run"

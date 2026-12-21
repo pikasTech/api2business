@@ -14,20 +14,30 @@
   [额度监控](../../skills/api2business/references/quota-monitoring.md) 定义；本规格不复制
   第二套缺失数据或缓存状态机。
 - 自动优先级调度按作用域功能开关独立运行，计划生成、写入和回读分开验收。
-  - 所有模型指纹采集，包括自动、手动、灰度、补采和复测，都必须使用带缓存的流式请求。
-    复用糖果题的完整固定历史、工具声明和同一个稳定缓存键。
-    指纹请求指定 `tool_choice: "none"`，只收文本。
-    使用低推理强度，不请求加密推理内容。流式事件总量上限为 4 MiB。
-    挑战替换糖果题及其随机参数，避免题目互相干扰。禁止裸请求、非流式及降级重试。
-    上游可能把无缓存或非流式批量请求判为蒸馏攻击，导致封号。
-    分别记录请求缓存配置和上游返回的真实命中。未报告不能当作命中。
-    只在上游允许的探测范围内采集。
-  - Codex 动态调度和账号分采用[自动指纹与糖果题双评分](../../skills/api2business/references/upstream-scheduling.md#自动指纹与糖果题双评分)。
-  - Codex 糖果题的最低通过次数只约束动态提档。账号继续保留调度和探活资格，
-    计数与尾档见[糖果题提档](../../skills/api2business/references/upstream-scheduling.md#糖果题提档)。
-    计划、原生写回与流量归属分开核对，见[调度发布复验](../../skills/api2business/references/upstream-scheduling.md#调度发布复验)。
-  - 查询预算与保持评分语义的性能验收见
-    [评分查询性能与自动调度](../../skills/api2business/references/upstream-scheduling.md#评分查询性能与自动调度)。
+
+## 指纹采集与处置边界
+
+- 所有模型指纹采集，包括自动、手动、灰度、补采和复测，都必须使用带缓存的流式请求。
+  复用糖果题的完整固定历史、工具声明和同一个稳定缓存键。
+  指纹请求指定 `tool_choice: "none"`，只收文本。
+  使用低推理强度，不请求加密推理内容。流式事件总量上限为 4 MiB。
+  挑战替换糖果题及其随机参数，避免题目互相干扰。禁止裸请求、非流式及降级重试。
+  上游可能把无缓存或非流式批量请求判为蒸馏攻击，导致封号。
+  分别记录请求缓存配置和上游返回的真实命中。未报告不能当作命中。
+  只在上游允许的探测范围内采集。
+- 自动调度按有效结果滚动评分。不得把单次筛选的淘汰规则沿用到自动探活。
+  无法评分、请求被拒绝、低置信度分开报告。自动调度不依赖手动移组或停用。
+  观测要求以用户指定的窗口为准。分批上线时，全量后的观察从最后一批生效开始。
+  [复盘清单](../../skills/api2business/references/upstream-scheduling.md#自动探活复盘清单)区分采集、扣分与写回证据。
+
+## 自动调度与验收
+
+- Codex 动态调度和账号分采用[自动指纹与糖果题双评分](../../skills/api2business/references/upstream-scheduling.md#自动指纹与糖果题双评分)。
+- Codex 糖果题的最低通过次数只约束动态提档。账号继续保留调度和探活资格，
+  计数与尾档见[糖果题提档](../../skills/api2business/references/upstream-scheduling.md#糖果题提档)。
+  计划、原生写回与流量归属分开核对，见[调度发布复验](../../skills/api2business/references/upstream-scheduling.md#调度发布复验)。
+- 查询预算与保持评分语义的性能验收见
+  [评分查询性能与自动调度](../../skills/api2business/references/upstream-scheduling.md#评分查询性能与自动调度)。
 - 零样本账号的暖启动均值、最低档排除和 `150` 空池回退只定义于
   [零样本账号暖启动优先级](../../skills/api2business/references/upstream-scheduling.md#零样本账号暖启动优先级)。
 - 自动巡检主动分析低分的调度与供给原因，修复调度异常，供给整体质量不足时邮件说明。

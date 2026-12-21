@@ -1,3 +1,6 @@
+import { probeHistoryPage } from "./probe-history-page";
+import { DateTime } from "luxon";
+import { checkPlanPenalties, FingerprintReview } from "./fingerprint-review";
 import { candyPlan } from "./candy-plan";
 import { readSnapshotAwaitingBackgroundRefresh } from "./snapshot-read";
 import type { AdminHttpClient } from "../../../../src/admin-http-client";
@@ -46,31 +49,49 @@ function message(error: unknown) {
   return error instanceof Error ? error.message : String(error);
 }
 
-export async function probeReview(client: Client, scope: string | null, minutes: number, now = Date.now(), expectCandy = false) {
+interface WindowOptions { since?: string | null; until?: string | null; threshold?: number; summary?: boolean }
+
+function timestamp(value: string, flag: string) {
+  const ms = DateTime.fromISO(value).toMillis();
+  if (!/T.*(?:Z|[+-]\d\d:\d\d)$/i.test(value) || !Number.isFinite(ms))
+    throw new Error(flag + " 需要带时区的 ISO 时间");
+  return ms;
+}
+
+export async function probeReview(client: Client, scope: string | null, windowMinutes: number | null,
+  now = Date.now(), expectCandy = false, options: WindowOptions = {}) {
   if (!scope?.trim() || scope.includes(",")) throw new Error("review 需要单个 --scope");
+  if (options.until && !options.since) throw new Error("--until 需要 --since");
+  if (options.since && windowMinutes != null) throw new Error("--since 与 --window-minutes 不能同时使用");
+  const end = options.until ? timestamp(options.until, "--until") : now;
+  const start = options.since ? timestamp(options.since, "--since") : end - (windowMinutes ?? 30) * 60000;
+  const minutes = options.since ? Math.ceil((end-start)/60000) : windowMinutes ?? 30;
+  if (end > now || (options.since && (end <= start || minutes > 1440)))
+    throw new Error("复盘需要开始早于结束、截止不晚于当前且不超过 24 小时");
   if (!Number.isInteger(minutes) || minutes < 1 || minutes > 1440)
     throw new Error("--window-minutes 必须为 1 至 1440");
-  const start = now - minutes * 60000;
+  const fingerprints = new FingerprintReview(options.threshold);
   const [coverageRead, snapshotRead] = await Promise.allSettled([
     client.idleProbeCoverage(minutes, scope),
-    readSnapshotAwaitingBackgroundRefresh({ read: () => client.upstreamSchedulingV2Snapshot(scope) }),
+    options.summary ? null : readSnapshotAwaitingBackgroundRefresh({ read: () => client.upstreamSchedulingV2Snapshot(scope) }),
   ]);
   const coverageError = coverageRead.status === "rejected" ? message(coverageRead.reason) : null;
   const snapshotError = snapshotRead.status === "rejected" ? message(snapshotRead.reason) : null;
   const coverage: Row = coverageRead.status === "fulfilled" ? coverageRead.value : {};
-  const snapshot: Row = snapshotRead.status === "fulfilled" ? snapshotRead.value : {data:{accounts:[]}};
-  if (!snapshotError) requireSuccess(snapshot, "评分快照");
-  const data = snapshot.data as Row;
+  const snapshot: Row = snapshotRead.status === "fulfilled" && snapshotRead.value ? snapshotRead.value : {};
+  if (!options.summary && !snapshotError) requireSuccess(snapshot, "评分快照");
+  const data: Row = snapshot.data ?? {};
   const cache = snapshot.cache as Row | undefined;
   const eligible = new Map((coverageError ? [] : coverageRows(coverage)).map((x) => [accountId(x), x]));
-  const scores = new Map(rows(data?.accounts, "snapshot").map((x) => [accountId(x), x]));
+  const scores = new Map((options.summary || snapshotError ? [] : rows(data.accounts, "snapshot")).map((x) => [accountId(x), x]));
   const cachedPage = data.probeHistory as Row | undefined;
   const historyPart = data.sectionStatus?.["probe-history"];
   const currentPage = cachedPage?.ok === true && cachedPage.pagination?.page === 1
-    && historyPart?.state === "fresh" && Date.parse(historyPart.observedAt) >= now;
+    && historyPart?.state === "fresh" && Date.parse(historyPart.observedAt) >= end;
   let historyError: string | null = null;
   let historySource = currentPage ? "snapshot" : "history";
   const seen = new Set<string>();
+  let latestRound: {operationId:string; startedAt:string; completedAt?:string} | null = null;
   const counts = new Map<number, number>();
   const reasons = new Map<string, number>();
   const modes = new Map<string, number>();
@@ -88,24 +109,31 @@ export async function probeReview(client: Client, scope: string | null, minutes:
       historySource = "partial-snapshot";
       h = cachedPage;
     }
-    requireSuccess(h, "探活历史第 " + page + " 页");
-    const pages = Number((h.pagination as Row)?.totalPages);
-    if (!Number.isSafeInteger(pages) || pages < 1) throw new Error("探活历史分页无效");
+    let history: ReturnType<typeof probeHistoryPage>;
+    try {
+      history = probeHistoryPage(h,page);
+    } catch (error) {
+      if (page === 1) throw error;
+      historyError = message(error);
+      break;
+    }
     let done = false;
-    for (const r of rows(h.records, "history")) {
+    for (const r of history.records as Row[]) {
       const t = Date.parse(r.startedAt);
       if (!Number.isFinite(t)) throw new Error("探活历史开始时间无效");
       if (t < start) {
         done = true;
         break;
       }
-      if (t >= now || r.triggerType !== "automatic") continue;
+      if (t >= end || r.triggerType !== "automatic") continue;
       if (!r.operationId) throw new Error("自动轮次缺少 operationId");
       if (seen.has(r.operationId)) continue;
       seen.add(r.operationId);
+      latestRound ??= {operationId:r.operationId,startedAt:r.startedAt,completedAt:r.completedAt};
       if (r.status === "failed") failedRounds.push(r.operationId);
       statuses.set(r.status, (statuses.get(r.status) ?? 0) + 1);
       const evidence = rows(r.requestEvidence, "requestEvidence");
+      fingerprints.round(r.operationId,evidence);
       if (r.errorSummary || r.attempted > evidence.length || r.status === "failed")
         issues.push({
           operationId: r.operationId,
@@ -124,13 +152,15 @@ export async function probeReview(client: Client, scope: string | null, minutes:
         modes.set(mode, (modes.get(mode) ?? 0) + 1);
       }
     }
-    if (historyError || done || page >= pages) break;
+    if (historyError || done || page >= history.pages) break;
     if (page === 200) throw new Error("历史超过 200 页，请缩短窗口");
   }
   const planRows = new Map<number,Row>();
+  const fingerprint = fingerprints.summary();
+  let penalties: ReturnType<typeof checkPlanPenalties> | undefined;
   let promotion: Row | undefined;
   let planError: string | null = null;
-  if (scope === "codex" && !snapshotError && (expectCandy || (snapshot.features as Row)?.planRead)) {
+  if (scope === "codex" && (expectCandy || (snapshot.features as Row)?.planRead)) {
     try {
       if (!client.upstreamSchedulingV2Plan) throw new Error("提档计划读取入口缺失");
       const plan: Row = await client.upstreamSchedulingV2Plan(scope);
@@ -139,6 +169,7 @@ export async function probeReview(client: Client, scope: string | null, minutes:
       if (plan.profile?.candyMinimumPasses !== undefined || expectCandy
           || plan.changes?.some((r: Row) => r.candyPromotion)) {
         const {changes,pending,required} = candyPlan(plan);
+        penalties = checkPlanPenalties(plan.changes);
         for (const change of changes) planRows.set(change.accountId,change);
         promotion = {generatedAt:plan.generatedAt, required,pendingCount:pending.length,
           pendingTailUpdates:pending.filter(x => x.beforePriority < x.desiredPriority).map(accountId)};
@@ -164,6 +195,7 @@ export async function probeReview(client: Client, scope: string | null, minutes:
       score: x?.score ?? null,
       priority: x?.priority ?? null,
       candy: x?.candy ?? null,
+      fingerprint: x?.fingerprint ?? null,
       ...(change?.candyPromotion ? {candyPromotion:change.candyPromotion, priorityMode:change.priorityMode,
         desiredPriority:change.desiredPriority} : {}),
       attempts: counts.get(id) ?? 0,
@@ -176,13 +208,14 @@ export async function probeReview(client: Client, scope: string | null, minutes:
   return {
     ok:
       !coverageError && !snapshotError && !historyError && !planError && !evidenceGap &&
+      !fingerprint.invalidAccountIds.length && !penalties?.mismatches.length &&
       !cache?.error &&
       cache?.state !== "stale" &&
-      data.complete !== false &&
-      data.status === "ready",
+      (options.summary === true || (data.complete !== false && data.status === "ready")),
     scope,
     start: new Date(start).toISOString(),
-    end: new Date(now).toISOString(),
+    end: new Date(end).toISOString(),
+    ...(scope === "codex" ? {fingerprint,penalties} : {}),
     snapshotAt: data.refreshedAt,
     snapshotError,
     coverageError,
@@ -190,9 +223,9 @@ export async function probeReview(client: Client, scope: string | null, minutes:
     historyError,
     planError,
     ...(promotion ? {promotion} : {}),
-    coverage: {complete:coverage.ok === true && coverage.targetCount > 0, targetCount:coverage.targetCount, coveredCount:coverage.coveredCount,
+    coverage: {windowMinutes:minutes, queriedAt:new Date(now).toISOString(), complete:coverage.ok === true && coverage.targetCount > 0, targetCount:coverage.targetCount, coveredCount:coverage.coveredCount,
       missingAccountIds:coverage.missingAccountIds,actionableMissingAccountIds:coverage.actionableMissingAccountIds},
-    snapshotStatus: data.status,
+    snapshotStatus: options.summary ? "not_requested" : data.status,
     snapshotComplete: data.complete,
     cacheState: cache?.state,
     cacheError: cache?.error,
@@ -201,6 +234,7 @@ export async function probeReview(client: Client, scope: string | null, minutes:
       Object.entries(data.sectionStatus ?? {}).filter(([, section]) => (section as Row)?.error),
     ),
     rounds: seen.size,
+    latestRound,
     statuses: Object.fromEntries(statuses),
     failedRounds,
     issues,
@@ -212,4 +246,18 @@ export async function probeReview(client: Client, scope: string | null, minutes:
     accounts,
     mutation: false,
   };
+}
+
+export async function readProbeReview(client: Client,
+  args: {scope:string|null;windowMinutes:number|null;since:string|null;until:string|null;summary:boolean},
+  policy?: {idleProbeMode?:string;fingerprintThresholdPercent?:number}) {
+  const result = await probeReview(client,args.scope,args.windowMinutes,Date.now(),policy?.idleProbeMode==="codex-candy",{
+    since:args.since,until:args.until,summary:args.summary,
+    threshold:policy?.fingerprintThresholdPercent == null ? undefined : policy.fingerprintThresholdPercent/100,
+  });
+  if (!args.summary) return result;
+  const {accounts, issues, ...summary} = result;
+  return {...summary,issueCount:issues.length,issues:issues.slice(0,3).map(issue => ({
+    ...issue,error:typeof issue.error === "string" ? issue.error.slice(0,200) : issue.error,
+  }))};
 }

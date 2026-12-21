@@ -120,9 +120,18 @@ export function verifyRounds(snapshot: Row, since: number, required: number) {
     || r.failure_reason || r.score_error
     || !Number.isSafeInteger(r.changed_count) || Number(r.changed_count) < 0
     || r.changed_count !== r.verified_count)) errors.push("round-not-verified");
-  const sectionErrors = Object.fromEntries(Object.entries(object(data?.sectionStatus) ?? {})
+  const sections = Object.entries(object(data?.sectionStatus) ?? {});
+  const sectionErrors = Object.fromEntries(sections
     .flatMap(([key, section]) => object(section)?.error ? [[key, object(section)?.error]] : []));
-  return { ok: !errors.length, errors, rounds, sectionErrors, probeHealth: data?.probeHealth,
+  const sectionFailures = Object.fromEntries(sections.flatMap(([key, value]) => {
+    const section = object(value);
+    return section && section.state !== "unsupported" && (section.error ||
+      ["stale","failed","unavailable"].includes(String(section.state)))
+      ? [[key,pick(section,["state","durationMs","observedAt","error"])]] : [];
+  }));
+  if ((Object.keys(sectionFailures).length || (Array.isArray(cache?.failedSections) && cache.failedSections.length))
+      && !errors.includes("snapshot-incomplete-or-stale")) errors.push("snapshot-incomplete-or-stale");
+  return { ok: !errors.length, errors, rounds, sectionErrors, sectionFailures, probeHealth: data?.probeHealth,
     failedSections: cache?.failedSections, error: cache?.error ?? snapshot.error };
 }
 
@@ -147,7 +156,7 @@ export async function verifyScheduling(client: {
     const timer = setInterval(progress, 10000);
     try {
       const snapshot = await client.upstreamSchedulingV2Snapshot(name, true);
-      if (snapshot.ok === false && snapshot.error) throw new Error(String(snapshot.error));
+      if (snapshot.ok === false && snapshot.error && !snapshot.data) throw new Error(String(snapshot.error));
       if (snapshot.scope !== name) throw new Error("快照作用域不匹配");
       results.push({ scope: name, ...verifyRounds(snapshot, Date.parse(since), required), elapsedMs: Date.now()-start });
     } catch (error) {

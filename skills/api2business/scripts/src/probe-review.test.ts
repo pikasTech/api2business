@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { probeReview } from "./probe-review";
+import { probeReview, readProbeReview } from "./probe-review";
 import { operationHelp } from "./operation-help";
 
 const now = Date.parse("2026-01-01T00:30:00Z");
@@ -191,4 +191,71 @@ test("cross-scope and incomplete promotion plans cannot silently become empty pr
     expect(result.planError).toMatch(/作用域|提档/);
     expect(result.observed).toBe(1);
   }
+});
+
+test("review separates unsent, scored and unavailable fingerprints across overlapping pages",async()=>{
+  const client = fixture();
+  const fingerprint = {reason:"scored",bank:"ref",model:"model",confidence:.94,completed:3,
+    cacheMode:"full",stream:true,cachePrefixFingerprint:"same",requests:[
+      {requestId:"a",cacheHit:true,cacheReadTokens:21},{requestId:"b",cacheHit:false},{requestId:"c"}]};
+  const x = {...round.requestEvidence[0],model:"model",cachePrefixFingerprint:"same",fingerprint};
+  const records = [{...round,attempted:3,requestEvidence:[x,
+    {...x,accountId:2,fingerprint:{...fingerprint,reason:"skipped_candy_http_403",confidence:null,completed:0,requests:[]}},
+    {...x,accountId:4,fingerprint:{...fingerprint,reason:"stream_timeout",confidence:null,completed:0,requests:[{}]}}]}];
+  const result = await probeReview({...client,idleProbeHistory:async()=>({ok:true,pagination:{totalPages:2},records})},
+    "codex",30,now,false,{threshold:.95});
+  expect(result).toMatchObject({ok:true,rounds:1,fingerprint:{groups:3,attempted:2,attemptedAccounts:2,scored:1,
+    scoredAccounts:1,low:1,unsent:1,requests:4,cache:{hit:1,miss:1,unknown:2,readTokens:21},
+    reasons:{scored:1,skipped_candy_http_403:1,stream_timeout:1}}});
+
+});
+
+test("a failed second page keeps successful evidence and reports the API cause",async()=>{
+  const client = fixture();
+  const result = await probeReview({...client,idleProbeHistory:async n=>n===1?client.idleProbeHistory(n):
+    {ok:false,error:"source unavailable"}},"codex",30,now);
+  expect(result).toMatchObject({ok:false,rounds:1,missing:[],historyError:"探活历史第 2 页读取失败：source unavailable"});
+});
+
+test("fixed window summary reads no snapshot and checks the two live deductions once",async()=>{
+  let snapshots=0,plans=0;
+  const client = {...fixture(),upstreamSchedulingV2Snapshot:async()=>{snapshots++; throw Error("unexpected");},
+    upstreamSchedulingV2Plan:async()=>{
+      plans++;
+      return {ok:true,scope:"codex",profile:{candyMinimumPasses:3,candyPendingCount:0},changes:[
+        {accountId:1,priorityMode:"stable-rank",beforePriority:1,desiredPriority:1,candyPromotion:{passed:3,required:3},
+          baseCombinedScore:90,combinedScore:50,candy:{penalty:20},fingerprint:{penalty:20}},
+        {accountId:2,priorityMode:"fixed",beforePriority:2,desiredPriority:2},
+      ]};
+    }};
+  const args = {scope:"codex",windowMinutes:null,summary:true,
+    since:"2026-01-01T08:00:00+08:00",until:"2026-01-01T00:30:00Z"};
+  const policy = {idleProbeMode:"codex-candy",fingerprintThresholdPercent:95};
+  const result = await readProbeReview(client,args,policy);
+  expect(result).toMatchObject({ok:true,rounds:2,start:"2026-01-01T00:00:00.000Z",end:"2026-01-01T00:30:00.000Z",
+    snapshotStatus:"not_requested",penalties:{checked:1,mismatches:[]},fingerprint:{withoutFingerprint:2,groups:0}});
+  expect(result).not.toHaveProperty("accounts");
+  expect([snapshots,plans]).toEqual([0,1]);
+  const broken = await readProbeReview({...client,upstreamSchedulingV2Plan:async()=>{
+    const plan=await client.upstreamSchedulingV2Plan();
+    plan.changes[0]!.combinedScore=70;
+    return plan;
+  }},args,policy);
+  expect(broken).toMatchObject({ok:false,penalties:{checked:1,mismatches:[1]}});
+  for (const invalid of [{since:null},{windowMinutes:2},{since:"2026-01-01T00:00:00"},
+    {since:"2026-01-02T00:00:00Z"},{since:"2025-12-30T00:00:00Z"}])
+    await expect(readProbeReview(client,{...args,...invalid},policy)).rejects.toThrow();
+  expect(plans).toBe(2);
+});
+
+test("malformed scored or non-streaming evidence fails visibly without hiding HTTP failures",async()=>{
+  const fp = {reason:"scored",completed:3,bank:"ref",confidence:.98,model:"test",
+    stream:true,cacheMode:"full",cachePrefixFingerprint:"prefix",requests:[{requestId:"a"},{requestId:"a"},{requestId:"b"}]};
+  const x = {...round.requestEvidence[0],model:"test",cachePrefixFingerprint:"prefix",fingerprint:fp};
+  const records = [{...round,attempted:2,requestEvidence:[x,{...x,accountId:2,
+    fingerprint:{...fp,stream:false,reason:"http_503",requests:[{}]}}]}];
+  const result = await probeReview({...fixture(),idleProbeHistory:async()=>({ok:true,pagination:{totalPages:1},records})},
+    "codex",30,now);
+  expect(result).toMatchObject({ok:false,fingerprint:{scored:0,low:null,invalidAccountIds:[1,2],
+    reasons:{scored:1,http_503:1},roundsWithoutScores:1}});
 });
