@@ -828,7 +828,7 @@ export class ProbeIsolationService {
     const url = `${this.config.sub2api.idleProbe.isolation.gatewayBaseUrl}${chat ? '/chat/completions' : '/responses'}`;
     const send = (body: Row) => fetch(url, {
       method: 'POST', redirect: 'error', signal,
-      headers: { accept: chat || body.stream === false ? 'application/json' : 'text/event-stream', 'content-type': 'application/json', authorization: `Bearer ${stored.apiKey}` }, body: JSON.stringify(body),
+      headers: { accept: chat ? 'application/json' : 'text/event-stream', 'content-type': 'application/json', authorization: `Bearer ${stored.apiKey}` }, body: JSON.stringify(body),
     });
     const result = await runAutomaticToolProbe(accountId, binding.groupId, model, mode, transport, send);
     if (!fingerprintParallelism || mode !== "codex-candy") return result;

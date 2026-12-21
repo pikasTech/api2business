@@ -1,6 +1,6 @@
 import { generateChallenges, loadDetector, type Analysis, type Output } from "lmfpd-sdk";
 import { fileURLToPath } from "node:url";
-import { readProbeBody, ToolProbeError } from "./probe-tool-stream";
+import { readToolTurn, ToolProbeError } from "./probe-tool-stream";
 
 type Send = (body: Record<string, unknown>) => Promise<Response>;
 type Hop = { requestId: string | null; clientRequestId: string | null; httpStatus: number };
@@ -14,13 +14,11 @@ async function analyze(samples: Output[]) {
   return { bank: bank.builtAt, analysis: bank.analyze(samples, { strict: true }) };
 }
 
-function answer(payload: Record<string, unknown>) {
-  if (payload.status !== "completed") throw new ToolProbeError("incomplete");
-  const text = typeof payload.output_text === "string" ? payload.output_text
-    : Array.isArray(payload.output) ? payload.output.flatMap(item =>
-      item?.type === "message" && Array.isArray(item.content) ? item.content : [])
-      .filter(part => part?.type === "output_text" && typeof part.text === "string")
-      .map(part => part.text).join("") : "";
+async function answer(response: Response) {
+  const output = await readToolTurn(response);
+  const text = output.flatMap(item => item.type === "message" && Array.isArray(item.content) ? item.content : [])
+    .filter(part => part?.type === "output_text" && typeof part.text === "string")
+    .map(part => part.text).join("");
   if (!text.trim()) throw new ToolProbeError("missing_text");
   return text;
 }
@@ -43,17 +41,16 @@ export async function runFingerprint(model: string, send: Send, parallelism: 1 |
     for (let i = 0; i < challenges.length; i += parallelism) {
       // Drain all launched requests, including late failures, before persisting their IDs.
       const batch = await Promise.allSettled(challenges.slice(i,i+parallelism).map(async ({prompt,expected_count}) => {
-        const response = await send({model,input:prompt,stream:false,store:false,max_output_tokens:4096});
+        const response = await send({model,input:[{role:"user",content:prompt}],stream:true,store:false});
         requests.push({requestId:response.headers.get("x-request-id"),
           clientRequestId:response.headers.get("x-client-request-id"),httpStatus:response.status});
-        const body = await readProbeBody(response);
-        return {text:answer(JSON.parse(body)),expected_count};
+        return {text:await answer(response),expected_count};
       }));
       for (const item of batch) if (item.status === "fulfilled") samples.push(item.value);
       const failed = batch.find(item => item.status === "rejected");
       if (failed) {
         const error = failed.reason;
-        return finish(error instanceof ToolProbeError ? error.message : error instanceof SyntaxError ? "invalid_json"
+        return finish(error instanceof ToolProbeError ? error.message
           : error instanceof Error && /Timeout|Abort/u.test(error.name) ? "timeout" : "transport");
       }
     }

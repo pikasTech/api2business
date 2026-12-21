@@ -9,11 +9,19 @@ const model = "gpt-6.3-astra";
 const analysis = {decision:"scored", used_outputs:3, prediction:"other", probability_status:"reference_calibrated",
   results:[{model:"other", probability:0.99}, {model, probability:0.01}]} as Analysis;
 
+function reply(text: string) {
+  const event = {type:"response.completed",response:{status:"completed",output:[
+    {type:"message",content:[{type:"output_text",text}]}
+  ]}};
+  return new Response("data: "+JSON.stringify(event)+"\n\n",{headers:{"x-request-id":crypto.randomUUID()}});
+}
+
 test("only the target probability from a complete calibrated batch counts", async () => {
   const output = "private sample";
-  const result = await runFingerprint(model, async () => Response.json(
-    {status:"completed", output:[{type:"message",content:[{type:"output_text",text:output}]}]},
-    {headers:{"x-request-id":crypto.randomUUID()}}), 3, async samples => {
+  const result = await runFingerprint(model, async body => {
+    expect(body).toMatchObject({stream:true,store:false,input:[{role:"user",content:expect.any(String)}]});
+    return reply(output);
+  }, 3, async samples => {
       expect(samples.map(s=>s.text)).toEqual([output,output,output]);
       return {bank:"v1",analysis};
     });
@@ -23,7 +31,7 @@ test("only the target probability from a complete calibrated batch counts", asyn
   expect(targetConfidence({...analysis,decision:"partial"}, model)).toBeNull();
   expect(targetConfidence({...analysis,used_outputs:2}, model)).toBeNull();
   for (const [response,reason] of [[new Response("",{status:503}),"http_503"],
-    [Response.json({status:"incomplete"}),"incomplete"],[new Response("invalid"),"invalid_json"]] as const) {
+    [new Response('data: {"type":"response.incomplete"}\n\n'),"stream_incomplete"],[new Response("invalid"),"missing_terminal"]] as const) {
     const failed = await runFingerprint(model,async () => response);
     expect(failed).toMatchObject({reason,confidence:null,completed:0});
     expect(failed.requests).toHaveLength(1);
@@ -60,7 +68,7 @@ test("parallel transport records all launched requests, even when one fails earl
     const order = ++active;
     if (order === 1) return new Response("",{status:503});
     await Bun.sleep(10);
-    return Response.json({status:"completed",output_text:"reply"});
+    return reply("reply");
   },3);
   expect(result).toMatchObject({confidence:null,reason:"http_503",completed:2,parallelism:3});
   expect(result.requests).toHaveLength(3);
