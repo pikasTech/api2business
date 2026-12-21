@@ -44,13 +44,26 @@ export async function readProbeBody(response: Response): Promise<string> {
   return body;
 }
 
-async function* eventBlocks(response: Response, maxBytes?: number) {
-  let pending = "";
+async function* eventData(response: Response, maxBytes?: number) {
+  // Scan each chunk once. A large event can span thousands of network reads.
+  const fragments: string[] = [];
+  const lines: string[] = [];
   try {
     for await (const chunk of readChunks(response, maxBytes)) {
-      const blocks = (pending + chunk).split(/\r?\n\r?\n/u);
-      pending = blocks.pop()!;
-      yield* blocks;
+      let start = 0;
+      for (let end = chunk.indexOf("\n"); end !== -1; end = chunk.indexOf("\n",start)) {
+        const part = chunk.slice(start,end);
+        start = end+1;
+        const line = fragments.length ? fragments.join("") + part : part;
+        fragments.length = 0;
+        if (!line || line === "\r") {
+          if (lines.length) yield lines.join("\n");
+          lines.length = 0;
+        } else if (line.startsWith("data:")) {
+          lines.push(line.slice(5).trimStart().replace(/\r$/u,""));
+        }
+      }
+      if (start < chunk.length) fragments.push(chunk.slice(start));
     }
   } catch (error) {
     if (error instanceof ToolProbeError) throw error;
@@ -62,9 +75,7 @@ async function* eventBlocks(response: Response, maxBytes?: number) {
 export async function readToolTurn(response: Response, onUsage?: (usage: unknown) => void, maxBytes?: number): Promise<Item[]> {
   const items: Item[] = [];
   let terminal: Item[] | undefined;
-  for await (const block of eventBlocks(response, maxBytes)) {
-    const data = block.split(/\r?\n/u).filter((line) => line.startsWith("data:"))
-      .map((line) => line.slice(5).trimStart()).join("\n");
+  for await (const data of eventData(response, maxBytes)) {
     if (!data) continue;
     if (data === "[DONE]") break;
     let event;
