@@ -13,7 +13,7 @@ function template(name: string): string {
   return readFileSync(new URL(`../skills/api2business/references/tool-probe-${name}.md`, import.meta.url), "utf8").trim();
 }
 
-export async function runToolProbe(model: string, mode: ToolProbeMode, send: Send) {
+function prepareToolProbe(model: string, mode: ToolProbeMode) {
   const candy = mode === "codex-candy";
   const custom = candy || mode === "codex-custom";
   const description = template("description");
@@ -37,6 +37,17 @@ export async function runToolProbe(model: string, mode: ToolProbeMode, send: Sen
   }
   const { input, cachePrefixFingerprint } = buildToolProbeInput(prompt, values, { tools: base.tools }, fixedItems);
   base.prompt_cache_key = cachePrefixFingerprint;
+  return {base, input, cachePrefixFingerprint, expected, custom, candy, challenge};
+}
+
+export function candyCachePrefix(model: string) {
+  const {base, input, cachePrefixFingerprint} = prepareToolProbe(model, "codex-candy");
+  // Share the tool declaration and history, excluding both the candy question and its nonce.
+  return {base, prefix: input.slice(0, -2), cachePrefixFingerprint};
+}
+
+export async function runToolProbe(model: string, mode: ToolProbeMode, send: Send) {
+  const {base, input, cachePrefixFingerprint, expected, custom, candy, challenge} = prepareToolProbe(model, mode);
   const requestIds: (string | null)[] = [];
   const clientRequestIds: (string | null)[] = [];
   let cache = probeCacheUsage(null);

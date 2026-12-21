@@ -1,12 +1,10 @@
 import { generateChallenges, loadDetector, type Analysis, type Output } from "lmfpd-sdk";
 import { fileURLToPath } from "node:url";
-import { PROBE_CACHE_HISTORY } from "./probe-math";
-import { createHash } from "node:crypto";
+import { candyCachePrefix } from "./probe-tool";
 import { probeCacheUsage } from "./probe-cache-usage";
 import { readToolTurn, ToolProbeError } from "./probe-tool-stream";
 
 type Send = (body: Record<string, unknown>) => Promise<Response>;
-const cachePrefixFingerprint = createHash("sha256").update(JSON.stringify(PROBE_CACHE_HISTORY)).digest("hex");
 type Hop = ReturnType<typeof probeCacheUsage> & { requestId: string | null; clientRequestId: string | null; httpStatus: number };
 let detector: ReturnType<typeof loadDetector> | undefined;
 
@@ -36,6 +34,7 @@ export function targetConfidence(analysis: Analysis, model: string) {
 
 export async function runFingerprint(model: string, send: Send, parallelism: 1 | 2 = 1, score = analyze) {
   const started = Date.now();
+  const {base, prefix, cachePrefixFingerprint} = candyCachePrefix(model);
   const requests: Hop[] = [];
   const samples: Output[] = [];
   const finish = (reason: string, confidence: number | null = null, bank?: string, prediction?: string) =>
@@ -47,8 +46,8 @@ export async function runFingerprint(model: string, send: Send, parallelism: 1 |
       const width = i === 0 ? 1 : parallelism;
       // Drain all launched requests, including late failures, before persisting their IDs.
       const batch = await Promise.allSettled(challenges.slice(i,i+width).map(async ({prompt,expected_count}) => {
-        const response = await send({model, stream:true, store:false, prompt_cache_key:cachePrefixFingerprint,
-          input:[...PROBE_CACHE_HISTORY, {role:"user",content:prompt}]});
+        const response = await send({...base, stream:true,
+          input:[...prefix, {role:"user",content:prompt}]});
         const request = {requestId:response.headers.get("x-request-id"), ...probeCacheUsage(null),
           clientRequestId:response.headers.get("x-client-request-id"),httpStatus:response.status};
         requests.push(request);

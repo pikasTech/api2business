@@ -3,7 +3,7 @@ import type { Analysis } from "lmfpd-sdk";
 import { runFingerprint, targetConfidence } from "./probe-fingerprint";
 import { fingerprintScores } from "./probe-outcomes";
 import { probeLogFacts, scoreRecentDatabaseRow } from "./account-score-database";
-import { PROBE_CACHE_HISTORY } from "./probe-math";
+import { runToolProbe } from "./probe-tool";
 import { loadConfig } from "./config";
 
 const model = "gpt-6.3-astra";
@@ -19,14 +19,27 @@ function reply(text: string, cached?: number) {
 
 test("only the target probability from a complete calibrated batch counts", async () => {
   const output = "private sample";
+  let prefix: unknown[] = [];
+  const candy = await runToolProbe(model,"codex-candy",async body=>{
+    prefix = (body.input as unknown[]).slice(0,-2);
+    return reply("no call");
+  });
+  expect(prefix.length).toBeGreaterThan(90);
+  const bodies: Record<string,unknown>[] = [];
   const result = await runFingerprint(model, async body => {
-    expect(body).toMatchObject({stream:true,store:false,prompt_cache_key:expect.stringMatching(/^[0-9a-f]{64}$/)});
-    expect(body.input).toEqual([...PROBE_CACHE_HISTORY,{role:"user",content:expect.any(String)}]);
+    bodies.push(body);
     return reply(output,1024);
   }, 2, async samples => {
       expect(samples.map(s=>s.text)).toEqual([output,output,output]);
       return {bank:"v1",analysis};
     });
+  expect(bodies).toHaveLength(3);
+  for (const body of bodies) {
+    expect(body).toMatchObject({stream:true,store:false});
+    expect(body.prompt_cache_key).toMatch(/^[0-9a-f]{64}$/);
+    expect(body.prompt_cache_key).toBe(candy.cachePrefixFingerprint);
+    expect(body.input).toEqual([...prefix,{role:"user",content:expect.any(String)}]);
+  }
   expect(result).toMatchObject({reason:"scored",confidence:0.01,prediction:"other",completed:3});
   expect(result.requests.every(r => r.cacheHit && r.cacheReadTokens === 1024)).toBeTrue();
   expect(JSON.stringify(result)).not.toContain(output);
