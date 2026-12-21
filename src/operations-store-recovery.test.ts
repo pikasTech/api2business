@@ -412,3 +412,25 @@ test.skipIf(!process.env.TEST_OPERATIONS_POOL)("main pool keeps both query slots
     expect(store.connectionStatus().connectionRecycles).toBe(0);
   } finally { await store.close(); }
 }, 10000);
+
+test("slow ordinary reads sample server waits without requiring a health request or recycling the pool", async()=>{
+  let samples = 0;
+  let release!: (rows: unknown[])=>void;
+  const blocked = new Promise<unknown[]>(resolve=>{release=resolve;});
+  const store = new OperationsStore("postgres://fixture", (_url,_max,_prepare,role)=>sqlClient(async sql=>{
+    if (role==="observations" && sql.includes("pg_stat_activity")) {
+      samples++;
+      release([]);
+      return [{sessions:2,idle:0,idleTransaction:0,executing:0,waitingLock:2,waitingIo:0,
+        writingClient:0,readingClient:0,otherActive:0,oldestActiveMs:90}];
+    }
+    return blocked;
+  }),false,250);
+  try {
+    await store.latestPoolQualityAt("codex");
+    await Bun.sleep(0);
+    expect(samples).toBe(1);
+    expect(store.connectionStatus()).toMatchObject({connectionRecycles:0,readTimeouts:0,
+      lastPressure:{ok:true,counts:{waitingLock:2}}});
+  } finally {release([]); await store.close();}
+});

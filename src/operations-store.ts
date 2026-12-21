@@ -467,6 +467,7 @@ export class OperationsStore {
     return await this.withConnectionRecovery(async () => {
       const startedAt = performance.now();
       const finish = this.pools.reads[role].begin();
+      const watch = timeoutMs === this.readTimeoutMs ? this.pressure.watch(this.pools,role,timeoutMs) : undefined;
       let ok = false;
       try {
         const result = await this.readDeadline(query(), timeoutMs, role);
@@ -480,6 +481,7 @@ export class OperationsStore {
           errorType: error instanceof Error ? error.name : "unknown", valuesPrinted: false }));
         throw error;
       } finally {
+        clearTimeout(watch);
         finish(ok);
         const elapsed = performance.now() - startedAt;
         recordPhase("ops_max", elapsed);
