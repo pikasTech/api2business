@@ -11,7 +11,9 @@ function cancelProbeStream(stream: ReadableStream | ReadableStreamDefaultReader,
   });
 }
 
-async function* readChunks(response: Response, maxBytes = 1024 * 1024) {
+// Consume synchronously between network reads. Avoid an async generator and
+// extra promise chain for every fragment and every event.
+async function readChunks(response: Response, consume: (chunk: string) => boolean, maxBytes = 1024 * 1024) {
   if (!response.ok) {
     if (response.body) cancelProbeStream(response.body, response.status);
     throw new ToolProbeError(`http_${response.status}`);
@@ -23,33 +25,33 @@ async function* readChunks(response: Response, maxBytes = 1024 * 1024) {
   let bytes = 0;
   try {
     while (true) {
-      const chunk = await reader.read();
-      if (chunk.done) break;
-      bytes += chunk.value.byteLength;
-      if (bytes > maxBytes) {
-        throw new ToolProbeError("response_too_large");
+      const batch = await reader.readMany();
+      if (batch.done) break;
+      for (const chunk of batch.value) {
+        bytes += chunk.byteLength;
+        if (bytes > maxBytes) throw new ToolProbeError("response_too_large");
+        if (consume(decoder.decode(chunk, { stream: true }))) return;
       }
-      yield decoder.decode(chunk.value, { stream: true });
     }
   } finally {
     cancelProbeStream(reader, response.status);
     reader.releaseLock();
   }
-  yield decoder.decode();
+  consume(decoder.decode());
 }
 
 export async function readProbeBody(response: Response): Promise<string> {
   let body = "";
-  for await (const chunk of readChunks(response)) body += chunk;
+  await readChunks(response, chunk => { body += chunk; return false; });
   return body;
 }
 
-async function* eventData(response: Response, maxBytes?: number) {
+async function eventData(response: Response, accept: (data: string) => boolean, maxBytes?: number) {
   // Scan each chunk once. A large event can span thousands of network reads.
   const fragments: string[] = [];
   const lines: string[] = [];
   try {
-    for await (const chunk of readChunks(response, maxBytes)) {
+    await readChunks(response, chunk => {
       let start = 0;
       for (let end = chunk.indexOf("\n"); end !== -1; end = chunk.indexOf("\n",start)) {
         const part = chunk.slice(start,end);
@@ -57,14 +59,15 @@ async function* eventData(response: Response, maxBytes?: number) {
         const line = fragments.length ? fragments.join("") + part : part;
         fragments.length = 0;
         if (!line || line === "\r") {
-          if (lines.length) yield lines.join("\n");
+          if (lines.length && accept(lines.length === 1 ? lines[0]! : lines.join("\n"))) return true;
           lines.length = 0;
         } else if (line.startsWith("data:")) {
           lines.push(line.slice(5).trimStart().replace(/\r$/u,""));
         }
       }
       if (start < chunk.length) fragments.push(chunk.slice(start));
-    }
+      return false;
+    }, maxBytes);
   } catch (error) {
     if (error instanceof ToolProbeError) throw error;
     throw new ToolProbeError(error instanceof Error && /Timeout|Abort/u.test(error.name)
@@ -75,9 +78,10 @@ async function* eventData(response: Response, maxBytes?: number) {
 export async function readToolTurn(response: Response, onUsage?: (usage: unknown) => void, maxBytes?: number): Promise<Item[]> {
   const items: Item[] = [];
   let terminal: Item[] | undefined;
-  for await (const data of eventData(response, maxBytes)) {
-    if (!data) continue;
-    if (data === "[DONE]") break;
+  let usage: unknown;
+  await eventData(response, data => {
+    if (!data) return false;
+    if (data === "[DONE]") return true;
     let event;
     try { event = JSON.parse(data); } catch { throw new ToolProbeError("invalid_stream"); }
     if (!event || typeof event.type !== "string") throw new ToolProbeError("invalid_stream");
@@ -91,11 +95,13 @@ export async function readToolTurn(response: Response, onUsage?: (usage: unknown
     if (event.type === "response.completed") {
       if (event.response?.status !== "completed" || !Array.isArray(event.response.output)) throw new ToolProbeError("invalid_terminal");
       terminal = event.response.output;
-      onUsage?.(event.response.usage);
-      break;
+      usage = event.response.usage;
+      return true;
     }
-  }
+    return false;
+  }, maxBytes);
   if (!terminal) throw new ToolProbeError("missing_terminal");
+  onUsage?.(usage);
   const output = terminal.length ? terminal : items;
   if ([...output, ...items].some((item) => !item || typeof item.type !== "string")) throw new ToolProbeError("invalid_item");
   const wireCalls = items.filter((item) => item.type !== "reasoning" && item.type !== "message");
