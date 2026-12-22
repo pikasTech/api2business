@@ -22,6 +22,20 @@ test("Codex retries subscription sharing input restrictions only on HTTP 400", (
   expect(match(400, "input must be a list")).toBeUndefined();
 });
 
+test("Codex retries Subscription Sharing usage limits only on exact HTTP 400 phrase", () => {
+  const { failoverRulesByPlatform } = loadConfig(join(configDir, "api2business.example.yaml")).operations.upstreamManagement;
+  const message = "The ChatGPT user has reached their Subscription Sharing usage limit. Ask the user to try again after their usage limit resets or use an API key instead.";
+  const match = (status: number, text: string) => {
+    const body = JSON.stringify({ error: { type: "invalid_request_error", message: text } }).toLowerCase();
+    return failoverRulesByPlatform.openai.find(rule =>
+      rule.error_code === status && rule.keywords.some(keyword => body.includes(keyword.toLowerCase())));
+  };
+  expect(match(400, message)?.duration_minutes).toBe(3);
+  expect(match(422, message)).toBeUndefined();
+  expect(match(400, "User subscription sharing is disabled")).toBeUndefined();
+  expect(match(400, "The ChatGPT user has reached their general usage limit")).toBeUndefined();
+});
+
 test('automatic tool selectors are scoped and math remains the default', () => {
   const config = loadExampleWithMutation(raw => { raw.operations.upstreamSchedulingV2.scopes.codex!.idleProbeMode = 'codex-candy'; });
   expect(config.operations.upstreamSchedulingV2!.scopes.codex!.idleProbeMode).toBe('codex-candy');
