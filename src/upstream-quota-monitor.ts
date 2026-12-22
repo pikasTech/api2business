@@ -66,9 +66,23 @@ export function carryForwardFailedQuotaBalances(
   });
 }
 
+// A sampling round repeats the same timestamp for every wallet.
+function quotaTime() {
+  const values = new Map<string, number>();
+  return (row: UpstreamQuotaSample) => {
+    let ms = values.get(row.sampledAt);
+    if (ms === undefined) {
+      ms = Date.parse(row.sampledAt);
+      values.set(row.sampledAt, ms);
+    }
+    return ms;
+  };
+}
+
 export function carryForwardQuotaHistory(samples: UpstreamQuotaSample[]): UpstreamQuotaSample[] {
   const balances = new Map<string, UpstreamQuotaSample>();
-  return [...samples].sort((a, b) => Date.parse(a.sampledAt) - Date.parse(b.sampledAt)).map((sample) => {
+  const at = quotaTime();
+  return [...samples].sort((a, b) => at(a) - at(b)).map((sample) => {
     if (sample.probeOk && sample.remainingUsd !== null && sample.remainingCny !== null) {
       balances.set(sample.walletKey, sample);
       return sample;
@@ -143,8 +157,9 @@ function walletCostObservations(samples: UpstreamQuotaSample[]): WalletCostObser
     byWallet.set(sample.walletKey, rows);
   }
   const observations: WalletCostObservation[] = [];
+  const at = quotaTime();
   for (const [walletKey, rows] of byWallet) {
-    rows.sort((left, right) => Date.parse(left.sampledAt) - Date.parse(right.sampledAt));
+    rows.sort((left, right) => at(left) - at(right));
     let anchor = rows[0];
     for (const current of rows.slice(1)) {
       if (!anchor) {
@@ -165,7 +180,7 @@ function walletCostObservations(samples: UpstreamQuotaSample[]): WalletCostObser
       if (apiAmountUsd > 0) {
         observations.push({
           walletKey,
-          endedAt: Date.parse(current.sampledAt),
+          endedAt: at(current),
           consumedCny,
           apiAmountUsd,
         });
@@ -384,7 +399,7 @@ export function summarizeQuotaSamples(samples: UpstreamQuotaSample[], windowHour
 function summarizePreparedQuotaSamples(samples: UpstreamQuotaSample[], windowHours: number,
   prepared?: { output: ApiOutputObservation[]; cost: WalletCostObservation[]; end: number;
     hasInputs: boolean; at: (row: UpstreamQuotaSample) => number; sorted: boolean }) {
-  const at = prepared?.at ?? ((row: UpstreamQuotaSample) => Date.parse(row.sampledAt));
+  const at = prepared?.at ?? quotaTime();
   const latestAt = prepared?.end ?? samples.reduce((latest, row) => Math.max(latest, at(row)), 0);
   if (!latestAt) return {
     sampledAt: null, totalRemainingCny: null, schedulableRemainingCny: null,
@@ -457,14 +472,19 @@ function summarizePreparedQuotaSamples(samples: UpstreamQuotaSample[], windowHou
     // interval into an abnormally large first point.
     burnWindowHours = outputObservations.length > 0 ? windowHours : 0;
   }
-  const costObservations = (prepared?.cost ?? walletCostObservations(samples))
-    .filter((observation) => observation.endedAt >= cutoffAt && observation.endedAt <= latestAt);
-  const currentCostObservations = costObservations.filter((observation) => observation.endedAt === latestAt);
-  const costConsumedCny = costObservations.reduce((sum, observation) => sum + observation.consumedCny, 0);
-  const costApiAmountUsd = costObservations.reduce((sum, observation) => sum + observation.apiAmountUsd, 0);
-  const sampleCostConsumedCny = currentCostObservations.reduce((sum, observation) => sum + observation.consumedCny, 0);
-  const sampleCostApiAmountUsd = currentCostObservations.reduce((sum, observation) => sum + observation.apiAmountUsd, 0);
-  const costCoverageWallets = new Set(costObservations.map((observation) => observation.walletKey)).size;
+  let costConsumedCny = 0, costApiAmountUsd = 0, sampleCostConsumedCny = 0, sampleCostApiAmountUsd = 0;
+  const covered = new Set<string>();
+  for (const observation of prepared?.cost ?? walletCostObservations(samples)) {
+    if (!(observation.endedAt >= cutoffAt && observation.endedAt <= latestAt)) continue;
+    costConsumedCny += observation.consumedCny;
+    costApiAmountUsd += observation.apiAmountUsd;
+    if (observation.endedAt === latestAt) {
+      sampleCostConsumedCny += observation.consumedCny;
+      sampleCostApiAmountUsd += observation.apiAmountUsd;
+    }
+    covered.add(observation.walletKey);
+  }
+  const costCoverageWallets = covered.size;
   const latestWalletOutputMissing = latestRows.filter((row) => !row.accountCostInputs?.length).length;
   const warnings = [
     latestRows.length > known.length ? `${latestRows.length - known.length} 个 wallet 余额未知` : null,

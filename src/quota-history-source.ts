@@ -29,8 +29,29 @@ export class QuotaHistorySource {
     const rows = await this.store.getUpstreamQuotaSamples(displayHours + calculationWindowHours) as Array<Record<string, unknown>>;
     const historyQueryMs = performance.now() - historyStarted;
     const projectionStarted = performance.now();
+    // One load can contain hundreds of rows for the same sampling round.
+    // Reuse only parsing results, never a balance or an account projection.
+    const rounds = new Map<number | string, string>();
+    const wallets = new Map<unknown, string>();
+    const timestamp = (raw: unknown) => {
+      const key = raw instanceof Date ? raw.getTime() : String(raw);
+      let value = rounds.get(key);
+      if (value === undefined) {
+        value = new Date(String(raw)).toISOString();
+        rounds.set(key, value);
+      }
+      return value;
+    };
+    const walletFor = (key: unknown) => {
+      let value = wallets.get(key);
+      if (value === undefined) {
+        value = normalizeUpstreamWallet(key);
+        wallets.set(key, value);
+      }
+      return value;
+    };
     let samples: import("./upstream-quota-monitor").UpstreamQuotaSample[] = rows.map((row) => ({
-      sampledAt: new Date(String(row.sampled_at)).toISOString(), walletKey: normalizeUpstreamWallet(row.wallet_key), accountId: Number(row.account_id),
+      sampledAt: timestamp(row.sampled_at), walletKey: walletFor(row.wallet_key), accountId: Number(row.account_id),
       schedulable: row.schedulable === true, status: String(row.status), provider: String(row.provider),
       probeOk: row.probe_ok === true, remainingUsd: row.remaining_usd == null ? null : Number(row.remaining_usd),
       cnyPerUsd: Number(row.cny_per_usd), remainingCny: row.remaining_cny == null ? null : Number(row.remaining_cny),

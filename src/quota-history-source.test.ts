@@ -62,3 +62,35 @@ test("invalidation and failed quota reads both allow a fresh attempt", async () 
   await Promise.all([first,next]);
   expect(counters.reads).toBe(3);
 });
+
+test("repeated round timestamps keep wallet balances, exclusions and account costs independent", async () => {
+  const config = loadConfig("config/api2business.example.yaml");
+  const base = Math.floor(Date.now() / 1000) * 1000 - 7200000;
+  // Include the hour boundary, a failed balance and a refund. Storage may
+  // return Date or ISO string values, with rows in either order.
+  const rows = [0, 1, 2].flatMap(round => [1, 2, 3].map(id => {
+    const date = new Date(base + round * 1800000);
+    const amount = id === 1 ? 10 - round : id === 2 ? -3 + round : 5000;
+    const failed = id === 1 && round === 1;
+    return {
+      sampled_at: id === 2 ? date.toISOString() : date,
+      wallet_key: "https://w" + id + ".example" + (round === 1 ? "" : "/v1"),
+      account_id: id, schedulable: id === 1, probe_ok: !failed,
+      remaining_usd: failed ? null : amount, remaining_cny: failed ? null : amount,
+      cny_per_usd: 1, api_amount_usd_total: 3 * (round + 1),
+      account_cost_inputs: [{ accountId: id, apiAmountUsdTotal: id * (round + 1), costRateCnyPerApiUsd: 0.1 * id }],
+    };
+  })).reverse();
+  const store = { getUpstreamQuotaSamples: async () => rows } as unknown as OperationsStore;
+  const reads = { query: async () => ({ rows: [] }) } as unknown as Sub2ApiReadClient;
+  const source = new QuotaHistorySource(config, store, reads);
+  const summary = await source.summary(["https://w3.example"]);
+  expect(summary.history.map(point => point.totalRemainingCny)).toEqual([7, 8, 7]);
+  expect(summary.schedulableRemainingCny).toBe(8);
+  expect(summary.knownWallets).toBe(2);
+  expect(summary.costCoverageWallets).toBe(2);
+  expect(summary.costConsumedCny).toBeCloseTo(1);
+  expect(summary.costApiAmountUsd).toBe(6);
+  expect(summary.history.at(-1)?.sampleRealtimeCostCnyPerApiUsd).toBeCloseTo(0.5 / 3);
+  expect(rows[5]?.remaining_cny).toBeNull();
+});
