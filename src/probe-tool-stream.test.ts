@@ -80,3 +80,43 @@ test("plain probe bodies drain all buffered fragments and flush the UTF-8 decode
   await expect(readProbeBody(new Response(null))).rejects.toThrow("missing_response_body");
   await expect(readProbeBody(new Response("private", {status:503}))).rejects.toThrow("http_503");
 });
+
+test("failed probes cancel through a reader without pulling the error body or waiting for EOF", async () => {
+  for (const read of [readProbeBody, readToolTurn]) {
+    let pulls = 0, cancels = 0, readers = 0;
+    const body = new ReadableStream<Uint8Array>({
+      pull() { pulls++; },
+      cancel() { cancels++; return new Promise<void>(() => {}); },
+    }, { highWaterMark: 0 });
+    const response = new Response(body, { status: 502 });
+    const stream = response.body!;
+    const original = stream.getReader.bind(stream);
+    Object.defineProperty(stream, "getReader", { value() { readers++; return original(); } });
+    await expect(read(response)).rejects.toThrow("http_502");
+    expect(readers).toBe(1);
+    expect(pulls).toBe(0);
+    expect(cancels).toBe(1);
+    expect(stream.locked).toBe(false);
+  }
+  await expect(readProbeBody(new Response(null, { status: 503 }))).rejects.toThrow("http_503");
+});
+
+test("cancel rejection and an already locked body preserve the HTTP classification", async () => {
+  const logged: string[] = [];
+  const previous = console.error;
+  console.error = (value) => { logged.push(String(value)); };
+  try {
+    const failed = new Response(new ReadableStream({ cancel() { throw new Error("private body"); } }), { status: 429 });
+    await expect(readProbeBody(failed)).rejects.toThrow("http_429");
+    expect(failed.body!.locked).toBe(false);
+    const locked = new Response("private body", { status: 500 });
+    const reader = locked.body!.getReader();
+    try {
+      await expect(readToolTurn(locked)).rejects.toThrow("http_500");
+      expect(locked.body!.locked).toBe(true);
+    } finally { reader.releaseLock(); }
+    await Promise.resolve();
+  } finally { console.error = previous; }
+  expect(logged.map(x => JSON.parse(x).status)).toEqual([429, 500]);
+  expect(logged.join(" ")).not.toContain("private body");
+});
