@@ -721,7 +721,7 @@ operations:
         candyMinimumPasses: 3
         eligibleGroupIds: [2,3,727]
         ultraFastGroupIds: [727]
-        idleProbeModels: ["gpt-6.1-sol","gpt-5.6-terra","gpt-5.6-sol","gpt-6.3-astra","gpt-6.2-sol"]
+        idleProbeModels: ["gpt-6.3-astra","gpt-6.2-sol","gpt-5.6-terra","gpt-5.6-sol","gpt-6.1-sol"]
         idleProbeIntervalSeconds: 90
         features:
           scoreRead: true

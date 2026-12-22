@@ -638,7 +638,12 @@ bun skills/api2business/scripts/api2business-cli.ts upstreams group-sync \
     `operations.upstreamSchedulingV2.scopes.<scope>.idleProbeModels`；未声明时才使用
     `sub2api.idleProbe.platformModels`。作用域候选按新到旧排列，后续元素就是允许的
     有界降级候选；只列一个模型时不存在下一候选，不能假定代码知道业务降级顺序。
-    Codex 以 owning YAML 的 `platformModels.openai` 顺序为准，首选 `gpt-6.1-sol`；Grok 使用自己的模型目录。
+    纳入 Codex 的 GPT 账号共用 `codex.idleProbeModels`，自动探活首选 `gpt-6.3-astra`。
+    核对范围时按账号检查业务组与 `eligibleGroupIds` 的交集。修改该名单也会改变
+    同作用域的模型同步与池质量统计范围。只调选模顺序时保留名单。
+    用 `accounts idle-probe plan --scope codex` 核对每个账号的 `probeModels`，
+    再查同作用域自动轮次的实际请求。省略作用域会读到平台默认值。
+    Grok 使用自己的模型目录。
     白名单必须按新到旧排列；OpenCode Go 按 `deepseek-v4.1-flash`、`glm-5.3`、`glm-5.2`、
     `kimi-k3`、`hy3`；CommandCode 按 `deepseek/deepseek-v4.1-flash`、`gpt-6.1-sol`、
     `gpt-6-sol`、`deepseek/deepseek-v4-pro`。Gemini 当前按 `gemini-4-argon`、`gemini-4-hydrogen`、

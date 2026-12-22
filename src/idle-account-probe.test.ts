@@ -511,6 +511,25 @@ test("idle probe does not burn alternate models on rate limits or upstream failu
   expect(attempts).toEqual(["gpt-6.1-sol"]);
 });
 
+test("Codex prefers Astra over older mapped models in every configured group and without a mapping", async () => {
+  const settings = loadConfig("config/api2business.example.yaml");
+  const groups = settings.operations.upstreamSchedulingV2!.scopes.codex!.eligibleGroupIds;
+  const queries: unknown[][] = [];
+  const rows = groups.map(group => ({
+    account_id: group, platform: "openai", group_ids: [group], account_status: "active", schedulable: true,
+    model_mapping_keys: ["gpt-6.1-sol", "gpt-5.6-terra", "gpt-6.2-sol", "gpt-6.3-astra"],
+  }));
+  const service = new IdleAccountProbeService(settings, reads([...rows, {
+    ...rows[0], account_id: 9999, model_mapping_keys: [], model_mapping_configured: false,
+  }], queries), null);
+  const plan = await service.plan([], "automatic", "codex");
+  expect(queries[0]?.[1]).toBe(groups.join(","));
+  expect(plan).toMatchObject({
+    model: "gpt-6.3-astra",
+    candidates: [...groups, 9999].map(accountId => ({ accountId, probeModel: "gpt-6.3-astra" })),
+  });
+});
+
 test("UltraFast selects gpt-6.2-sol when an account does not map gpt-6.3-astra", async () => {
   const ultraConfig = loadConfig("config/api2business.example.yaml");
   const attempts: string[] = [];
@@ -529,7 +548,7 @@ test("UltraFast selects gpt-6.2-sol when an account does not map gpt-6.3-astra",
 
   const plan = await service.plan([], "manual", "codex");
   expect(plan).toMatchObject({
-    model: "gpt-6.1-sol",
+    model: "gpt-6.3-astra",
     candidates: [{ accountId: 1660, probeModel: "gpt-6.2-sol", probeModels: ["gpt-6.2-sol"] }],
   });
   expect(await service.run([1660], 1, "codex")).toMatchObject({

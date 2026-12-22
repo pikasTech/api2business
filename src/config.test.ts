@@ -158,12 +158,12 @@ describe("upstream scheduling v2 platform validation", () => {
     });
   });
 
-  test("configures UltraFast with an explicit probe fallback from Astra to Sol", () => {
+  test("all Codex groups including UltraFast prefer Astra before Sol", () => {
     const config = loadConfig(join(configDir, "api2business.example.yaml"));
     const scopes = config.operations.upstreamSchedulingV2!.scopes;
     expect(scopes.ultrafast).toBeUndefined();
     expect(scopes.codex.eligibleGroupIds).toContain(727);
-    expect(scopes.codex.idleProbeModels?.slice(-2)).toEqual(["gpt-6.3-astra","gpt-6.2-sol"]);
+    expect(scopes.codex.idleProbeModels?.slice(0, 2)).toEqual(["gpt-6.3-astra","gpt-6.2-sol"]);
   });
 
   test("validates idleProbeCacheMode values", () => {
