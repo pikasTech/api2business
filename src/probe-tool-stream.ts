@@ -15,7 +15,17 @@ function cancelProbeStream(stream: ReadableStream | ReadableStreamDefaultReader,
 // extra promise chain for every fragment and every event.
 async function readChunks(response: Response, consume: (chunk: string) => boolean, maxBytes = 1024 * 1024) {
   if (!response.ok) {
-    if (response.body) cancelProbeStream(response.body, response.status);
+    // Bun 1.3.13 can retain an unread fetch body after stream.cancel().
+    // Cancel via a reader without pulling the error body or waiting for the peer.
+    const body = response.body;
+    if (body && !body.locked) {
+      const reader = body.getReader();
+      cancelProbeStream(reader, response.status);
+      reader.releaseLock();
+    } else if (body) {
+      // Preserve the HTTP failure and report a rejected cancellation if already locked.
+      cancelProbeStream(body, response.status);
+    }
     throw new ToolProbeError(`http_${response.status}`);
   }
   if (!response.body) throw new ToolProbeError('missing_response_body');
