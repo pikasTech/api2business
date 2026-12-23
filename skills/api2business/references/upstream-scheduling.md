@@ -708,8 +708,11 @@ bun skills/api2business/scripts/api2business-cli.ts upstreams group-sync \
 - 每轮有候选时回读 monitor-user 的身份和余额。并发请求会预占费用，
   余额降至 owning YAML 的 `idleProbe.isolation.userBalance` 一半或以下时，
   通过原生余额接口补足差额并回读。身份或余额无效时不入账，记录检查错误。
-  不得仅依赖
-  `.state/idle-probe/probe-keys.json` 的 `funded` 历史标记，也不得把余额修复当作
+  加款响应失败时回读同一账号，不在同一次检查中重放加款。
+  回读确认已超过补充线时标记 `recoveredByReadback`。
+  回读确认仍无余额时记录未发送题数 `blocked`，当批不发，下一轮重新核对。
+  不把未发送的题记为上游失败。正余额或读取失败不阻止已有有效绑定的探活。
+  不得仅依赖 `.state/idle-probe/probe-keys.json` 的 `funded` 历史标记，也不得把余额修复当作
   业务成功；请求、普通用量、答案和轮次终态仍须全部成立。
     - 所有作用域、数学探活和工具探活共享同一段确定性 history：48 组固定算术示例，
       比 64 组版本少四分之一。固定前缀长度须留出缓存门槛余量；8 组不再使用。

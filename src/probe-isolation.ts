@@ -368,7 +368,14 @@ export interface ProbeMonitorBalance {
   balanceUsd: number;
   targetBalanceUsd: number;
   replenished: boolean;
+  recoveredByReadback?: boolean;
   observedAt: string;
+}
+
+export class ProbeRefillShortfall extends Error {
+  constructor(readonly wallet: ProbeMonitorBalance) {
+    super("平台探活账号补款后余额仍未超过补充线");
+  }
 }
 
 interface ProbeIsolationRecordResult {
@@ -532,18 +539,28 @@ export class ProbeIsolationService {
    * through the dedicated balance endpoint. A PUT here silently left the probe
    * wallet negative and every probe round failed with 403 insufficient.
    */
-  private async replenishMonitorBalance(userId: number, observedBalance: number, deadline?: number): Promise<number> {
+  private async replenishMonitorBalance(userId: number, observedBalance: number, deadline?: number) {
+    let recoveredByReadback = false;
     const targetBalanceUsd = this.config.sub2api.idleProbe.isolation.userBalance;
     const delta = targetBalanceUsd - observedBalance;
     if (delta > 0) {
-      await this.admin.addBalance(userId, delta, "Api2Business probe wallet replenishment");
+      const remaining = this.remainingTimeout(deadline);
+      const timeout = remaining === undefined ? undefined : Math.min(remaining, this.config.sub2api.requestTimeoutMs);
+      // A lost POST response does not imply a failed credit. Read once before
+      // deciding and never replay an additive mutation within this check.
+      try {
+        await this.admin.addBalance(userId, delta, "Api2Business probe wallet replenishment", timeout);
+      } catch {
+        recoveredByReadback = true;
+      }
     }
     const verified = row(await this.admin.request<Row>(`/admin/users/${userId}`, {}, true, this.remainingTimeout(deadline)));
     const balanceUsd = monitorWallet(verified, userId);
     if (needsRefill(balanceUsd, targetBalanceUsd)) {
-      throw new Error(`monitor-user ${userId} 余额补充后仍低于或等于补充线`);
+      throw new ProbeRefillShortfall({userId, beforeUsd:observedBalance, balanceUsd, targetBalanceUsd,
+        replenished:false, observedAt:new Date().toISOString()});
     }
-    return balanceUsd;
+    return { balanceUsd, recoveredByReadback };
   }
 
   /**
@@ -563,8 +580,9 @@ export class ProbeIsolationService {
       const before = monitorWallet(observed, monitor.userId);
       let balanceUsd = before;
       let replenished = false;
+      let recoveredByReadback = false;
       if (needsRefill(before, targetBalanceUsd)) {
-        balanceUsd = await this.replenishMonitorBalance(monitor.userId, before, deadline);
+        ({balanceUsd, recoveredByReadback} = await this.replenishMonitorBalance(monitor.userId, before, deadline));
         replenished = true;
       }
       if (file.monitor?.funded !== true) {
@@ -577,6 +595,7 @@ export class ProbeIsolationService {
         balanceUsd,
         targetBalanceUsd,
         replenished,
+        ...(recoveredByReadback ? { recoveredByReadback } : {}),
         observedAt: new Date().toISOString(),
       };
     });
