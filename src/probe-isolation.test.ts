@@ -616,18 +616,44 @@ test("an exhausted monitor user is replenished to the configured target", async 
   }
 });
 
+test.each([4.3, 50, -0.5])("shared monitor wallet at %d is topped up once across concurrent scopes", async (balance) => {
+  const { state, service } = fixture();
+  await service.ensure(42);
+  state.users[0]!.balance = balance;
+  const results = await Promise.all([service.ensureMonitorBalance(), service.ensureMonitorBalance()]);
+  expect(results.map(item => item?.replenished)).toEqual([true, false]);
+  expect(state.balanceAdds).toEqual([expect.objectContaining({ userId: 61, amountUsd: 100 - balance })]);
+  expect(state.users[0]!.balance).toBe(100);
+});
+
+test.each([null, "", " ", false, "NaN"])("invalid monitor balance %p never triggers a credit", async (balance) => {
+  const { state, service } = fixture();
+  await service.ensure(42);
+  state.users[0]!.balance = balance;
+  await expect(service.ensureMonitorBalance()).rejects.toThrow("余额回读无效");
+  expect(state.balanceAdds).toEqual([]);
+});
+
+test("a stale local monitor ID never funds a different user", async () => {
+  const { state, service } = fixture();
+  await service.ensure(42);
+  Object.assign(state.users[0]!, { email: "other@example.com", balance: 0 });
+  await expect(service.ensureMonitorBalance()).rejects.toThrow("身份回读不匹配");
+  expect(state.balanceAdds).toEqual([]);
+});
+
 test("a funded monitor user is not topped up again", async () => {
   const { state, service } = fixture();
   await service.ensure(42);
-  state.users[0]!.balance = 12.5;
+  state.users[0]!.balance = 50.01;
 
   expect(await service.ensureMonitorBalance()).toMatchObject({
     userId: 61,
-    balanceUsd: 12.5,
+    balanceUsd: 50.01,
     targetBalanceUsd: 100,
     replenished: false,
   });
-  expect(state.users[0]?.balance).toBe(12.5);
+  expect(state.users[0]?.balance).toBe(50.01);
   expect(state.userUpdates).toEqual([]);
   expect(state.balanceAdds).toEqual([]);
 });

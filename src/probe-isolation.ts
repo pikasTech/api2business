@@ -50,6 +50,22 @@ interface ProbeKeyFile {
 
 const MONITOR_EMAIL = "monitor-user@sub2api.platform-infra.local";
 const MONITOR_USERNAME = "monitor-user";
+
+function monitorWallet(user: Row | undefined, userId: number) {
+  if (id(user?.id) !== userId || user?.email !== MONITOR_EMAIL) {
+    throw new Error(`monitor-user ${userId} 身份回读不匹配`);
+  }
+  const raw = user.balance;
+  const balance = typeof raw === "number" || (typeof raw === "string" && raw.trim()) ? Number(raw) : NaN;
+  if (!Number.isFinite(balance)) throw new Error(`monitor-user ${userId} 余额回读无效`);
+  return balance;
+}
+
+// Concurrent in-flight charges can exhaust a positive balance. Refill at half
+// capacity so the next batch has headroom without writing on every check.
+function needsRefill(balance: number, target: number) {
+  return balance <= target / 2;
+}
 const POLICY_VERSION = 3;
 
 function row(value: unknown): Row {
@@ -485,8 +501,7 @@ export class ProbeIsolationService {
       userId = id(user.id);
       funded = true;
     } else {
-      const observedBalance = Number(user?.balance);
-      funded = Number.isFinite(observedBalance) && observedBalance > 0;
+      const observedBalance = monitorWallet(user, userId);
       const allowedGroups = [...new Set([...ids(user?.allowed_groups), groupId])];
       const needsUpdate = !ids(user?.allowed_groups).includes(groupId)
         || Number(user?.concurrency) !== this.config.sub2api.idleProbe.concurrency
@@ -499,7 +514,9 @@ export class ProbeIsolationService {
           rpm_limit: 0,
         }, undefined, this.remainingTimeout(deadline));
       }
-      if (!funded) await this.replenishMonitorBalance(userId, observedBalance, deadline);
+      if (needsRefill(observedBalance, this.config.sub2api.idleProbe.isolation.userBalance)) {
+        await this.replenishMonitorBalance(userId, observedBalance, deadline);
+      }
       funded = true;
     }
     if (userId === null) throw new Error("创建 monitor-user 后未返回稳定 ID");
@@ -516,14 +533,14 @@ export class ProbeIsolationService {
    */
   private async replenishMonitorBalance(userId: number, observedBalance: number, deadline?: number): Promise<number> {
     const targetBalanceUsd = this.config.sub2api.idleProbe.isolation.userBalance;
-    const delta = targetBalanceUsd - (Number.isFinite(observedBalance) ? observedBalance : 0);
+    const delta = targetBalanceUsd - observedBalance;
     if (delta > 0) {
       await this.admin.addBalance(userId, delta, "Api2Business probe wallet replenishment");
     }
     const verified = row(await this.admin.request<Row>(`/admin/users/${userId}`, {}, true, this.remainingTimeout(deadline)));
-    const balanceUsd = Number(verified.balance);
-    if (!Number.isFinite(balanceUsd) || balanceUsd <= 0) {
-      throw new Error(`monitor-user ${userId} 余额补充后未恢复为正数`);
+    const balanceUsd = monitorWallet(verified, userId);
+    if (needsRefill(balanceUsd, targetBalanceUsd)) {
+      throw new Error(`monitor-user ${userId} 余额补充后仍低于或等于补充线`);
     }
     return balanceUsd;
   }
@@ -542,11 +559,10 @@ export class ProbeIsolationService {
       if (!monitor || !Number.isSafeInteger(monitor.userId) || monitor.userId <= 0) return null;
       const targetBalanceUsd = this.config.sub2api.idleProbe.isolation.userBalance;
       const observed = row(await this.admin.request<Row>(`/admin/users/${monitor.userId}`, {}, true, this.remainingTimeout(deadline)));
-      const before = Number(observed.balance);
-      if (!Number.isFinite(before)) throw new Error(`monitor-user ${monitor.userId} 余额回读无效`);
+      const before = monitorWallet(observed, monitor.userId);
       let balanceUsd = before;
       let replenished = false;
-      if (before <= 0) {
+      if (needsRefill(before, targetBalanceUsd)) {
         balanceUsd = await this.replenishMonitorBalance(monitor.userId, before, deadline);
         replenished = true;
       }
