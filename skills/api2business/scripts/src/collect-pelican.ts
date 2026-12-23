@@ -19,3 +19,23 @@ export async function collectPelican(config:AppConfig,confirm:boolean,slot?:numb
   const row=feed.report().samples.find(s=>s.slot===now);
   return {...plan,ok:row?.status==="ready" && (slot===undefined || row.fingerprint?.completed===3),mutation:true,startedAt:now,status:row?.status,durationMs:row?.durationMs,fingerprint:row?.fingerprint};
 }
+
+export async function inspectPelican(config:AppConfig,slot:number) {
+  const cfg=config.pelican;
+  if(!cfg) throw Error("pelican disabled");
+  const {Database}=await import("bun:sqlite");
+  const {drawing}=await import("../../../../src/pelican");
+  const db=new Database(resolve(config.rootDirectory,dirname(config.sub2api.idleProbe.isolation.secretFile),"pelican.sqlite"),{readonly:true});
+  try {
+    const row=db.query<{status:string;answer:string|null},[number,number]>(
+      "SELECT json_extract(data,'$.status') AS status,answer FROM samples LEFT JOIN drawing_outputs USING(slot,group_id) WHERE slot=? AND group_id=?"
+    ).get(slot,cfg.groupId);
+    if(!row) throw Error("sample not found");
+    let recoverable=false;
+    if(row.answer) {
+      try { recoverable=Boolean(drawing(row.answer)); } catch { /* rejected drawing */ }
+    }
+    return {ok:true,command:"pelican inspect",slot,groupId:cfg.groupId,status:row.status,
+      stored:row.answer!==null,bytes:Buffer.byteLength(row.answer??""),recoverable};
+  } finally { db.close(); }
+}

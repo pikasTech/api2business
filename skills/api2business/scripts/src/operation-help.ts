@@ -876,6 +876,7 @@ export function operationHelp(args: string[]): Record<string, unknown> | null {
   if (position("config","subscription-retirements") >= 0) return {ok:true, command:"config subscription-retirements",
     usage:"config subscription-retirements --file <policy.json> [--confirm] [--json]",
     behavior:"预览或替换 owning YAML 的订阅退役策略。JSON 含 groupIds、models 和可选 edgeConfig。指定边缘配置时同步安装提示。清空需传空数组和空映射。热加载后另用 gateway service-policy 核对原生分组准入。"};
+  if (position('pelican','inspect') >= 0) return {ok:true,command:'pelican inspect',usage:'pelican inspect --id <slot>',behavior:'只读核对本机绘图记录、原文长度和可恢复性，不返回原文，不请求模型。'};
   if (position('pelican','fingerprint') >= 0) return {ok:true,command:'pelican fingerprint',usage:'pelican fingerprint --id <slot> [--confirm]',behavior:'默认预览。确认后仅为缺少指纹的已完成作品补采同渠道指纹，消耗渠道额度。按采样标识核对结果，不重新绘图。'};
   if (position('pelican','collect') >= 0) return {ok:true,command:'pelican collect',usage:'pelican collect [--confirm]',behavior:'默认预览。确认后使用本地画廊配置追加一张真实作品和指纹，消耗渠道额度。按返回的实际时间核对画廊，保留整点记录。'};
   if (position('config','pelican') >= 0) return {ok:true,command:'config pelican',usage:'config pelican --file <yaml> [--confirm]',behavior:'写入本地小时画廊分组、模型、推理等级、时限和保留数量。null 停用。重启 API 生效。'};
