@@ -5,9 +5,11 @@ export const CANDY_WINDOW_SIZE = 5;
 export function candyPasses(candy: Row | null): number {
   const valid = candy?.valid;
   const wrong = candy?.wrong;
+  const abnormal = candy?.abnormal ?? 0;
   if (typeof valid !== "number" || !Number.isInteger(valid) || valid < 0 || valid > CANDY_WINDOW_SIZE
-    || typeof wrong !== "number" || !Number.isInteger(wrong) || wrong < 0 || wrong > valid) return 0;
-  return valid - wrong;
+    || typeof wrong !== "number" || !Number.isInteger(wrong) || wrong < 0 || wrong > valid
+    || typeof abnormal !== "number" || !Number.isInteger(abnormal) || abnormal < 0 || wrong + abnormal > valid) return 0;
+  return valid - wrong - abnormal;
 }
 
 // An older row may be the only link between two newer copies of the same
@@ -42,7 +44,8 @@ function requestKeys(facts: Row[]) {
 
 export function probeWindows(facts: Row[]) {
   const keys = requestKeys(facts);
-  return { attempts: candyAttempts(facts, keys), candy: candyScores(facts, keys), reachability: recentProbeOutcomes(facts, keys) };
+  const attempts = candyAttempts(facts, keys);
+  return { attempts, candy: scoreAttempts(attempts), reachability: recentProbeOutcomes(facts, keys) };
 }
 
 // Store returns newest first. Request aliases must not turn one failure into a streak.
@@ -51,6 +54,7 @@ export function recentProbeOutcomes(facts: Row[], keys = requestKeys(facts)) {
   for (const fact of facts) {
     const id = Number(fact.account_id);
     if (!Number.isSafeInteger(id) || typeof fact.quality_ok !== "boolean") continue;
+    if (fact.mode === "codex-candy" && fact.trigger_type === "automatic" && excludedCause(fact)) continue;
     const key = keys.get(fact) ?? (fact.completed_at ? id + ":at:" + fact.completed_at : "");
     const pair = samples.get(id) ?? new Map<string, boolean>();
     if (!key || pair.size >= 2 || pair.has(key)) continue;
@@ -75,44 +79,58 @@ export function poolProbeHealth(accounts: Row[], fresh: boolean) {
     repeatedFailures: failed.map(row => row.accountId) };
 }
 
-// Newest first. Only completed automatic candy answers carry reasoning evidence.
-export function candyScores(facts: Row[], keys = requestKeys(facts)) {
-  const windows = new Map<number, {valid: number; wrong: number}>();
-  const seen = new Set<string>();
-  for (const fact of facts) {
-    if (fact.mode !== "codex-candy" || fact.trigger_type !== "automatic" || fact.reachability_only) continue;
-    const id = Number(fact.account_id);
-    const wrong = fact.quality_ok === false && fact.error_marker === "wrong_answer";
-    if (!Number.isSafeInteger(id) || (!wrong && fact.quality_ok !== true)) continue;
-    const sample = windows.get(id) ?? {valid: 0, wrong: 0};
-    const key = keys.get(fact);
-    if (sample.valid >= CANDY_WINDOW_SIZE || !key || seen.has(key)) continue;
-    seen.add(key);
-    sample.valid++;
-    if (wrong) sample.wrong++;
-    windows.set(id, sample);
-  }
-  return new Map(Array.from(windows, ([id, {valid, wrong}]) => {
-    const penalty = probePenalty(wrong, valid);
-    return [id, { valid, wrong, penalty }] as const;
+// Score the same deduplicated attempts used by the dashboard and promotion.
+function scoreAttempts(attempts: ReturnType<typeof candyAttempts>) {
+  return new Map(Array.from(attempts).filter(([, value]) => value.total > 0).map(([id, {total, wrong, abnormal}]) => {
+    const penalty = probePenalty(wrong + abnormal, total);
+    return [id, { valid: total, wrong, abnormal, penalty }] as const;
   }));
 }
 
-// Include protocol and transport failures in the display denominator only.
+export function candyScores(facts: Row[]) {
+  return scoreAttempts(candyAttempts(facts));
+}
+
+function excludedCause(fact: Row) {
+  if (fact.cause === "billing" || fact.cause === "routing") return fact.cause;
+  if (fact.cause === "unknown") return "unknown";
+  if (fact.cause === "upstream-http" || fact.cause === "upstream-link" || fact.cause === "upstream-billing") return null;
+  if (fact.reachability_only || (typeof fact.error_marker === "string" && /^(http_|timeout|transport_error|stream_timeout|stream_disconnected|sse_idle_timeout)/u.test(fact.error_marker))) return "unknown";
+  return null;
+}
+
+type CandyAttempts = {
+  total: number; wrong: number; abnormal: number;
+  excluded?: { billing: number; routing: number; unknown: number };
+  reasons?: Record<string, number>;
+};
+
 export function candyAttempts(facts: Row[], keys = requestKeys(facts)) {
-  const summaries = new Map<number, {total:number; wrong:number; abnormal:number}>();
+  const summaries = new Map<number, CandyAttempts>();
   const seen = new Set<string>();
   for (const fact of facts) {
     if (fact.mode !== "codex-candy" || fact.trigger_type !== "automatic") continue;
     const id = Number(fact.account_id);
-    const summary = summaries.get(id) ?? {total:0,wrong:0,abnormal:0};
+    const summary: CandyAttempts = summaries.get(id) ?? {total:0,wrong:0,abnormal:0};
     const key = keys.get(fact) ?? (fact.completed_at ? id + ":at:" + fact.completed_at : "");
     if (!Number.isSafeInteger(id) || summary.total >= CANDY_WINDOW_SIZE || !key || seen.has(key)) continue;
     seen.add(key);
+    summaries.set(id,summary);
+    const excluded = excludedCause(fact);
+    if (excluded) {
+      summary.excluded ??= {billing:0, routing:0, unknown:0};
+      summary.excluded[excluded]++;
+      continue;
+    }
     summary.total++;
     if (fact.error_marker === "wrong_answer" && !fact.reachability_only) summary.wrong++;
-    else if (!fact.quality_ok || fact.reachability_only) summary.abnormal++;
-    summaries.set(id,summary);
+    else if (!fact.quality_ok || fact.reachability_only) {
+      summary.abnormal++;
+      const reason = fact.cause === "upstream-http" || fact.cause === "upstream-link" || fact.cause === "upstream-billing"
+        ? fact.cause : "protocol";
+      summary.reasons ??= {};
+      summary.reasons[reason] = (summary.reasons[reason] ?? 0) + 1;
+    }
   }
   return summaries;
 }

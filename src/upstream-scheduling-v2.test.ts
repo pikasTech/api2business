@@ -129,7 +129,7 @@ describe("upstream scheduling v2", () => {
     const scope = config.operations.upstreamSchedulingV2!.scopes.codex!;
     scope.idleProbeMode = "codex-candy";
     scope.candyMinimumPasses = 3;
-    Object.assign(row,{candy:{valid:4,wrong:2},candyAttempts:{total:5,wrong:1,abnormal:3}});
+    Object.assign(row,{candy:{valid:5,wrong:1,abnormal:2,penalty:36},candyAttempts:{total:5,wrong:1,abnormal:2}});
     const snapshot = await service.snapshot("codex");
     expect(snapshot.data.accounts[0].candyPromotion).toEqual({passed:2,required:3});
     expect(schedulingDashboard(snapshot,service.listScopes()).data.accounts[0]).toMatchObject({candyPromotion:{passed:2,required:3}});

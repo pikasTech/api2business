@@ -273,7 +273,7 @@ function accountSortValue(row, key) {
     accountName: row.accountName ?? row.accountId,
     status: row.currentStatus ?? row.status,
     score: row.score,
-    candy: row.candyAttempts?.total ? row.candyAttempts.wrong / row.candyAttempts.total : null,
+    candy: row.candyAttempts?.total ? (row.candyAttempts.wrong + (row.candyAttempts.abnormal ?? 0)) / row.candyAttempts.total : null,
     priority: row.priority,
     balance: row.accountBalanceCny,
     cost: accountCost(row),
@@ -313,9 +313,14 @@ function renderAccounts() {
       : ''
     const priorityNote = row.schedulable === false ? '已停调' : row.currentAvailable === false ? '暂不可用'
       : !promotion ? '当前生效' : `<span class="priority-effective">当前生效</span><span class="priority-progress" data-ready="${qualified}">${label}</span>`
-    const candyCell = probe?.total
-      ? `<b>${number(probe.wrong)} / ${number(probe.total)}</b>${progress}<small>${probe.abnormal ? '异常 ' + number(probe.abnormal) + ' 次' : '答错/总数'}${row.candy?.penalty ? ' 扣' + number(row.candy.penalty) + '分' : ''}</small>`
-      : promotion ? `—${progress}<small>暂无自动题</small>` : '—'
+    const reasonCounts = (counts, labels) => Object.entries(labels)
+      .filter(([key]) => counts?.[key] > 0).map(([key, text]) => text + number(counts[key])).join(' · ')
+    const reasons = reasonCounts(probe?.reasons, { protocol: '协议', 'upstream-http': '上游HTTP', 'upstream-link': '上游连接', 'upstream-billing': '上游余额' })
+    const excluded = reasonCounts(probe?.excluded, { billing: '平台余额', routing: '路由', unknown: '待核实' })
+    const candyResult = probe?.total
+      ? `<b>${number(probe.wrong + (probe.abnormal ?? 0))} / ${number(probe.total)}</b>${progress}<small>答错${number(probe.wrong)} 异常${number(probe.abnormal ?? 0)}${row.candy?.penalty ? ' 扣' + number(row.candy.penalty) + '分' : ''}</small>`
+      : probe?.excluded ? `—${progress}<small>暂无计分样本</small>` : promotion ? `—${progress}<small>暂无自动题</small>` : '—'
+    const candyCell = candyResult + (reasons ? `<small>${reasons}</small>` : '') + (excluded ? `<small>未计分 · ${excluded}</small>` : '')
     const accountLabel = escapeHtml(row.accountName ?? row.accountId)
     const upstreamUrl = externalUpstreamUrl(row)
     const accountMarkup = upstreamUrl
@@ -450,7 +455,7 @@ function renderSnapshot(data) {
   $('#v2-data-detail').textContent = `${number(state.accounts.length)} 个账号 · ${display.detail}`
   $('#v2-account-state-detail').textContent = `${number(state.accounts.length)} 个账号 · 最近样本 ${number(data.data?.recentCallLimit)} · 额度缓存 ${number(quotaCoverage.cachedAccountCount)} / ${number(quotaCoverage.accountCount)} · 数值 ${number(quotaCoverage.numericAccountCount)} · 不限额 ${number(quotaCoverage.unlimitedAccountCount)} · 不可用 ${number(unavailableCount)} · 缺失 ${number(missingCount)}${quotaCoverage.cacheRowsComplete ? ' · 缓存覆盖完整' : ''}`
   const candy = data.data?.automation?.candy
-  if (candy) $('#v2-account-state-detail').textContent += ` · 探活题显示最近 ${number(candy.windowSize)} 次的答错数 / 总数，异常单列。近 ${number(candy.retentionHours)} 小时内最近 ${number(candy.windowSize)} 次有效作答至少通过 ${number(candy.required)} 次才可提档，未达标按 ${number(candy.priority)} 调度。优先级越小越靠前。`
+  if (candy) $('#v2-account-state-detail').textContent += ` · 探活题显示未通过数 / 计分数。答错、协议异常和已归属的上游故障同等扣分。平台余额、路由和待核实请求不计分。近 ${number(candy.retentionHours)} 小时内最近 ${number(candy.windowSize)} 次计分探活至少通过 ${number(candy.required)} 次才可提档，未达标按 ${number(candy.priority)} 调度。优先级越小越靠前。`
   renderScopeFeatures(data.features, data.data?.automation)
   renderQuality(quality, data.scope)
   renderQuota(data.data?.quota, state.accounts, data.data?.usage ?? [])
