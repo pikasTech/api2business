@@ -330,6 +330,8 @@ export class OperationsStore {
         AND unready_count > 0;
       CREATE INDEX IF NOT EXISTS api2business_idle_probe_rounds_scope_started_at_idx
         ON api2business_idle_probe_rounds(scope, started_at DESC);
+      CREATE INDEX IF NOT EXISTS api2business_idle_probe_rounds_completed_brin
+        ON api2business_idle_probe_rounds USING brin(completed_at);
       CREATE TABLE IF NOT EXISTS api2business_upstream_benchmark_runs (
         id uuid PRIMARY KEY,
         account_id bigint NOT NULL,
@@ -1093,7 +1095,7 @@ export class OperationsStore {
 
   async recentIdleProbeFacts(start: string, end: string, maximumPerAccount = 2000) {
     return await this.readQuery(() => this.sql`
-      WITH ranked AS MATERIALIZED (
+      WITH projected AS (
         SELECT jsonb_build_object(
           'account_id', NULLIF(evidence->>'accountId', '')::bigint,
           'http_status', CASE WHEN evidence->>'httpStatus' ~ '^[1-5][0-9]{2}$' THEN (evidence->>'httpStatus')::int END,
@@ -1112,10 +1114,8 @@ export class OperationsStore {
             AND evidence->>'ordinaryLogRecorded' IS DISTINCT FROM 'true',
           'error_marker', NULLIF(evidence->>'errorMarker', '')
         ) AS fact,
-        ROW_NUMBER() OVER (
-          PARTITION BY NULLIF(evidence->>'accountId', '')::bigint
-          ORDER BY NULLIF(evidence->>'completedAt', '')::timestamptz DESC
-        ) AS account_rank
+        NULLIF(evidence->>'accountId', '')::bigint AS account_id,
+        NULLIF(evidence->>'completedAt', '')::timestamptz AS answered_at
         FROM api2business_idle_probe_rounds r,
           LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(r.request_evidence)='string'
             THEN (r.request_evidence #>> '{}')::jsonb ELSE r.request_evidence END) AS p(evidence)
@@ -1126,6 +1126,11 @@ export class OperationsStore {
             OR (evidence->>'qualityOk' = 'false' AND evidence->>'httpStatus' ~ '^[45][0-9]{2}$'))
           AND NULLIF(evidence->>'completedAt', '')::timestamptz >= ${start}::timestamptz
           AND NULLIF(evidence->>'completedAt', '')::timestamptz < ${end}::timestamptz
+        -- 保留投影边界，避免 PostgreSQL 在窗口排序时携带整份请求证据。
+        OFFSET 0
+      ), ranked AS (
+        SELECT fact, ROW_NUMBER() OVER (PARTITION BY account_id ORDER BY answered_at DESC) AS account_rank
+        FROM projected
       )
       SELECT fact
       FROM ranked
