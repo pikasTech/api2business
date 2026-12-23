@@ -46,9 +46,10 @@ test.skipIf(!process.env.TEST_OPERATIONS_POOL)("classify same-word wallet failur
         (8,32,51,'h','other','upstream','upstream_error',503,502,NULL,NULL,NULL,NULL),
         (9,32,51,'i','ci','internal','server_error',500,NULL,NULL,NULL,NULL,NULL),
         (10,32,51,'j','cj','upstream','upstream_error',503,502,NULL,NULL,'model not found',NULL),
-        (11,32,51,'k','ck','upstream','failover_event',503,502,NULL,NULL,NULL,NULL)`;
+        (11,32,51,'k','ck','upstream','failover_event',503,502,NULL,NULL,NULL,NULL),
+        (12,NULL,51,'m','cm','business','billing_error',503,NULL,'billing unavailable',NULL,NULL,NULL)`;
       await tx`INSERT INTO usage_logs VALUES (32,51,'client:ck'),(33,51,'client:cl')`;
-      const facts = [{reachability_only:true}, ...Array.from("abcdefghijkl", (key,i) => ({
+      const facts = [{reachability_only:true}, ...Array.from("abcdefghijklm", (key,i) => ({
         ...failure, request_id:key==="c"?null:key, client_request_id:"client:c"+key,
         error_marker:i>=10?"unexpected_text":"http_503", reachability_only:i<10,
       }))];
@@ -56,9 +57,9 @@ test.skipIf(!process.env.TEST_OPERATIONS_POOL)("classify same-word wallet failur
         [JSON.stringify(probeLogFacts(facts))]);
       const joined = attributeCandy(facts,rows);
       expect(joined.map(f => f.cause)).toEqual([undefined,"billing","upstream-billing","upstream-http","routing",
-        "upstream-link","unknown","unknown","unknown","unknown","routing","reply","unknown"]);
+        "upstream-link","unknown","unknown","unknown","unknown","routing","reply","unknown","platform-billing"]);
       const result = probeWindows(joined);
-      expect(result.attempts.get(32)).toMatchObject({total:4,abnormal:4,wrong:0,excluded:{billing:1,routing:2,unknown:5}});
+      expect(result.attempts.get(32)).toMatchObject({total:4,abnormal:4,wrong:0,excluded:{"platform-billing":1,billing:1,routing:2,unknown:5}});
       expect(result.candy.get(32)?.penalty).toBe(60);
     });
   } finally { await db.close(); }

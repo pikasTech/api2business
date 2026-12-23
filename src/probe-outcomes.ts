@@ -92,7 +92,7 @@ export function candyScores(facts: Row[]) {
 }
 
 function excludedCause(fact: Row) {
-  if (fact.cause === "billing" || fact.cause === "routing") return fact.cause;
+  if (fact.cause === "platform-billing" || fact.cause === "billing" || fact.cause === "routing") return fact.cause;
   if (fact.cause === "unknown") return "unknown";
   if (fact.cause === "upstream-http" || fact.cause === "upstream-link" || fact.cause === "upstream-billing") return null;
   if (fact.reachability_only || (typeof fact.error_marker === "string" && /^(http_|timeout|transport_error|stream_timeout|stream_disconnected|sse_idle_timeout)/u.test(fact.error_marker))) return "unknown";
@@ -101,7 +101,7 @@ function excludedCause(fact: Row) {
 
 type CandyAttempts = {
   total: number; wrong: number; abnormal: number;
-  excluded?: { billing: number; routing: number; unknown: number };
+  excluded?: { "platform-billing"?: number; billing: number; routing: number; unknown: number };
   reasons?: Record<string, number>;
 };
 
@@ -119,7 +119,7 @@ export function candyAttempts(facts: Row[], keys = requestKeys(facts)) {
     const excluded = excludedCause(fact);
     if (excluded) {
       summary.excluded ??= {billing:0, routing:0, unknown:0};
-      summary.excluded[excluded]++;
+      summary.excluded[excluded] = (summary.excluded[excluded] ?? 0) + 1;
       continue;
     }
     summary.total++;
