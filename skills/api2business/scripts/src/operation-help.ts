@@ -328,7 +328,7 @@ export function idleProbeHelp(action?: string): Record<string, unknown> {
   if (selected === "review") return {
     ok: true, command: "accounts idle-probe review",
     usage: `${entry} accounts idle-probe review --scope <scope> [--window-minutes N | --since ISO [--until ISO]] [--summary] --over-api <absolute-http(s)-URL> [--json]`,
-    behavior: "自动轮次按开始时间取最近 1 至 1440 分钟，默认 30 分钟。也可指定带时区的起止时间，含起不含止。覆盖和计划为当前读取。--summary 跳过评分快照和逐账号输出，保留 fingerprint、penalties 和最近三项问题。",
+    behavior: "自动轮次按开始时间取最近 1 至 1440 分钟，默认 30 分钟。也可指定带时区的起止时间，含起不含止。覆盖和计划为当前读取。--summary 跳过评分快照和逐账号输出，保留 wallet、failureStages、fingerprint、penalties 和最近三项问题。",
     verification: "coverage 为网关归属，missing 为自动题缺口。Codex 查看 promotion 和账号实际通过次数。历史超时保留部分证据并报告 historyError，计划读取失败报告 planError，均退出非零。",
   };
   if (selected === 'verify') return { ok: true, command: 'accounts idle-probe verify',

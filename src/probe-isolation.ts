@@ -363,6 +363,7 @@ export interface ProbeIsolationScope {
 }
 
 export interface ProbeMonitorBalance {
+  beforeUsd: number;
   userId: number;
   balanceUsd: number;
   targetBalanceUsd: number;
@@ -572,6 +573,7 @@ export class ProbeIsolationService {
       }
       return {
         userId: monitor.userId,
+        beforeUsd: before,
         balanceUsd,
         targetBalanceUsd,
         replenished,

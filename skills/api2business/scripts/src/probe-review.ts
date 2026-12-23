@@ -98,6 +98,8 @@ export async function probeReview(client: Client, scope: string | null, windowMi
   const failedRounds: string[] = [];
   const issues: Row[] = [];
   const statuses = new Map<string, number>();
+  const wallet = {checked:0, failed:0, replenished:0, unknown:0, minimumBeforeUsd:null as number|null, latest:null as Row|null};
+  const stages = new Map<string, number>();
   const wrong = new Map<number, number>();
   for (let page = 1; page <= 200; page++) {
     let h: Row;
@@ -129,16 +131,26 @@ export async function probeReview(client: Client, scope: string | null, windowMi
       if (!r.operationId) throw new Error("自动轮次缺少 operationId");
       if (seen.has(r.operationId)) continue;
       seen.add(r.operationId);
+      const balance = r.monitorBalance as Row | null;
+      if (!balance) wallet.unknown++;
+      else {
+        if (balance.checkFailed) wallet.failed++;
+        else wallet.checked++;
+        if (balance.replenished) wallet.replenished++;
+        if (Number.isFinite(balance.beforeUsd))
+          wallet.minimumBeforeUsd = Math.min(wallet.minimumBeforeUsd ?? Infinity, balance.beforeUsd);
+        wallet.latest ??= balance;
+      }
       latestRound ??= {operationId:r.operationId,startedAt:r.startedAt,completedAt:r.completedAt};
       if (r.status === "failed") failedRounds.push(r.operationId);
       statuses.set(r.status, (statuses.get(r.status) ?? 0) + 1);
       const evidence = rows(r.requestEvidence, "requestEvidence");
       fingerprints.round(r.operationId,evidence);
-      if (r.errorSummary || r.attempted > evidence.length || r.status === "failed")
+      if (balance?.checkFailed || r.errorSummary || r.attempted > evidence.length || r.status === "failed")
         issues.push({
           operationId: r.operationId,
           status: r.status,
-          error: r.errorSummary,
+          error: r.errorSummary ?? (balance?.checkFailed ? "探活余额检查失败" : null),
           attempted: r.attempted,
           evidence: evidence.length,
         });
@@ -147,6 +159,10 @@ export async function probeReview(client: Client, scope: string | null, windowMi
         counts.set(id, (counts.get(id) ?? 0) + 1);
         const reason = x.reason ?? x.answerClassification ?? "unknown";
         reasons.set(reason, (reasons.get(reason) ?? 0) + 1);
+        if (x.qualityOk === false) {
+          const stage = x.stage === "call" || x.stage === "receipt" ? x.stage : "unknown";
+          stages.set(stage, (stages.get(stage) ?? 0) + 1);
+        }
         const mode = x.mode ?? x.requestKind ?? "unknown";
         if (mode === "codex-candy" && reason === "wrong_answer") wrong.set(id, (wrong.get(id) ?? 0) + 1);
         modes.set(mode, (modes.get(mode) ?? 0) + 1);
@@ -234,6 +250,8 @@ export async function probeReview(client: Client, scope: string | null, windowMi
       Object.entries(data.sectionStatus ?? {}).filter(([, section]) => (section as Row)?.error),
     ),
     rounds: seen.size,
+    wallet,
+    failureStages: Object.fromEntries(stages),
     latestRound,
     statuses: Object.fromEntries(statuses),
     failedRounds,

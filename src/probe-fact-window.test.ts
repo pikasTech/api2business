@@ -18,12 +18,16 @@ test.skipIf(!process.env.TEST_OPERATIONS_POOL)("only answers completed in the sc
           operationId: crypto.randomUUID(), scope:"codex", triggerType:"automatic",
           startedAt:iso(at-2000), completedAt:iso(at+2000), durationMs:4000, status:"succeeded",
           plannedCount:1, readyCount:1, attemptedCount:1, succeededCount:1, failedCount:0, unreadyCount:0, errorSummary:null,
-          requestEvidence:[{accountId, requestId, completedAt:iso(at), qualityOk:true, mode:"codex-candy"}],
+          monitorBalance:{beforeUsd:1,balanceUsd:100,replenished:true},
+          requestEvidence:[{accountId, groupId:51, requestId, completedAt:iso(at), qualityOk:true, mode:"codex-candy"}],
         });
       }
       const read = async (limit:number) => (await store.recentIdleProbeFacts(iso(from),iso(to),limit))
         .filter(row => row.account_id === accountId);
+      const history = await store.idleProbeHistoryPage(10,0);
+      expect(history).toContainEqual(expect.objectContaining({monitor_balance:{beforeUsd:1,balanceUsd:100,replenished:true}}));
       const facts = await read(10);
+      expect(facts[0]?.group_id).toBe(51);
       expect(facts.map(row => row.request_id)).toEqual(["last","start"]);
       expect(candyPasses(candyScores(facts).get(accountId) ?? null)).toBe(2);
       expect((await read(1)).map(row => row.request_id)).toEqual(["last"]);

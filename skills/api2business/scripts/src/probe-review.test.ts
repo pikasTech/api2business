@@ -259,3 +259,19 @@ test("malformed scored or non-streaming evidence fails visibly without hiding HT
   expect(result).toMatchObject({ok:false,fingerprint:{scored:0,low:null,invalidAccountIds:[1,2],
     reasons:{scored:1,http_503:1},roundsWithoutScores:1}});
 });
+
+test("review counts wallet checks and failure stages once per automatic round", async () => {
+  const records = [
+    { ...round, monitorBalance:{checkFailed:false, beforeUsd:3, balanceUsd:100, replenished:true},
+      requestEvidence:[{accountId:1, qualityOk:false,stage:"receipt"}] },
+    { ...round, operationId:"b", monitorBalance:{checkFailed:true},
+      requestEvidence:[{accountId:1, qualityOk:false,stage:"call"}] },
+    { ...round, operationId:"old" },
+  ];
+  const result = await probeReview({...fixture(), idleProbeHistory:async () => ({
+    ok:true,pagination:{totalPages:1},records:[...records, ...records],
+  })}, "codex", 30, now);
+  expect(result.wallet).toMatchObject({checked:1,failed:1,unknown:1,replenished:1,minimumBeforeUsd:3,latest:{balanceUsd:100}});
+  expect(result.failureStages).toEqual({call:1,receipt:1});
+  expect(result.issues).toContainEqual(expect.objectContaining({operationId:"b",error:"探活余额检查失败"}));
+});
