@@ -92,10 +92,21 @@ export function candyScores(facts: Row[]) {
   return scoreAttempts(candyAttempts(facts));
 }
 
+export const upstreamProbeCauses = ["upstream-http","upstream-billing","upstream-link","dns","link-timeout"] as const;
+const upstreamReasons = new Set<string>(upstreamProbeCauses);
+const protocolReasons = new Set(["unexpected_text","call_count","call_type_mismatch","wrong_tool","missing_call_id",
+  "invalid_payload","challenge_mismatch","receipt_mismatch"]);
+
+function abnormalReason(fact: Row) {
+  if (typeof fact.cause === "string" && upstreamReasons.has(fact.cause)) return fact.cause;
+  if (typeof fact.error_marker === "string" && protocolReasons.has(fact.error_marker)) return fact.error_marker;
+  return "protocol";
+}
+
 function excludedCause(fact: Row) {
   if (fact.cause === "platform-billing" || fact.cause === "billing" || fact.cause === "routing") return fact.cause;
   if (fact.cause === "unknown") return "unknown";
-  if (fact.cause === "upstream-http" || fact.cause === "upstream-link" || fact.cause === "upstream-billing") return null;
+  if (typeof fact.cause === "string" && upstreamReasons.has(fact.cause)) return null;
   if (fact.reachability_only || (typeof fact.error_marker === "string" && /^(http_|timeout|transport_error|stream_timeout|stream_disconnected|sse_idle_timeout)/u.test(fact.error_marker))) return "unknown";
   return null;
 }
@@ -127,8 +138,7 @@ export function candyAttempts(facts: Row[], keys = requestKeys(facts)) {
     if (fact.error_marker === "wrong_answer" && !fact.reachability_only) summary.wrong++;
     else if (!fact.quality_ok || fact.reachability_only) {
       summary.abnormal++;
-      const reason = fact.cause === "upstream-http" || fact.cause === "upstream-link" || fact.cause === "upstream-billing"
-        ? fact.cause : "protocol";
+      const reason = abnormalReason(fact);
       summary.reasons ??= {};
       summary.reasons[reason] = (summary.reasons[reason] ?? 0) + 1;
     }

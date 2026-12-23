@@ -188,9 +188,27 @@ test("probe history distinguishes replenishment, failed checks and unknown legac
     { monitorBalance:{balanceUsd:100,replenished:true} },
     { monitorBalance:{checkFailed:true} },
     { monitorBalance:null },
+    { monitorBalance:{checkFailed:true,blocked:8} },
+    { monitorBalance:{recoveredByReadback:true,replenished:true,balanceUsd:99} },
   ]});
   const html = view.node("#v2-probe-body").innerHTML;
   expect(html).toContain("已补款 · 余额 $100.000");
   expect(html).toContain("探活余额检查失败");
+  expect(html).toContain("余额不足 · 未发送 8 题");
+  expect(html).toContain("回读确认补款 · 余额 $99.000");
   expect(html).not.toContain("$0.000");
+});
+
+test("separates candy evidence, fingerprint penalties and excluded requests", async () => {
+  const view = await renderer();
+  view.state.accounts = [{accountId:8, candy:{penalty:36}, candyAttempts:{total:5,wrong:0,abnormal:3,
+    reasons:{dns:1,unexpected_text:1,receipt_mismatch:1},excluded:{billing:2}},
+    fingerprint:{model:'<script>',low:1,valid:5,threshold:0.95,confidence:0.85,penalty:12}}];
+  view.renderAccounts();
+  const html = view.node("#v2-account-body").innerHTML;
+  expect(html).toContain("答错0 异常3 扣36分");
+  expect(html).toContain("调用工具时返回了文字 1 次 · 回执不匹配 1 次 · 域名解析失败 1 次");
+  expect(html).toContain("指纹低于 95.0% · 1/5 扣12分");
+  expect(html).toContain("未计分 · 平台探活余额不足 2 次");
+  expect(html).not.toContain("<script>");
 });

@@ -14,7 +14,7 @@ import {
 } from "./scoring-error-policy";
 
 import { attributeProbes, needsProbeAttribution, probeAttributionSql } from "./probe-attribution";
-import { probeWindows, fingerprintScores, type FingerprintScore } from "./probe-outcomes";
+import { upstreamProbeCauses, probeWindows, fingerprintScores, type FingerprintScore } from "./probe-outcomes";
 
 type Row = Record<string, unknown>;
 
@@ -86,7 +86,7 @@ WITH bounded_probe_facts AS MATERIALIZED (
 ), ${probeAttributionSql}, failed_probe_facts AS MATERIALIZED (
   SELECT probe.account_id, probe.request_key, probe.completed_at,
     CASE
-      WHEN proof.cause IS NOT NULL THEN proof.cause IN ('reply','upstream-billing','upstream-http','upstream-link')
+      WHEN proof.cause IS NOT NULL THEN proof.cause IN ('reply',${upstreamProbeCauses.map(cause => `'${cause}'`).join(',')})
       WHEN o.id IS NULL THEN COALESCE(probe.error_marker, '') <> 'no-available-account'
       WHEN LOWER(CONCAT_WS(' ', o.error_message, o.error_body,
         o.upstream_error_message, o.upstream_error_detail)) LIKE ANY (${nonScoreableBillingErrorPatternsSql})
