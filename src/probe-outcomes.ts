@@ -54,7 +54,8 @@ export function recentProbeOutcomes(facts: Row[], keys = requestKeys(facts)) {
   for (const fact of facts) {
     const id = Number(fact.account_id);
     if (!Number.isSafeInteger(id) || typeof fact.quality_ok !== "boolean") continue;
-    if (fact.mode === "codex-candy" && fact.trigger_type === "automatic" && excludedCause(fact)) continue;
+    if (fact.trigger_type === "automatic" && (fact.mode === "codex-candy" || fact.cause != null)
+      && excludedCause(fact)) continue;
     const key = keys.get(fact) ?? (fact.completed_at ? id + ":at:" + fact.completed_at : "");
     const pair = samples.get(id) ?? new Map<string, boolean>();
     if (!key || pair.size >= 2 || pair.has(key)) continue;

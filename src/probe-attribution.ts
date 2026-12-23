@@ -2,11 +2,19 @@ import { attributedInternalUpstreamFailureSql, explicitUpstreamErrorSql, modelRo
 
 type Row = Record<string, unknown>;
 
+// All automatic HTTP refusals share the same wallet and router. Ordinary
+// math answers keep their own quality checks, including on legacy rounds.
+export function needsProbeAttribution(fact: Row) {
+  return fact.trigger_type === "automatic" && (fact.quality_ok !== true || fact.reachability_only === true)
+    && (fact.mode === "codex-candy" || Number(fact.http_status) >= 400 || fact.reachability_only === true);
+}
+
 // Only return reason codes to the score service. Never copy error bodies into snapshots.
 // Gateway errors store the raw client ID. Usage records store "client:" + that ID.
-export const candyAttributionSql = `
-candy_evidence AS MATERIALIZED (
+export const probeAttributionSql = `
+probe_evidence AS MATERIALIZED (
   SELECT p.account_id, p.fact_index,
+    CASE WHEN o.account_id IS NULL OR o.account_id = p.account_id THEN o.id END AS error_id,
     CASE
       WHEN o.account_id IS NOT NULL AND o.account_id <> p.account_id THEN 'unknown'
       WHEN o.id IS NOT NULL AND lower(concat_ws(' ', o.error_message, o.error_body,
@@ -20,7 +28,9 @@ candy_evidence AS MATERIALIZED (
           LIKE ANY (${nonScoreableBillingErrorPatternsSql}) THEN 'upstream-billing' ELSE 'upstream-http' END
       WHEN o.account_id = p.account_id AND ${attributedInternalUpstreamFailureSql("o")} THEN 'upstream-http'
       WHEN o.account_id = p.account_id AND o.error_phase = 'upstream' AND o.status_code >= 500
-        AND o.upstream_status_code IS NULL AND o.upstream_error_message IS NOT NULL THEN 'upstream-link'
+        AND o.upstream_status_code IS NULL
+        AND lower(o.upstream_error_message) ~ '(no such host|dial (tcp|udp)|connection (refused|reset|closed)|timeout|timed out|deadline exceeded|tls handshake|unexpected eof|: eof|network is unreachable|no route to host)'
+        AND lower(o.upstream_error_message) !~ 'context cancel(l)?ed' THEN 'upstream-link'
       WHEN o.id IS NOT NULL THEN 'unknown'
       WHEN NOT p.reachability_only AND EXISTS (
         SELECT 1 FROM usage_logs u
@@ -45,18 +55,20 @@ candy_evidence AS MATERIALIZED (
     ORDER BY o.created_at DESC, o.id DESC
     LIMIT 1
   ) o ON true
-  WHERE p.mode = 'codex-candy' AND p.trigger_type = 'automatic'
+  WHERE p.fact_index IS NOT NULL AND p.trigger_type = 'automatic'
     AND (p.quality_ok IS NOT TRUE OR p.reachability_only)
-), candy_causes AS (
+), excluded_probe_errors AS (
+  SELECT error_id FROM probe_evidence
+  WHERE error_id IS NOT NULL AND cause IN ('billing','platform-billing','routing','unknown')
+), probe_causes AS (
   SELECT account_id, jsonb_object_agg(fact_index, cause) AS causes
-  FROM candy_evidence GROUP BY account_id
+  FROM probe_evidence GROUP BY account_id
 )`;
 
-export function attributeCandy(facts: Row[], rows: Row[]) {
+export function attributeProbes(facts: Row[], rows: Row[]) {
   const sources = new Map(rows.map(row => [Number(row.account_id), row.causes as Row | null]));
   return facts.map((fact, index) => {
-    if (fact.mode !== "codex-candy" || fact.trigger_type !== "automatic"
-        || (fact.quality_ok === true && !fact.reachability_only)) return fact;
+    if (!needsProbeAttribution(fact)) return fact;
     return { ...fact, cause: sources.get(Number(fact.account_id))?.[index] ?? "unknown" };
   });
 }
