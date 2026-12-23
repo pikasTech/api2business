@@ -1,3 +1,4 @@
+import {parsePelican,type PelicanConfig} from "./pelican-config";
 import { parseSubscriptionRetirements, type GatewayServicePolicy } from "./gateway-service-policy";
 import { CANDY_WINDOW_SIZE } from "./probe-outcomes";
 import { parseObservabilityConfig, type ObservabilityConfig } from "./observability-config";
@@ -222,6 +223,7 @@ export interface UpstreamSchedulingV2Config {
 }
 
 export interface AppConfig {
+  pelican?: PelicanConfig;
   observability?: ObservabilityConfig | null;
   apiVersion: string;
   kind: string;
@@ -1541,6 +1543,7 @@ export function loadConfig(path: string): AppConfig {
       serverTargets,
     },
     configPath,
+    pelican: parsePelican(raw.pelican),
     rootDirectory,
   };
 }

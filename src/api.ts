@@ -1,3 +1,5 @@
+import {gallery} from "./pelican";
+import {resolve,dirname} from "node:path";
 import { OperationalObservability } from "./operational-observability";
 import { createServerContext } from "./bootstrap";
 import { loadConfig, startConfigHotReload } from "./config";
@@ -74,12 +76,21 @@ const executeWorkerOperation = createWorkerOperationExecutor({
 });
 const observability = new OperationalObservability(config, operationsStore, reads);
 await observability.start();
+const handle=createHandler(dispatcher, config, context.auth, adminToken, target.secureCookies, operations, imports, purchases, lifecycle, upstreams, reads, context.runtime, executeWorkerOperation, upstreamSchedulingV2, observability);
+const cfg=config.pelican;
+const pelicans=cfg && gallery(resolve(config.rootDirectory,dirname(config.sub2api.idleProbe.isolation.secretFile),"pelican.sqlite"),
+  cfg,()=>probeIsolation.galleryChannel(cfg));
 const server = Bun.serve({
   idleTimeout: config.runtime.httpIdleTimeoutSeconds,
   hostname: target.listenHost,
   port: target.listenPort,
-  fetch: createHandler(dispatcher, config, context.auth, adminToken, target.secureCookies, operations, imports, purchases, lifecycle, upstreams, reads, context.runtime, executeWorkerOperation, upstreamSchedulingV2, observability),
+  fetch(request) {
+    if(pelicans && request.method==="GET" && new URL(request.url).pathname==="/api/public/pelicans")
+      return Response.json(pelicans.report(),{headers:{"access-control-allow-origin":"*","cache-control":"public,max-age=10"}});
+    return handle(request);
+  },
 });
+const stopGallery=pelicans?.start();
 const stopConfigHotReload = startConfigHotReload(config, requiredOption("--config"), (next) => {
   context.runtime.updateApiKeyFailoverRules(
     next.operations.upstreamManagement.failoverRules,
@@ -108,6 +119,7 @@ async function stop(): Promise<void> {
   if (stopping) return;
   stopping = true;
   server.stop(true);
+  stopGallery?.();
   stopConfigHotReload();
   context.close();
   await observability.close();
