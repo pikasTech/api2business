@@ -156,6 +156,7 @@ function fixture() {
   const config = {
     rootDirectory,
     sub2api: {
+      requestTimeoutMs: 10000,
       idleProbe: {
         roundTimeoutSeconds: 300,
         concurrency: 10,
@@ -181,7 +182,7 @@ function fixture() {
       Object.assign(state.account, { group_ids: patch.group_ids });
     },
   };
-  return { rootDirectory, state, service: new ProbeIsolationService(config, client as never, runtime as never) };
+  return { rootDirectory, state, client, service: new ProbeIsolationService(config, client as never, runtime as never) };
 }
 
 test("probe isolation creates one private internal-ID group and redacts every secret", async () => {
@@ -753,4 +754,31 @@ test("probe isolation resumes at account binding after credentials were persiste
   fake.admin.getAccount = getAccount;
   expect(await service.ensure(42)).toMatchObject({ accountId: 42, groupId: 51, keyCreated: false });
   expect(state.keyCreates).toHaveLength(1);
+});
+
+test("an ambiguous refill response uses the authenticated readback without repeating the credit", async () => {
+  const { state, client, service } = fixture();
+  await service.ensure(42);
+  state.users[0]!.balance = 0;
+  const add = client.addBalance.bind(client);
+  client.addBalance = async (...args) => {
+    await add(...args);
+    throw new Error("transport lost after commit");
+  };
+  const [first, next] = await Promise.all([service.ensureMonitorBalance(), service.ensureMonitorBalance()]);
+  expect(first).toMatchObject({beforeUsd:0, balanceUsd:100, replenished:true, recoveredByReadback:true});
+  expect(next).toMatchObject({balanceUsd:100, replenished:false});
+  expect(state.balanceAdds).toHaveLength(1);
+});
+
+test("uncommitted credit preserves the verified shortfall and a later check can recover", async () => {
+  const { state, client, service } = fixture();
+  await service.ensure(42);
+  state.users[0]!.balance = -2;
+  const add = client.addBalance.bind(client);
+  client.addBalance = async () => { throw new Error("failed"); };
+  await expect(service.ensureMonitorBalance()).rejects.toMatchObject({wallet:{balanceUsd:-2, replenished:false}});
+  client.addBalance = add;
+  expect(await service.ensureMonitorBalance()).toMatchObject({balanceUsd:100, replenished:true});
+  expect(state.balanceAdds).toHaveLength(1);
 });

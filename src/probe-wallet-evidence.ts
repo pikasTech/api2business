@@ -9,6 +9,8 @@ export function probeWalletEvidence(result: Row) {
   const amount = (value: unknown) => typeof value === "number" && Number.isFinite(value) ? value : null;
   return {
     checkFailed,
+    ...(wallet?.recoveredByReadback === true ? {recoveredByReadback:true} : {}),
+    ...(Number.isSafeInteger(result.walletBlocked) ? {blocked:result.walletBlocked} : {}),
     beforeUsd: amount(wallet?.beforeUsd),
     balanceUsd: amount(wallet?.balanceUsd),
     targetBalanceUsd: amount(wallet?.targetBalanceUsd),

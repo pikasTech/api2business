@@ -3,6 +3,7 @@ import type { AppConfig } from "./config";
 import { loadConfig } from "./config";
 import { IdleAccountProbeService, idleProbeCandidatesSql, idleProbeCoverageSql, idleProbeRequestJitterMs, idleProbeRollingUsageSql, PROBE_COMPACT_CACHE_MIN_KNOWN_SAMPLES, selectIdleProbeModel, selectIdleProbeModels, selectProbeCacheMode } from "./idle-account-probe";
 import type { Sub2ApiReadClient } from "./sub2api-read-executor";
+import { ProbeRefillShortfall } from "./probe-isolation";
 import { errorResponse } from "./http";
 
 const config = {
@@ -977,4 +978,30 @@ test("automatic fingerprint sampling respects the ready batch and never applies 
   expect(sampled).toEqual([]);
   await service.run([],1,"codex",true);
   expect(sampled).toEqual([1]);
+});
+
+test.each([0, -0.5, 1, null])("only a verified exhausted probe wallet skips the batch, then rechecks (%p)", async balance => {
+  let checks = 0, calls = 0;
+  const isolation = {
+    ensureMonitorBalance: async () => {
+      checks++;
+      if (checks > 1) return {balanceUsd:100, replenished:true};
+      if (balance == null) throw new Error("private-admin-details");
+      throw new ProbeRefillShortfall({userId:61, beforeUsd:balance, balanceUsd:balance,
+        targetBalanceUsd:100, replenished:false, observedAt:new Date().toISOString()});
+    },
+    get: () => ({accountId:369,groupId:51}),
+    probe: async () => { calls++; return {classification:"alive", ordinaryLogRecorded:true, qualityOk:true}; },
+  };
+  const service = new IdleAccountProbeService(config, reads([{
+    account_id:369, account_name:"probe", platform:"openai", priority:300,
+    account_status:"active", schedulable:true, group_ids:[51],
+  }]), {} as never, isolation as never);
+  const output = await service.run([369], 2);
+  const blocked = balance != null && balance <= 0;
+  expect(checks).toBe(2);
+  expect(calls).toBe(blocked ? 1 : 2);
+  expect(output).toMatchObject({ok:!blocked, planned:2, attempted:calls, failed:0, succeeded:calls});
+  if (blocked) expect(output.walletBlocked).toBe(1);
+  expect(JSON.stringify(output)).not.toContain("private-admin-details");
 });

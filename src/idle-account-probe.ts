@@ -4,7 +4,7 @@ import type { Sub2ApiRuntimeService } from "./sub2api-runtime-service";
 import type { MathProbeCacheMode } from "./probe-math";
 import { selectIdleProbeModel, selectIdleProbeModels } from "./idle-probe-models";
 export { selectIdleProbeModel, selectIdleProbeModels } from "./idle-probe-models";
-import type { ProbeIsolationScope, ProbeIsolationService, ProbeMonitorBalance } from "./probe-isolation";
+import { ProbeRefillShortfall, type ProbeIsolationScope, type ProbeIsolationService, type ProbeMonitorBalance } from "./probe-isolation";
 
 function boundedProbeError(error: unknown): string {
   return (error instanceof Error ? error.message : String(error))
@@ -659,6 +659,7 @@ export class IdleAccountProbeService {
     let monitorBalance: ProbeMonitorBalance | null = null;
     let replenished = false;
     let monitorBalanceError: string | null = null;
+    let walletBlocked = 0;
     try {
       for (let round = 1; round <= rounds; round += 1) {
         if (Date.now() >= roundDeadline) {
@@ -676,7 +677,18 @@ export class IdleAccountProbeService {
               monitorBalance = { ...checked, replenished };
             }
           } catch (error) {
-            monitorBalanceError = error instanceof Error ? error.message : String(error);
+            monitorBalanceError = error instanceof ProbeRefillShortfall ? error.message : "平台探活账号余额检查失败";
+            if (error instanceof ProbeRefillShortfall) {
+              monitorBalance = { ...error.wallet, replenished };
+              // Only a verified non-positive balance prevents this batch.
+              // A missing admin read or positive reserve still allows probes.
+              if (error.wallet.balanceUsd <= 0) {
+                planned += plannedCandidates.length;
+                walletBlocked += plannedCandidates.length;
+                results.push({ round, skipped:true, reason:"monitor-balance-exhausted" });
+                continue;
+              }
+            }
           }
         }
         const eligibleCandidates = plannedCandidates
@@ -791,7 +803,8 @@ export class IdleAccountProbeService {
           && (response as Record<string, unknown>).ordinaryLogRecorded === true;
       });
       return {
-        ok: failed === 0 && repairFailures.length === 0,
+        ok: failed === 0 && repairFailures.length === 0 && !walletBlocked,
+        ...(walletBlocked ? { walletBlocked, reason:"monitor-balance-exhausted" } : {}),
         skipped: planned === 0 && modelSkippedAccountIds.size > 0,
         ...(planned === 0 && modelSkippedAccountIds.size > 0 ? { reason: "no-matching-probe-model" } : {}),
         modelSkippedAccountIds: [...modelSkippedAccountIds],

@@ -268,10 +268,10 @@ export class Sub2ApiClient {
     }
   }
 
-  async addBalance(userId: number, amountUsd: number, notes: string): Promise<Sub2ApiUser> {
+  async addBalance(userId: number, amountUsd: number, notes: string, timeoutMs?: number): Promise<Sub2ApiUser> {
     return await this.request(`/admin/users/${userId}/balance`, {
       method: "POST",
       body: JSON.stringify({ balance: amountUsd, operation: "add", notes }),
-    });
+    }, true, timeoutMs);
   }
 }

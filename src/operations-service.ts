@@ -122,6 +122,7 @@ function idleProbeFailureDetail(failure: Record<string, unknown>): string {
 
 function idleProbeRoundErrorSummary(result: Record<string, unknown>): string | null {
   const parts: string[] = [];
+  if (result.walletBlocked) parts.push(`平台探活账号余额不足，未发送 ${result.walletBlocked} 道题`);
   const repairFailures = records(result.repairFailures);
   for (const failure of repairFailures.slice(0, 5)) {
     const accountId = finiteNumber(failure.accountId);
