@@ -29,3 +29,9 @@ test("reject active or external markup",()=>{
   for(const part of ['<script/>','<image href="https://example.org"/>','<path onload="a"/>','<foreignObject/>'])
     expect(()=>drawing("<svg>"+part+"</svg>")).toThrow();
 });
+test("XML comments and quoted local gradients are valid in generated drawings",()=>{
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg"><!-- wheel </svg> --><path fill="url( '#paint' )"/></svg>`;
+  expect(drawing(svg)).toBe(svg.replace("<!-- wheel </svg> -->",""));
+  for (const part of ['<x:script/>','<path fill="url( https://example.org )"/>','<!ENTITY x "z">','<path onclick="x"/>'])
+    expect(()=>drawing("<svg><!-- drawing -->"+part+"</svg>")).toThrow();
+});
