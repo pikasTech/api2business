@@ -1152,7 +1152,7 @@ body[data-page="quota-monitor"] .page-head > div { min-width: 0; }
 .probe-cache-rate[data-state="miss"] { border-color: rgba(255,107,74,.4); color: #ff9a82; background: rgba(255,107,74,.08); }
 .probe-cache-rate[data-state="unknown"] { color: var(--muted); }
 .probe-cache-rate[data-state="empty"] { border-style: dashed; color: var(--muted); }
-.probe-cache-cell small, .probe-token-cell small { display: block; margin-top: 4px; color: var(--muted); font: 10px/1.25 var(--mono); white-space: normal; }
+.probe-main-row > td > small { display: block; margin-top: 4px; color: var(--muted); font: 10px/1.25 var(--mono); white-space: normal; }
 .probe-detail-toggle { min-width: 58px; height: 28px; padding-inline: 8px; font-size: 11px; }
 .probe-detail-row > td { height: auto; padding: 0 !important; white-space: normal; background: #0d100e; }
 .probe-detail-panel { padding: 14px; border-left: 3px solid var(--info); }

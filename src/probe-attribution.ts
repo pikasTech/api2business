@@ -2,10 +2,10 @@ import { attributedInternalUpstreamFailureSql, explicitUpstreamErrorSql, modelRo
 
 type Row = Record<string, unknown>;
 
-// All automatic HTTP refusals share the same wallet and router. Ordinary
+// Manual and automatic HTTP refusals share the same wallet and router. Ordinary
 // math answers keep their own quality checks, including on legacy rounds.
 export function needsProbeAttribution(fact: Row) {
-  return fact.trigger_type === "automatic" && (fact.quality_ok !== true || fact.reachability_only === true)
+  return (fact.trigger_type === "automatic" || fact.trigger_type === "manual") && (fact.quality_ok !== true || fact.reachability_only === true)
     && (fact.mode === "codex-candy" || Number(fact.http_status) >= 400 || fact.reachability_only === true);
 }
 
@@ -58,7 +58,7 @@ probe_evidence AS MATERIALIZED (
     ORDER BY o.created_at DESC, o.id DESC
     LIMIT 1
   ) o ON true
-  WHERE p.fact_index IS NOT NULL AND p.trigger_type = 'automatic'
+  WHERE p.fact_index IS NOT NULL AND p.trigger_type IN ('automatic','manual')
     AND (p.quality_ok IS NOT TRUE OR p.reachability_only)
 ), excluded_probe_errors AS (
   SELECT error_id FROM probe_evidence

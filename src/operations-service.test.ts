@@ -596,6 +596,20 @@ test("探活轮次持久化原生关联证据与数值质量事实，不保留�
   expect(JSON.stringify(saved)).not.toContain("must-not-persist");
 });
 
+test("多批探活遇到余额拦截后恢复，只统计实际发出的题", async () => {
+  const saved:Record<string,unknown>[] = [];
+  const store = {async addIdleProbeRound(input:Record<string,unknown>) { saved.push(input); }} as unknown as OperationsStore;
+  const service = new OperationsService({} as AppConfig,store,unusedReads);
+  const probe = (service as unknown as { idleProbe:{run:()=>Promise<Record<string,unknown>>} }).idleProbe;
+  for (const succeeded of [0,1]) {
+    probe.run = async () => ({ok:false, planned:1+succeeded, attempted:succeeded, succeeded, failed:0,
+      walletBlocked:1,monitorBalanceError:"private",monitorBalance:{balanceUsd:succeeded*100,replenished:succeeded>0}});
+    await service.runIdleProbe([],1+succeeded,{operationId:"blocked"+succeeded,triggerType:"manual"});
+    expect(saved.at(-1)).toMatchObject({status:succeeded ? "partial":"failed",failedCount:0,attemptedCount:succeeded,
+      monitorBalance:{blocked:1,checkFailed:true},errorSummary:"平台探活账号余额不足，未发送 1 道题"});
+  }
+});
+
 test("探活结果写入异常不再补写零尝试记录，执行与保存同时失败时保留两个原因", async () => {
   const saved:Record<string,unknown>[] = [];
   const store = {async addIdleProbeRound(input:Record<string,unknown>) {

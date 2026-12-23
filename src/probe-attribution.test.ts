@@ -70,6 +70,13 @@ test.skipIf(!process.env.TEST_OPERATIONS_POOL)("classify same-word wallet failur
         " SELECT error_id FROM excluded_probe_errors ORDER BY error_id",
         [JSON.stringify(probeLogFacts(other))]);
       expect(excluded.map(row => row.error_id)).toEqual([1,4,13,14]);
+      const manual = other.map(f => ({...f,trigger_type:"manual"}));
+      const manualRows = await tx.unsafe<Record<string, unknown>[]>("WITH "+probeAttributionSql.replace("$9","$1")+" SELECT * FROM probe_causes",
+        [JSON.stringify(probeLogFacts(manual))]);
+      const manualFacts = attributeProbes(manual,manualRows);
+      expect(manualFacts.map(f => f.cause)).toEqual(["billing","routing","unknown","unknown","upstream-http","upstream-billing","dns","link-timeout"]);
+      expect(probeWindows(manualFacts.slice(0,4)).reachability.size).toBe(0);
+      expect(probeWindows(manualFacts).reachability.get(32)).toBe("repeated-failure");
       const attributed = attributeProbes(other,proof);
       expect(attributed.map(f => f.cause)).toEqual(["billing","routing","unknown","unknown","upstream-http","upstream-billing","dns","link-timeout"]);
       const pass = {...other[0], quality_ok:true, http_status:200, request_id:"pass", client_request_id:null, error_marker:null};
