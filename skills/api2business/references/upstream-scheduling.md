@@ -692,8 +692,10 @@ bun skills/api2business/scripts/api2business-cli.ts upstreams group-sync \
     - 平台有缓存命中时，只有已知缓存读取样本至少 20 条且零命中的账号标记为 `compact`；
       其余账号标记为 `full`。两种标签不改变发送的 history。
     - 不得把未知缓存证据当作零命中；平台级无命中与账号级已确认零命中必须分别可见。
-- 探活轮次启动时先以 monitor-user 的实时余额为准；余额耗尽自动补到 owning YAML
-  配置的 `idleProbe.isolation.userBalance`，再执行专用 Key 请求。不得仅依赖
+- 每轮有候选时回读 monitor-user 的身份和余额。并发请求会预占费用，
+  余额降至 owning YAML 的 `idleProbe.isolation.userBalance` 一半或以下时，
+  通过原生余额接口补足差额并回读。身份或余额无效时不入账，记录检查错误。
+  不得仅依赖
   `.state/idle-probe/probe-keys.json` 的 `funded` 历史标记，也不得把余额修复当作
   业务成功；请求、普通用量、答案和轮次终态仍须全部成立。
     - 所有作用域、数学探活和工具探活共享同一段确定性 history：48 组固定算术示例，

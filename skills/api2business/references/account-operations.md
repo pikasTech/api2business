@@ -89,7 +89,7 @@ bun skills/api2business/scripts/api2business-cli.ts accounts tool-probe --scope 
 - `accounts idle-probe coverage --scope <configured-scope> --window-minutes <N> --over-api <absolute-http(s)-URL>`
   只读核对指定作用域在窗口内的专用 Key 记录；省略作用域时使用 owning YAML 默认作用域。
 - 每个 `accounts idle-probe run` 轮次开始前必须回读共享 monitor-user 的实时余额；
-  余额 `<= 0` 时按 `idleProbe.isolation.userBalance` 补到目标值，并把回读结果投影为
+  按[共享余额规则](upstream-scheduling.md#自动空闲探活选题)补足，并把末次回读和本次是否补过款投影为
   `monitorBalance`。持久化 `funded=true` 只是历史写入证据，不能跳过实时余额检查。
 - 余额补充仍走 Sub2API 原生 admin API 并保留常规审计；补充后继续同一轮探活，
   不能把“余额已修复”单独当作探活成功，仍须核对专用 Key 用量、HTTP、答案和终态。
