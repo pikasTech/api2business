@@ -100,6 +100,11 @@ export class OperationsStore {
         ADD COLUMN IF NOT EXISTS completed_at timestamptz;
       ALTER TABLE api2business_priority_plans
         ADD COLUMN IF NOT EXISTS execution_started_at timestamptz;
+      CREATE INDEX IF NOT EXISTS api2business_priority_plans_created_idx
+        ON api2business_priority_plans (created_at DESC);
+      CREATE INDEX IF NOT EXISTS api2business_priority_plans_interrupted_idx
+        ON api2business_priority_plans (id)
+        WHERE status='pending' AND execution_started_at IS NOT NULL;
       CREATE TABLE IF NOT EXISTS api2business_operation_audit (
         id uuid PRIMARY KEY,
         action text NOT NULL,

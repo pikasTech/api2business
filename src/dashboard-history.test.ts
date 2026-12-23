@@ -92,3 +92,29 @@ isolated("pressure sample sees a blocked main statement through the independent 
     } finally { held.release(); await store.close(); }
   }
 }, 45000);
+
+isolated("priority history keeps the latest plans and recovery only fails interrupted executions", async () => {
+  const store = storeForTest(false);
+  const sql = store["sql"];
+  try {
+    await store.migrate();
+    await store.migrate();
+    const indexes = await sql`SELECT indexname FROM pg_indexes
+      WHERE tablename='api2business_priority_plans'
+        AND indexname IN ('api2business_priority_plans_created_idx','api2business_priority_plans_interrupted_idx')`;
+    expect(indexes).toHaveLength(2);
+    await sql`INSERT INTO api2business_priority_plans
+      (id,created_at,expires_at,created_by,status,recent_call_limit,priorities,result,execution_started_at)
+      SELECT gen_random_uuid(), now() + n * interval '1 minute', now() + interval '1 day',
+        'test-priority-index', CASE WHEN n=1 THEN 'applied' ELSE 'pending' END,
+        n, '{}'::jsonb, '{}'::jsonb, CASE WHEN n<>2 THEN now() END
+      FROM generate_series(1,3) n`;
+    await store.withPriorityOptimizationQueue(async () => {
+      const rows = await store.priorityHistory(2) as Array<Record<string, unknown>>;
+      expect(Array.from(rows, r => [r.recent_call_limit, r.status])).toEqual([[3,"failed"],[2,"pending"]]);
+    });
+    const [applied] = await sql`SELECT status FROM api2business_priority_plans
+      WHERE created_by='test-priority-index' AND recent_call_limit=1`;
+    expect(applied.status).toBe("applied");
+  } finally { await store.close(); }
+});
