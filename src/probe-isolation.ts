@@ -50,6 +50,7 @@ interface ProbeKeyFile {
 }
 
 const MONITOR_EMAIL = "monitor-user@sub2api.platform-infra.local";
+const galleryKeyName = "api2business-probe-pelican";
 const MONITOR_USERNAME = "monitor-user";
 
 function monitorWallet(user: Row | undefined, userId: number) {
@@ -648,13 +649,13 @@ export class ProbeIsolationService {
       return await create();
     } catch (error) {
       if (!/API_KEY_COUNT_EXCEEDED|api key count limit reached/iu.test(String(error))) throw error;
-      const deleted = await this.pruneInactiveProbeKeys(userClient, file, deadline);
+      const deleted = await this.pruneInactiveProbeKeys(userClient, file, deadline, keyName === galleryKeyName);
       if (!deleted) throw error;
       return await create();
     }
   }
 
-  private async pruneInactiveProbeKeys(userClient: Sub2ApiClient, file: ProbeKeyFile, deadline?: number): Promise<boolean> {
+  private async pruneInactiveProbeKeys(userClient: Sub2ApiClient, file: ProbeKeyFile, deadline?: number, retiredOnly = false): Promise<boolean> {
     let page = 1;
     let pages = 1;
     do {
@@ -671,7 +672,7 @@ export class ProbeIsolationService {
         let disposable = false;
         try {
           const account = row(await this.admin.getAccount(candidateAccountId, this.remainingTimeout(deadline)));
-          disposable = String(account.status ?? "").toLowerCase() !== "active" || account.schedulable === false;
+          disposable = !retiredOnly && (String(account.status ?? "").toLowerCase() !== "active" || account.schedulable === false);
         } catch (error) {
           disposable = /HTTP 404\b/u.test(String(error));
         }
@@ -866,11 +867,11 @@ export class ProbeIsolationService {
       const file=this.readFile();
       const {email,password}=await this.ensureMonitorUser(file,groupId);
       const client=this.admin.fork({email,password});
-      const name="api2business-probe-pelican";
+      const name=galleryKeyName;
       const listed=await client.request<Paginated<Row>>(`/keys?page=1&page_size=100&search=${name}`);
       const matching=pageItems(listed).filter(item=>item.name===name);
       if(matching.length>1) throw new ToolProbeError("ambiguous_channel_key");
-      const key=matching[0] ?? await client.mutate<Row>("POST","/keys",{name,group_id:groupId}).catch(e=>{
+      const key=matching[0] ?? await this.createUserKey(client,name,groupId,file).catch(e=>{
         throw new ToolProbeError(/API_KEY_COUNT_EXCEEDED|api key count limit/i.test(String(e))?"channel_key_limit":"channel_key_create");
       });
       if(id(key.group_id)!==groupId || key.status!=="active" || typeof key.key!=="string" || !key.key)
