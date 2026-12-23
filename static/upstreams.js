@@ -160,7 +160,7 @@ async function upstreamsPage() {
       input.value = tail ? String(policy.priority) : standard
       note.hidden = !tail
       note.textContent = tail
-        ? `Codex 初始优先级为 ${policy.priority}。近 ${policy.retentionHours} 小时内最近 ${policy.windowSize} 次有效自动糖果题至少通过 ${policy.required} 次，才可参与排名。等待期间仍可能接到兜底请求。`
+        ? `Codex 初始优先级为 ${policy.priority}。近 ${policy.retentionHours} 小时内最近 ${policy.windowSize} 次自动糖果题至少通过 ${policy.required} 次，才可参与排名。等待期间仍可能接到兜底请求。`
         : ''
     }
     picker.addEventListener('change', update)

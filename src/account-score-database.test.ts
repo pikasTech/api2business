@@ -415,7 +415,7 @@ test("weighted percentile gives newer samples their declared influence", () => {
 test("wrong candy answers are not diluted by a thousand ordinary successes", () => {
   const row = { account_id: 1, success_requests: 1000, failure_requests: 0, first_token_samples: 1000, ttft_p95_ms: 1000 };
   const before = scoreRecentDatabaseRow(row,1000,scorePolicy);
-  const after = scoreRecentDatabaseRow(row,1000,scorePolicy,Date.now(),[],{valid:2,wrong:2,penalty:40});
+  const after = scoreRecentDatabaseRow(row,1000,scorePolicy,Date.now(),[],{valid:2,wrong:2,abnormal:0,penalty:40});
   expect(after.score).toBe(Number(before.score)-40);
   expect(after.grade).not.toBe(before.grade);
 });

@@ -75,7 +75,7 @@ test("recent five separate automatic judgments ignore retries, other models, mis
   const row = {success_requests:100, observed_attempts:100, failure_requests:0};
   const base = scoreRecentDatabaseRow(row,100,policy);
   expect(base.score).toBeGreaterThan(40);
-  expect(scoreRecentDatabaseRow(row,100,policy,Date.now(),[],{valid:4,wrong:1,penalty:15},fp).score)
+  expect(scoreRecentDatabaseRow(row,100,policy,Date.now(),[],{valid:4,wrong:0,abnormal:1,penalty:15},fp).score)
     .toBeCloseTo(Number(base.score)-35);
 });
 

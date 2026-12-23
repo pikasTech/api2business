@@ -493,7 +493,7 @@ export function scoreRecentDatabaseRow(
   policy: AppConfig["sub2api"]["scorePolicy"],
   now = Date.now(),
   billingErrorPatterns: string[] = [],
-  candy?: { valid: number; wrong: number; penalty: number },
+  candy?: { valid: number; wrong: number; abnormal: number; penalty: number },
   fingerprint?: FingerprintScore,
 ): Row {
   if (policy.ttftZeroScoreMs <= policy.ttftFullScoreMs) throw new Error("ttft zero-score boundary must exceed full-score boundary");

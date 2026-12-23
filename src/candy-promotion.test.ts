@@ -83,7 +83,7 @@ test("a later link between client and gateway IDs cannot turn two passes into th
   }
 });
 
-test("aliases and non-judgments cannot inflate passes, newest five valid judgments win", () => {
+test("automatic exceptions displace older passes in the newest five attempts", () => {
   const pass = {account_id:1, mode:"codex-candy",trigger_type:"automatic",quality_ok:true,request_id:"1",client_request_id:"client:1"};
   const a = [pass,{...pass,request_id:null},{...pass,client_request_id:null}];
   expect(candyAttempts(a).get(1)?.total).toBe(1);
@@ -95,9 +95,9 @@ test("aliases and non-judgments cannot inflate passes, newest five valid judgmen
     ...[false,true,false,false,true].map((quality_ok,i)=>({...pass,client_request_id:null,
       quality_ok,request_id:String(6+i),error_marker:quality_ok ? null : "wrong_answer"}))];
   const verdict = candyScores(facts).get(1)!;
-  expect(verdict).toEqual({valid:5,wrong:3,penalty:36});
-  expect(candyPasses(verdict)).toBe(2);
-  for (const bad of [null, {valid:99,wrong:0}, {valid:3,wrong:-1}, {valid:3.1,wrong:0}, {valid:3}]) {
+  expect(verdict).toEqual({valid:5,wrong:1,abnormal:3,penalty:48});
+  expect(candyPasses(verdict)).toBe(1);
+  for (const bad of [null, {valid:3,wrong:2,abnormal:2}, {valid:99,wrong:0}, {valid:3,wrong:-1}, {valid:3.1,wrong:0}, {valid:3}]) {
     expect(candyPasses(bad)).toBe(0);
   }
 });
