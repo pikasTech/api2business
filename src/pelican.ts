@@ -86,10 +86,19 @@ export function gallery(path:string,cfg:PelicanConfig,bind:()=>Promise<Send>) {
     }
     entry.durationMs=Date.now()-start;
     save(entry);
+    await fingerprint(entry,send);
+  }
+  async function resumeFingerprint(slot:number){
+    const row=report().samples.find(s=>s.slot===slot);
+    if(!row || row.status!=="ready" || row.model!==cfg.model || row.fingerprint)
+      throw Error("expected a matching completed drawing without a fingerprint");
+    await fingerprint(row,await bind());
+  }
+  async function fingerprint(entry:Entry,send:Send){
     const {confidence,reason,completed,bank,prediction,model}=await runFingerprint(cfg.model,send,1,undefined,
       {timeoutMs:cfg.timeoutMs,roundDeadline:Date.now()+cfg.timeoutMs});
-    entry.fingerprint={confidence,reason,completed,bank,prediction,model};
-    save(entry);
+    const fp={confidence,reason,completed,bank,prediction,model};
+    db.run("UPDATE samples SET data=json_set(data,'$.fingerprint',json(?)) WHERE slot=? AND group_id=? AND json_extract(data,'$.fingerprint') IS NULL",[JSON.stringify(fp),entry.slot,cfg.groupId]);
   }
   function report(now=Date.now()){
     const rows=db.query<{data:string},[number]>("SELECT data FROM samples WHERE group_id=? ORDER BY slot DESC").all(cfg.groupId);
@@ -108,5 +117,5 @@ export function gallery(path:string,cfg:PelicanConfig,bind:()=>Promise<Send>) {
     const timer=setInterval(tick,15000);
     return ()=>clearInterval(timer);
   }
-  return {start,collect,report,recover};
+  return {start,collect,report,recover,resumeFingerprint};
 }
