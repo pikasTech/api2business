@@ -30,7 +30,10 @@ probe_evidence AS MATERIALIZED (
       WHEN o.account_id = p.account_id AND o.error_phase = 'upstream' AND o.status_code >= 500
         AND o.upstream_status_code IS NULL
         AND lower(o.upstream_error_message) ~ '(no such host|dial (tcp|udp)|connection (refused|reset|closed)|timeout|timed out|deadline exceeded|tls handshake|unexpected eof|: eof|network is unreachable|no route to host)'
-        AND lower(o.upstream_error_message) !~ 'context cancel(l)?ed' THEN 'upstream-link'
+        AND lower(o.upstream_error_message) !~ 'context cancel(l)?ed' THEN
+          CASE WHEN lower(o.upstream_error_message) LIKE '%no such host%' THEN 'dns'
+            WHEN lower(o.upstream_error_message) ~ '(timeout|timed out|deadline exceeded)' THEN 'link-timeout'
+            ELSE 'upstream-link' END
       WHEN o.id IS NOT NULL THEN 'unknown'
       WHEN NOT p.reachability_only AND EXISTS (
         SELECT 1 FROM usage_logs u

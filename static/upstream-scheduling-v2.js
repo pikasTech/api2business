@@ -315,12 +315,22 @@ function renderAccounts() {
       : !promotion ? '当前生效' : `<span class="priority-effective">当前生效</span><span class="priority-progress" data-ready="${qualified}">${label}</span>`
     const reasonCounts = (counts, labels) => Object.entries(labels)
       .filter(([key]) => counts?.[key] > 0).map(([key, text]) => text + ' ' + number(counts[key]) + ' 次').join(' · ')
-    const reasons = reasonCounts(probe?.reasons, { protocol: '协议异常', 'upstream-http': '上游 HTTP 错误', 'upstream-link': '上游连接失败', 'upstream-billing': '上游额度不足' })
+    const reasons = reasonCounts(probe?.reasons, {
+      protocol: '协议异常', unexpected_text: '调用工具时返回了文字', call_count: '工具调用次数不符',
+      call_type_mismatch: '调用类型不符', wrong_tool: '工具名不符', missing_call_id: '缺少调用编号',
+      invalid_payload: '工具参数格式错误', challenge_mismatch: '题号不符', receipt_mismatch: '回执不匹配',
+      'upstream-http': '上游 HTTP 错误', 'upstream-link': '上游连接失败', 'upstream-billing': '上游额度不足',
+      dns: '域名解析失败', 'link-timeout': '访问上游超时',
+    })
     const excluded = reasonCounts(probe?.excluded, { billing: '平台探活余额不足', 'platform-billing': '平台计费异常', routing: '路由失败', unknown: '待核实' })
     const candyResult = probe?.total
       ? `<b>${number(probe.wrong + (probe.abnormal ?? 0))} / ${number(probe.total)}</b>${progress}<small>答错${number(probe.wrong)} 异常${number(probe.abnormal ?? 0)}${row.candy?.penalty ? ' 扣' + number(row.candy.penalty) + '分' : ''}</small>`
       : probe?.excluded ? `—${progress}<small>暂无计分样本</small>` : promotion ? `—${progress}<small>暂无自动题</small>` : '—'
-    const candyCell = candyResult + (reasons ? `<small>${reasons}</small>` : '') + (excluded ? `<small>未计分 · ${excluded}</small>` : '')
+    const fp = row.fingerprint
+    const fingerprint = fp?.valid > 0
+      ? `<small title="${escapeHtml(fp.model)} · 最近一次置信度 ${percent(fp.confidence, 2)}">指纹低于 ${percent(fp.threshold, 1)} · ${number(fp.low)}/${number(fp.valid)}${fp.penalty ? ' 扣' + number(fp.penalty) + '分' : ''}</small>`
+      : ''
+    const candyCell = candyResult + (reasons ? `<small>${reasons}</small>` : '') + fingerprint + (excluded ? `<small>未计分 · ${excluded}</small>` : '')
     const accountLabel = escapeHtml(row.accountName ?? row.accountId)
     const upstreamUrl = externalUpstreamUrl(row)
     const accountMarkup = upstreamUrl
@@ -402,7 +412,9 @@ function renderProbeHistory(history = {}) {
     probeDetails.set(key, details)
     const cacheCounts = noRequests ? '本轮无探活请求' : `命中 ${number(cache.hitCount)} · 未命中 ${number(cache.missCount)} · 未知 ${number(cache.unknownCount)} · 分母 ${number(known)}`
     const wallet = row.monitorBalance
-    const walletNote = wallet?.checkFailed ? '探活余额检查失败'
+    const walletNote = wallet?.blocked > 0 ? `余额不足 · 未发送 ${number(wallet.blocked)} 题`
+      : wallet?.checkFailed ? '探活余额检查失败'
+      : wallet?.recoveredByReadback ? '回读确认补款 · 余额 ' + usd(wallet.balanceUsd)
       : wallet?.balanceUsd != null ? (wallet.replenished ? '已补款 · 余额 ' : '探活余额 ') + usd(wallet.balanceUsd) : ''
     const mainRow = `<tr class="probe-main-row"><td data-label="开始时间">${escapeHtml(time(row.startedAt))}</td><td data-label="方式">${row.triggerType === 'automatic' ? '自动' : '手动'}</td><td data-label="状态">${escapeHtml(probeStatusLabel(row.status))}${walletNote ? `<small>${escapeHtml(walletNote)}</small>` : ''}</td><td data-label="探活缓存命中" class="probe-cache-cell"><span class="probe-cache-rate" data-state="${rateState}">${rateLabel}</span><small>${cacheCounts}</small></td><td data-label="缓存读取 / 重新计费" class="probe-token-cell">${noRequests ? '—' : cache.cacheReadTokens == null ? '未知' : number(cache.cacheReadTokens)}<small>${noRequests ? '未产生缓存读取' : `重新计费 ${cache.rebilledInputTokens == null ? '未知' : number(cache.rebilledInputTokens)}${Number(cache.unknownCount ?? 0) > 0 ? ` · ${number(cache.unknownCount)} 条未知` : ''}`}</small></td><td data-label="计划 / 就绪">${number(row.planned)} / ${number(row.ready)}</td><td data-label="成功 / 失败">${number(row.succeeded)} / ${number(row.failed)}</td><td data-label="未就绪">${number(row.unready)}</td><td data-label="完成时间">${escapeHtml(time(row.completedAt))}</td><td data-label="耗时">${number(Number(row.durationMs) / 1000, 1)} 秒</td><td data-label="明细"><button class="query-command probe-detail-toggle" type="button" data-probe-detail="${escapeHtml(row.operationId ?? index)}" aria-expanded="${expanded}" aria-controls="${escapeHtml(detailId)}">${expanded ? '收起' : '明细'}</button></td></tr>`
     const detailRow = `<tr id="${escapeHtml(detailId)}" class="probe-detail-row" data-probe-detail-row="${escapeHtml(row.operationId ?? index)}"${expanded ? '' : ' hidden'}>${expanded ? details() : ''}</tr>`

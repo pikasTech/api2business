@@ -50,7 +50,9 @@ test.skipIf(!process.env.TEST_OPERATIONS_POOL)("classify same-word wallet failur
         (12,NULL,51,'m','cm','business','billing_error',503,NULL,'billing unavailable',NULL,NULL,NULL),
         (13,32,51,'n','cn','upstream','upstream_error',503,NULL,NULL,NULL,'context canceled: dial tcp',NULL),
         (14,32,51,'o','co','upstream','upstream_error',503,NULL,NULL,NULL,'unclassified',NULL),
-        (15,32,51,'p','cp','upstream','api_error',403,403,NULL,NULL,'forbidden',NULL)`;
+        (15,32,51,'p','cp','upstream','api_error',403,403,NULL,NULL,'forbidden',NULL),
+        (16,32,51,'q','cq','upstream','upstream_error',503,NULL,NULL,NULL,'dial tcp: lookup example.test: no such host',NULL),
+        (17,32,51,'r','cr','upstream','upstream_error',503,NULL,NULL,NULL,'context deadline exceeded',NULL)`;
       await tx`INSERT INTO usage_logs VALUES (32,51,'client:ck'),(33,51,'client:cl')`;
       const facts = [{reachability_only:true}, ...Array.from("abcdefghijklm", (key,i) => ({
         ...failure, request_id:key==="c"?null:key, client_request_id:"client:c"+key,
@@ -58,7 +60,7 @@ test.skipIf(!process.env.TEST_OPERATIONS_POOL)("classify same-word wallet failur
       }))];
       const rows = await tx.unsafe<Record<string, unknown>[]>("WITH "+probeAttributionSql.replace("$9","$1")+" SELECT * FROM probe_causes",
         [JSON.stringify(probeLogFacts(facts))]);
-      const other = Array.from("adnopb", key => ({
+      const other = Array.from("adnopbqr", key => ({
         ...failure, mode:"submit_sum", request_id:key, client_request_id:"c"+key,
         http_status:403, reachability_only:false,
       }));
@@ -69,7 +71,7 @@ test.skipIf(!process.env.TEST_OPERATIONS_POOL)("classify same-word wallet failur
         [JSON.stringify(probeLogFacts(other))]);
       expect(excluded.map(row => row.error_id)).toEqual([1,4,13,14]);
       const attributed = attributeProbes(other,proof);
-      expect(attributed.map(f => f.cause)).toEqual(["billing","routing","unknown","unknown","upstream-http","upstream-billing"]);
+      expect(attributed.map(f => f.cause)).toEqual(["billing","routing","unknown","unknown","upstream-http","upstream-billing","dns","link-timeout"]);
       const pass = {...other[0], quality_ok:true, http_status:200, request_id:"pass", client_request_id:null, error_marker:null};
       expect(probeWindows([...attributed.slice(0,4), pass]).reachability.get(32)).toBe("passed");
       expect(probeWindows(attributed).reachability.get(32)).toBe("repeated-failure");
@@ -90,4 +92,12 @@ test("legacy math answers retain quality checks while unmatched HTTP failures st
   const pass = {...wrong, request_id:"c", quality_ok:true, error_marker:null};
   expect(probeWindows(attributeProbes([http, wrong, pass], [])).reachability.get(32)).toBe("failed");
   expect(probeWindows(attributeProbes([http, pass], [])).reachability.get(32)).toBe("passed");
+});
+
+test("count one explicit cause for each failed question and keep untrusted markers private", () => {
+  const facts = ["unexpected_text","receipt_mismatch","private-body","http_503","http_503"].map((error_marker,i) =>
+    ({...failure, error_marker, request_id:String(i), reachability_only:i>=3}));
+  const result = probeWindows(attributeProbes(facts,[{account_id:32,causes:{0:"reply",1:"reply",2:"reply",3:"dns",4:"link-timeout"}}]));
+  expect(result.attempts.get(32)?.reasons).toEqual({unexpected_text:1,receipt_mismatch:1,protocol:1,dns:1,"link-timeout":1});
+  expect(result.candy.get(32)?.penalty).toBe(60);
 });
