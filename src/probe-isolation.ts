@@ -18,6 +18,7 @@ import { checkRetirement } from "./retirement-check";
 import { runComboProbe, runSingleToolProbe, type ComboMode } from "./probe-combo";
 import type { ProbeTool } from "./probe-combo-attribution";
 import { probeCacheUsage } from "./probe-cache-usage";
+import { ToolProbeError } from "./probe-tool-stream";
 import { runFingerprint } from "./probe-fingerprint";
 import { runAutomaticToolProbe } from './automatic-tool-probe';
 
@@ -853,6 +854,33 @@ export class ProbeIsolationService {
       body: JSON.stringify(body),
     });
     return mode === "mixed" || mode === "functions" ? runComboProbe(model, mode, transport, send) : runSingleToolProbe(model, mode, transport, send);
+  }
+
+  async galleryChannel(cfg: import("./pelican-config").PelicanConfig) {
+    const {groupId,groupName}=cfg;
+    const group=await this.admin.request<Row>(`/admin/groups/${groupId}`);
+    if (id(group.id)!==groupId || group.name!==groupName || group.platform!=="openai" ||
+        group.status!=="active" || group.fallback_group_id || group.fallback_group_id_on_invalid_request)
+      throw new ToolProbeError("channel_mismatch");
+    const apiKey=await this.inLock(async()=>{
+      const file=this.readFile();
+      const {email,password}=await this.ensureMonitorUser(file,groupId);
+      const client=this.admin.fork({email,password});
+      const name="api2business-probe-pelican";
+      const listed=await client.request<Paginated<Row>>(`/keys?page=1&page_size=100&search=${name}`);
+      const matching=pageItems(listed).filter(item=>item.name===name);
+      if(matching.length>1) throw new ToolProbeError("ambiguous_channel_key");
+      const key=matching[0] ?? await client.mutate<Row>("POST","/keys",{name,group_id:groupId}).catch(e=>{
+        throw new ToolProbeError(/API_KEY_COUNT_EXCEEDED|api key count limit/i.test(String(e))?"channel_key_limit":"channel_key_create");
+      });
+      if(id(key.group_id)!==groupId || key.status!=="active" || typeof key.key!=="string" || !key.key)
+        throw new ToolProbeError("channel_key_mismatch");
+      return key.key;
+    });
+    const url=this.config.sub2api.idleProbe.isolation.gatewayBaseUrl+"/responses";
+    return (body:Row,signal:AbortSignal)=>fetch(url,{method:"POST",redirect:"error",signal,
+      headers:{accept:"text/event-stream","content-type":"application/json",authorization:"Bearer "+apiKey},
+      body:JSON.stringify(body)});
   }
 
   async automaticToolProbe(accountId: number, model: string, mode: 'codex-custom' | 'codex-candy' | 'submit_sum', scope: ProbeIsolationScope, timeoutMs: number, fingerprintParallelism: 0 | 1 | 2 = 0, roundDeadline = Infinity): Promise<Record<string, unknown>> {

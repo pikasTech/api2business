@@ -1,3 +1,4 @@
+import {configurePelican} from "./configure-pelican";
 import { configureWebProfiles } from './configure-web-profiles';
 import { samplePoolQuality } from "./sample-workflow";
 import {formatPatrolBrief} from "./patrol-brief";
@@ -1838,6 +1839,10 @@ export async function runCli(args: string[]): Promise<void> {
     if (summaryCommand === "config subscription-retirements") {
       if (!parsed.file || parsed.overApiUrl) throw new Error("config subscription-retirements requires local --file");
       return emit(configureRetirements(parsed.configPath,parsed.file,parsed.confirm),parsed.json);
+    }
+    if (summaryCommand === 'config pelican') {
+      if (!parsed.file || parsed.overApiUrl) throw Error('config pelican requires --file and targets local YAML');
+      return emit(configurePelican(parsed.configPath,parsed.file,parsed.confirm),parsed.json);
     }
     if (summaryCommand === 'config idle-probes') {
       if (!parsed.file || parsed.overApiUrl) throw new Error('config idle-probes requires --file and targets the local owning YAML');

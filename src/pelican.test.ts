@@ -1,0 +1,31 @@
+import {test,expect} from "bun:test";
+import {gallery,drawing} from "./pelican";
+import {parsePelican} from "./pelican-config";
+import {ProbeIsolationService} from "./probe-isolation";
+const cfg={groupId:42,groupName:"不降智",effort:"high",model:"model",timeoutMs:1000,keep:2};
+test("channel and fallback mismatch fail before any key access",async()=>{
+  expect(()=>parsePelican({...cfg,groupName:"混池"})).toThrow();
+  for(const delta of [{name:"混池"},{fallback_group_id:1},{fallback_group_id_on_invalid_request:1},{status:"disabled"}]){
+    const service=new ProbeIsolationService({} as any,{request:async()=>({id:42,name:cfg.groupName,status:"active",platform:"openai",...delta})} as any);
+    await expect(service.galleryChannel(cfg)).rejects.toThrow("channel_mismatch");
+  }
+});
+test("first attempt wins, separate fingerprint failure, bounded history",async()=>{
+  let drawings=0;
+  const g=gallery(":memory:",cfg,async()=>async body=>{
+    if(body.tool_choice) return new Response(null,{status:503});
+    drawings++;
+    const output=[{type:"message",content:[{type:"output_text",text:'<svg xmlns="http://www.w3.org/2000/svg"><path/></svg>'}]}];
+    return new Response("data: "+JSON.stringify({type:"response.completed",response:{status:"completed",output}})+"\n\n");
+  });
+  await Promise.all([g.collect(0),g.collect(1)]);
+  expect(drawings).toBe(1);
+  expect(g.report().samples[0]).toMatchObject({status:"ready",fingerprint:{confidence:null,completed:0}});
+  await g.collect(3600000);
+  await g.collect(7200000);
+  expect(g.report().samples.map(e=>e.slot)).toEqual([7200000,3600000]);
+});
+test("reject active or external markup",()=>{
+  for(const part of ['<script/>','<image href="https://example.org"/>','<path onload="a"/>','<foreignObject/>'])
+    expect(()=>drawing("<svg>"+part+"</svg>")).toThrow();
+});
