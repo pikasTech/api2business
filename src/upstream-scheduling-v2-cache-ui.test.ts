@@ -46,6 +46,7 @@ describe("upstream scheduling v2 probe cache UI", () => {
     expect(css).toContain("@media (max-width: 560px)");
     expect(css).toContain(".score-profile-switch { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%; overflow: visible; }");
     expect(css).toContain(".probe-cache-table { min-width: 1280px; }");
+    expect(css).toContain(".probe-main-row > td > small { display: block;");
     expect(css).toContain('.probe-cache-rate[data-state="miss"]');
     expect(css).toContain(".probe-detail-table .probe-account-name");
     expect(css).toContain("overflow-wrap: anywhere");

@@ -580,7 +580,7 @@ export class OperationsService {
           triggerType: context.triggerType,
           startedAt: startedAt.toISOString(),
           completedAt: new Date().toISOString(),
-          status: skipped ? "skipped" : unready > 0 || failed > 0
+          status: skipped ? "skipped" : unready > 0 || failed > 0 || Number(result.walletBlocked) > 0
             ? attempted > failed ? "partial" : "failed"
             : result.ok === true ? "succeeded" : "failed",
           plannedCount: Number(result.planned ?? 0),
