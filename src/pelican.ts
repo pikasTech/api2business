@@ -16,8 +16,9 @@ type Entry={
 };
 
 export function drawing(text:string) {
-  const svg=text.match(/<svg\b[\s\S]*?<\/svg\s*>/i)?.[0];
-  if (!svg || svg.length>512000 || /<!|<\s*(script|foreignObject|iframe|image|object|embed)\b|\son\w+\s*=|(?:href\s*=\s*["']|url\(\s*["']?)(?!#)|@import/i.test(svg))
+  // Ignore XML comments before locating the root, including examples of closing tags.
+  const svg=text.replace(/<!--[\s\S]*?-->/g,"").match(/<svg\b[\s\S]*?<\/svg\s*>/i)?.[0];
+  if (!svg || svg.length>512000 || /<!|<\?|<\s*(?:[\w.-]+:)?(?:script|foreignObject|iframe|image|object|embed)\b|\son\w+\s*=|href\s*=\s*["'](?!#)|url\((?!\s*["']?#)|@import/i.test(svg))
     throw new ToolProbeError("invalid_svg");
   return svg;
 }
