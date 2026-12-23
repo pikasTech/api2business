@@ -64,6 +64,12 @@ test("manual draw keeps the hour, original output stays private, startup can rec
     expect(g.report().samples[0].status).toBe("invalid_svg");
     expect(g.report().samples[1]).toMatchObject({status:"ready",fingerprint:{completed:0}});
     expect(JSON.stringify(g.report())).not.toContain("private");
+    const old=g.report().samples[1];
+    await expect(g.resumeFingerprint(0)).rejects.toThrow();
+    await expect(g.resumeFingerprint(88)).rejects.toThrow();
+    db.run("UPDATE samples SET data=json_remove(data,'$.fingerprint') WHERE slot=0");
+    await g.resumeFingerprint(0);
+    expect(g.report().samples[1]).toMatchObject({status:"ready",startedAt:old.startedAt,svg:old.svg,fingerprint:{completed:0}});
     await g.collect(7200000);
     expect(db.query("SELECT COUNT(*) AS n FROM drawing_outputs").get()).toEqual({n:1});
     db.close();

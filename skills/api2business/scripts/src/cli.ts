@@ -1840,10 +1840,12 @@ export async function runCli(args: string[]): Promise<void> {
       if (!parsed.file || parsed.overApiUrl) throw new Error("config subscription-retirements requires local --file");
       return emit(configureRetirements(parsed.configPath,parsed.file,parsed.confirm),parsed.json);
     }
-    if (summaryCommand === 'pelican collect') {
+    if (summaryCommand === 'pelican collect' || summaryCommand === 'pelican fingerprint') {
+      const slot=summaryCommand === 'pelican fingerprint' ? Number(parsed.id) : undefined;
+      if(slot!==undefined && (!Number.isSafeInteger(slot)||slot<=0)) throw Error('pelican fingerprint requires --id <slot>');
       if (parsed.overApiUrl) throw Error('pelican collect uses the local sampler');
       const {collectPelican}=await import('./collect-pelican');
-      const result=await collectPelican(loadConfig(parsed.configPath),parsed.confirm);
+      const result=await collectPelican(loadConfig(parsed.configPath),parsed.confirm,slot);
       if (!result.ok) process.exitCode=1;
       return emit(result,parsed.json);
     }
