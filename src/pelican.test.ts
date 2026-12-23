@@ -35,3 +35,37 @@ test("XML comments and quoted local gradients are valid in generated drawings",(
   for (const part of ['<x:script/>','<path fill="url( https://example.org )"/>','<!ENTITY x "z">','<path onclick="x"/>'])
     expect(()=>drawing("<svg><!-- drawing -->"+part+"</svg>")).toThrow();
 });
+test("support escaped XML, nested SVG and common missing namespaces",()=>{
+  const svg=drawing("示例\n&lt;svg&gt;&lt;svg&gt;&lt;use xlink:href=&quot;#wing&quot;/&gt;&lt;/svg&gt;&lt;/svg&gt;");
+  expect(svg).toContain('xmlns="http://www.w3.org/2000/svg"');
+  expect(svg).toContain("xmlns:xlink=");
+  expect(svg.endsWith("</svg></svg>")).toBe(true);
+  expect(()=>drawing("&lt;svg&gt;&lt;script/&gt;&lt;/svg&gt;")).toThrow();
+});
+test("manual draw keeps the hour, original output stays private, startup can recover without a request",async()=>{
+  const {Database}=await import("bun:sqlite");
+  const {mkdtempSync,rmSync}=await import("node:fs");
+  const dir=mkdtempSync("/tmp/iq-recovery-");
+  try{
+    const path=dir+"/samples.sqlite";
+    const g=gallery(path,cfg,async()=>async body=>{
+      if(body.tool_choice) return new Response(null,{status:503});
+      const output=[{type:"message",content:[{type:"output_text",text:"private <svg><script/></svg>"}]}];
+      return new Response("data: "+JSON.stringify({type:"response.completed",response:{status:"completed",output}})+"\n\n");
+    });
+    await g.collect(2);
+    await g.collect(88,true);
+    expect(g.report().samples.map(e=>e.slot)).toEqual([88,0]);
+    expect(JSON.stringify(g.report())).not.toContain("private");
+    const db=new Database(path);
+    expect(db.query("SELECT COUNT(*) AS n FROM drawing_outputs").get()).toEqual({n:2});
+    db.run("UPDATE drawing_outputs SET answer=? WHERE slot=0",["private <svg><!--wing--><path/></svg>"]);
+    g.recover();
+    expect(g.report().samples[0].status).toBe("invalid_svg");
+    expect(g.report().samples[1]).toMatchObject({status:"ready",fingerprint:{completed:0}});
+    expect(JSON.stringify(g.report())).not.toContain("private");
+    await g.collect(7200000);
+    expect(db.query("SELECT COUNT(*) AS n FROM drawing_outputs").get()).toEqual({n:1});
+    db.close();
+  }finally{rmSync(dir,{recursive:true});}
+});

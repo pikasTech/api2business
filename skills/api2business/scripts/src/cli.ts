@@ -1840,6 +1840,13 @@ export async function runCli(args: string[]): Promise<void> {
       if (!parsed.file || parsed.overApiUrl) throw new Error("config subscription-retirements requires local --file");
       return emit(configureRetirements(parsed.configPath,parsed.file,parsed.confirm),parsed.json);
     }
+    if (summaryCommand === 'pelican collect') {
+      if (parsed.overApiUrl) throw Error('pelican collect uses the local sampler');
+      const {collectPelican}=await import('./collect-pelican');
+      const result=await collectPelican(loadConfig(parsed.configPath),parsed.confirm);
+      if (!result.ok) process.exitCode=1;
+      return emit(result,parsed.json);
+    }
     if (summaryCommand === 'config pelican') {
       if (!parsed.file || parsed.overApiUrl) throw Error('config pelican requires --file and targets local YAML');
       return emit(configurePelican(parsed.configPath,parsed.file,parsed.confirm),parsed.json);
