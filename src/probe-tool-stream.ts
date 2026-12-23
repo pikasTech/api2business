@@ -85,7 +85,7 @@ async function eventData(response: Response, accept: (data: string) => boolean, 
   }
 }
 
-export async function readToolTurn(response: Response, onUsage?: (usage: unknown) => void, maxBytes?: number): Promise<Item[]> {
+export async function readToolTurn(response: Response, onUsage?: (usage: unknown) => void, maxBytes?: number, onEvent?: (event: Item) => void): Promise<Item[]> {
   const items: Item[] = [];
   let terminal: Item[] | undefined;
   let usage: unknown;
@@ -95,6 +95,7 @@ export async function readToolTurn(response: Response, onUsage?: (usage: unknown
     let event;
     try { event = JSON.parse(data); } catch { throw new ToolProbeError("invalid_stream"); }
     if (!event || typeof event.type !== "string") throw new ToolProbeError("invalid_stream");
+    onEvent?.(event);
     if (event.type === "response.incomplete") throw new ToolProbeError("stream_incomplete");
     if (event.type === "response.failed" || event.type === "error") {
       const message = event.response?.error?.message ?? event.error?.message ?? event.message;

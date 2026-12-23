@@ -2,7 +2,8 @@ import {Database} from "bun:sqlite";
 import {readFileSync,mkdirSync} from "node:fs";
 import {dirname} from "node:path";
 import {runFingerprint} from "./probe-fingerprint";
-import {readToolTurn,ToolProbeError} from "./probe-tool-stream";
+import {readDrawing} from "./pelican-stream";
+import {ToolProbeError} from "./probe-tool-stream";
 import type {PelicanConfig} from "./pelican-config";
 
 const prompt=readFileSync(new URL("./pelican.md",import.meta.url),"utf8").trim();
@@ -11,7 +12,7 @@ const hour=3600000;
 type Send=Parameters<typeof runFingerprint>[1];
 type Entry={
   slot:number; startedAt:number; model:string; effort:string; status:string;
-  durationMs?:number; svg?:string;
+  durationMs?:number; svg?:string; recoveredFrom?:string;
   fingerprint?:{confidence:number|null;reason:string;completed:number;bank?:string;prediction?:string;model:string};
 };
 
@@ -43,12 +44,12 @@ export function gallery(path:string,cfg:PelicanConfig,bind:()=>Promise<Send>) {
   db.exec("CREATE TABLE IF NOT EXISTS drawing_outputs(slot INTEGER PRIMARY KEY, group_id INTEGER NOT NULL, answer TEXT NOT NULL)");
   function recover(){
     const pending=db.query<{slot:number;answer:string},[number]>(
-      "SELECT slot,answer FROM samples JOIN drawing_outputs USING(slot,group_id) WHERE group_id=? AND json_extract(data,'$.status')='invalid_svg'"
+      "SELECT slot,answer FROM samples JOIN drawing_outputs USING(slot,group_id) WHERE group_id=? AND json_extract(data,'$.status') NOT IN ('ready','binding','binding_failed')"
     ).all(cfg.groupId);
     for (const {slot,answer} of pending) {
       let svg:string;
       try { svg=drawing(answer); } catch { continue; }
-      db.run("UPDATE samples SET data=json_set(data,'$.svg',?,'$.status','ready') WHERE slot=? AND group_id=? AND json_extract(data,'$.status')='invalid_svg'",[svg,slot,cfg.groupId]);
+      db.run("UPDATE samples SET data=json_set(data,'$.recoveredFrom',json_extract(data,'$.status'),'$.svg',?,'$.status','ready') WHERE slot=? AND group_id=? AND json_extract(data,'$.status') NOT IN ('ready','binding','binding_failed')",[svg,slot,cfg.groupId]);
     }
   }
   const save=(entry:Entry)=>db.run("UPDATE samples SET data=? WHERE slot=? AND group_id=?", [JSON.stringify(entry),entry.slot,cfg.groupId]);
@@ -75,11 +76,16 @@ export function gallery(path:string,cfg:PelicanConfig,bind:()=>Promise<Send>) {
     try {
       const response=await send({model:cfg.model,reasoning:{effort:cfg.effort},stream:true,store:false,
         input:[{role:"user",content:prompt}]},AbortSignal.timeout(cfg.timeoutMs));
-      const items=await readToolTurn(response,undefined,4*1024*1024);
-      const text=items.flatMap(item=>item.type==="message"&&Array.isArray(item.content)?item.content:[])
-        .filter(p=>p?.type==="output_text").map(p=>p.text).join("");
-      db.run("INSERT OR REPLACE INTO drawing_outputs VALUES(?,?,?)",[slot,cfg.groupId,text]);
-      entry.svg=drawing(text);
+      const store=(text:string)=>db.run("INSERT OR REPLACE INTO drawing_outputs VALUES(?,?,?)",[slot,cfg.groupId,text]);
+      const {text,failure,streamed}=await readDrawing(response,store);
+      try {
+        entry.svg=drawing(text);
+      } catch {
+        if(!streamed || streamed===text) throw new ToolProbeError(failure??"invalid_svg");
+        entry.svg=drawing(streamed);
+        store(streamed);
+      }
+      if(failure) entry.recoveredFrom=failure;
       entry.status="ready";
     } catch (e) {
       entry.status=e instanceof ToolProbeError?e.message:e instanceof Error&&e.name==="TimeoutError"?"timeout":"transport";

@@ -75,3 +75,80 @@ test("manual draw keeps the hour, original output stays private, startup can rec
     db.close();
   }finally{rmSync(dir,{recursive:true});}
 });
+
+test("failed, incomplete and missing terminals can still deliver a complete drawing once",async()=>{
+  for(const terminal of ["response.failed","response.incomplete","error","eof"]){
+    let requests=0;
+    const g=gallery(":memory:",cfg,async()=>async body=>{
+      if(body.tool_choice) return new Response(null,{status:503});
+      requests++;
+      const events=[
+        {type:"response.reasoning_text.delta",delta:"<svg>private</svg>"},
+        {type:"response.output_text.delta",delta:"<sv"},
+        {type:"response.output_text.delta",delta:"g><path/></svg>"},
+      ];
+      if(terminal!=="eof") events.push({type:terminal,delta:""});
+      return new Response(events.map(e=>"data: "+JSON.stringify(e)+"\n\n").join(""));
+    });
+    await g.collect(2);
+    g.recover();
+    await g.collect(4);
+    expect(requests).toBe(1);
+    expect(g.report().samples[0]).toMatchObject({status:"ready",svg:drawing("<svg><path/></svg>"),
+      recoveredFrom:terminal==="eof"?"missing_terminal":terminal==="response.incomplete"?"stream_incomplete":"stream_failed"});
+  }
+});
+
+test("incomplete or unsafe stream stays private and can be rechecked offline",async()=>{
+  const {Database}=await import("bun:sqlite");
+  const {mkdtempSync,rmSync}=await import("node:fs");
+  const dir=mkdtempSync("/tmp/iq-disconnect-");
+  try{
+    const path=dir+"/samples.sqlite";
+    const g=gallery(path,cfg,async()=>async body=>{
+      if(body.tool_choice) return new Response(null,{status:503});
+      const text="<svg><script/></svg>";
+      const events=[
+        {type:"response.output_text.delta",delta:"<svg>"},
+        {type:"response.output_text.done",text},
+        {type:"response.output_item.done",item:{type:"message",content:[{type:"output_text",text}]}},
+        {type:"response.failed"}
+      ];
+      return new Response(events.map(e=>"data: "+JSON.stringify(e)+"\n\n").join(""));
+    });
+    await g.collect(0);
+    using db=new Database(path);
+    expect(db.query("SELECT answer FROM drawing_outputs").get()).toEqual({answer:"<svg><script/></svg>"});
+    g.recover();
+    expect(g.report().samples[0].status).toBe("stream_failed");
+    expect(JSON.stringify(g.report())).not.toContain("script");
+    db.run("UPDATE drawing_outputs SET answer='<svg><path/>'");
+    g.recover();
+    expect(g.report().samples[0].status).toBe("stream_failed");
+    db.run("UPDATE drawing_outputs SET answer='<svg><path/></svg>'");
+    g.recover();
+    expect(g.report().samples[0]).toMatchObject({status:"ready",recoveredFrom:"stream_failed",fingerprint:{completed:0}});
+  }finally{rmSync(dir,{recursive:true});}
+});
+
+test("closed root is checkpointed before a dropped socket, even split across deltas",async()=>{
+  const {readDrawing}=await import("./pelican-stream");
+  let stored="";
+  let disconnect!:()=>void;
+  const response=new Response(new ReadableStream<Uint8Array>({
+    start(controller){
+      disconnect=()=>controller.error(new Error("network lost"));
+      for(const delta of ["<svg><path/></s","vg>"]){
+        controller.enqueue(new TextEncoder().encode("data: "+JSON.stringify({type:"response.output_text.delta",delta})+"\n\n"));
+      }
+    },
+  }));
+  const result=await readDrawing(response,text=>{
+    stored=text;
+    expect(response.body?.locked).toBe(true);
+    // Simulate transport loss immediately after the checkpoint.
+    disconnect();
+  });
+  expect(result.failure).toBe("stream_disconnected");
+  expect(stored).toBe("<svg><path/></svg>");
+});
