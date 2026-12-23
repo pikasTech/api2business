@@ -33,10 +33,10 @@ async function renderer() {
     decimal, fullTime, scopeLabel,
     document: { querySelector: node }, balanceNumber, buildSupplierQualityAssets,
     historyChartMarkup, sampleTimeDisplay, sortTableRows,
-    renderDonut: () => {}, renderHistoryChart: (svg: any, points: any[], options: any) => { svg.innerHTML = historyChartMarkup(points, options) }, updateTableSortHeaders: () => {},
+    renderProbeCacheSummary: () => {}, renderDonut: () => {}, renderHistoryChart: (svg: any, points: any[], options: any) => { svg.innerHTML = historyChartMarkup(points, options) }, updateTableSortHeaders: () => {},
   };
   runInNewContext(source.replace(/^import .*$/gm, "").replace("export async function", "async function")
-    + "\nthis.render = { state, renderQuota, renderAccounts, accountSortValue };", context);
+    + "\nthis.render = { state, renderQuota, renderAccounts, renderProbeHistory, accountSortValue };", context);
   return { node, ...context.render };
 }
 
@@ -180,4 +180,17 @@ test("V2 makes request quality and missing TTFT evidence explicit in hover detai
   expect(html).toContain("TTFT P95：无有效样本");
   expect(html).toContain("成功响应未记录 TTFT");
   expect(html).toContain("metric-help-warning");
+});
+
+test("probe history distinguishes replenishment, failed checks and unknown legacy balances", async () => {
+  const view = await renderer();
+  view.renderProbeHistory({records:[
+    { monitorBalance:{balanceUsd:100,replenished:true} },
+    { monitorBalance:{checkFailed:true} },
+    { monitorBalance:null },
+  ]});
+  const html = view.node("#v2-probe-body").innerHTML;
+  expect(html).toContain("已补款 · 余额 $100.000");
+  expect(html).toContain("探活余额检查失败");
+  expect(html).not.toContain("$0.000");
 });

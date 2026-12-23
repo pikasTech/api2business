@@ -49,7 +49,7 @@ export async function runFingerprint(model: string, send: Send, parallelism: 1 |
   const finish = (reason: string, confidence: number | null = null, bank?: string, prediction?: string) =>
     ({ model, reason, confidence, bank, prediction, requests, parallelism, completedAt:new Date().toISOString(), cachePrefixFingerprint, cacheMode:"full", stream:true, completed: samples.length, durationMs: Date.now() - started });
   const status = budget?.candyStatus;
-  if (status === 401 || status === 403 || status === 429) return finish(`skipped_candy_http_${status}`);
+  if (status === 401 || status === 403 || status === 429 || status === 502 || status === 503) return finish(`skipped_candy_http_${status}`);
   try {
     const challenges = generateChallenges(3);
     for (let i = 0; i < challenges.length;) {

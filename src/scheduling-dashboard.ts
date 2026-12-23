@@ -30,7 +30,7 @@ const historyFields = [
   "failure_reason","recovery_action","duration_ms",
 ];
 const roundFields = [
-  "operationId","triggerType","startedAt","completedAt","status","planned","ready","succeeded","failed","unready","durationMs",
+  "operationId","triggerType","startedAt","completedAt","status","planned","ready","succeeded","failed","unready","durationMs","monitorBalance",
 ];
 const syncFields = [
   "startedAt","completedAt","status","triggerType","durationMs","selectedCount","changedAccountCount",

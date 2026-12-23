@@ -568,12 +568,15 @@ test("探活轮次持久化原生关联证据与数值质量事实，不保留�
   const store = { async addIdleProbeRound(input: Record<string, unknown>) { saved = input; } } as unknown as OperationsStore;
   const service = new OperationsService({} as AppConfig, store, unusedReads);
   const probe = (service as unknown as { idleProbe: { run: () => Promise<Record<string, unknown>> } }).idleProbe;
-  probe.run = async () => ({ ok: true, results: [
+  probe.run = async () => ({ ok: true,
+    monitorBalance: {beforeUsd:30,balanceUsd:100,replenished:true,secret:"must-not-persist"},
+    monitorBalanceError:"must-not-persist", results: [
     { response: { ...evidence, apiKey: "must-not-persist", body: "must-not-persist" } },
     { response: { ...timeoutEvidence, ordinaryLogRecorded: false } },
     { response: { accountId: 43, clientRequestId: null } },
   ] });
   await service.runIdleProbe([], 1, { operationId: "original-round", triggerType: "manual", scope: "grok" });
+  expect(saved.monitorBalance).toMatchObject({beforeUsd:30,balanceUsd:100,replenished:true,checkFailed:true});
   const requestEvidence = saved.requestEvidence;
   expect(Array.isArray(requestEvidence)).toBe(true);
   if (!Array.isArray(requestEvidence)) throw new Error("requestEvidence must be persisted as an array");

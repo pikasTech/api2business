@@ -1,4 +1,5 @@
 import type { AppConfig, UpstreamSchedulingV2Scope } from "./config";
+import { probeWalletEvidence } from "./probe-wallet-evidence";
 import { automaticModelSyncAllowed } from "./model-sync-policy";
 import { collectRecentCallScoresFromDatabase } from "./account-score-database";
 import { buildAccountPriorityPlan } from "./account-priority-plan";
@@ -390,6 +391,7 @@ export class OperationsService {
         unready: Number(row.unready_count),
         durationMs: Number(row.duration_ms),
         errorSummary: row.error_summary,
+        monitorBalance: row.monitor_balance ?? null,
         requestEvidence,
         cache: summarizeProbeCacheEvidence(requestEvidence, Math.max(0, expected - evidenceCount)),
       };
@@ -588,6 +590,7 @@ export class OperationsService {
           unreadyCount: Array.isArray(result.unreadyAccountIds) ? result.unreadyAccountIds.length : 0,
           durationMs: Number(result.durationMs ?? Date.now() - startedAt.getTime()),
           errorSummary: idleProbeRoundErrorSummary(result),
+          monitorBalance: probeWalletEvidence(result),
           requestEvidence: Array.isArray(result.results) ? result.results.flatMap((item) => {
             const response = item?.response;
             if (!response || typeof response !== "object") return [];
