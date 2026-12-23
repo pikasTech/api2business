@@ -13,17 +13,19 @@ import {
   stableUpstreamErrorPatternsSql,
 } from "./scoring-error-policy";
 
+import { attributeCandy, candyAttributionSql } from "./candy-attribution";
 import { probeWindows, fingerprintScores, type FingerprintScore } from "./probe-outcomes";
 
 type Row = Record<string, unknown>;
 
 // The three diagnostic calls must not improve reliability or multiply a transport failure.
 export function probeLogFacts(facts: Row[]) {
-  return facts.flatMap(({fingerprint, ...fact}) => {
+  return facts.flatMap(({fingerprint, ...fact}, index) => {
+    if (fact.mode === "codex-candy" && fact.trigger_type === "automatic") fact.fact_index = index;
     const requests = (fingerprint as Row | null)?.requests;
     const ids = Array.isArray(requests) ? requests.flatMap(hop =>
       [hop?.requestId, hop?.clientRequestId && "client:" + hop.clientRequestId].filter(Boolean)) : [];
-    if (fact.reachability_only && !ids.length && !(Array.isArray(fact.setup_keys) && fact.setup_keys.some(Boolean))) return [];
+    if (fact.fact_index === undefined && fact.reachability_only && !ids.length && !(Array.isArray(fact.setup_keys) && fact.setup_keys.some(Boolean))) return [];
     return [{...fact, setup_keys: [...(Array.isArray(fact.setup_keys) ? fact.setup_keys : []), ...ids]}];
   });
 }
@@ -105,7 +107,7 @@ WITH bounded_probe_facts AS MATERIALIZED (
     LIMIT 1
   ) o ON true
   WHERE probe.quality_ok IS DISTINCT FROM true
-), target_accounts AS (
+), ${candyAttributionSql}, target_accounts AS (
   SELECT
     a.id AS account_id,
     a.name AS account_name,
@@ -388,9 +390,10 @@ account_stats AS (
   ) f ON true
   GROUP BY a.account_id
 )
-SELECT a.*, s.*
+SELECT a.*, s.*, c.causes
 FROM target_accounts a
 JOIN account_stats s USING (account_id)
+LEFT JOIN candy_causes c USING (account_id)
 ORDER BY a.account_id
 `;
 
@@ -771,7 +774,7 @@ export async function collectRecentCallScoresFromDatabase(
     const scope = config.operations?.upstreamSchedulingV2?.scopes.codex;
     const fingerprints = scope?.idleProbeMode === "codex-candy" && scope.fingerprintBatchSize && scope.fingerprintThresholdPercent
       ? fingerprintScores(idleProbeFacts, scope.fingerprintThresholdPercent / 100) : new Map<number, FingerprintScore>();
-    const {attempts, candy, reachability} = probeWindows(idleProbeFacts);
+    const {attempts, candy, reachability} = probeWindows(attributeCandy(idleProbeFacts, selected));
     const accounts = sortScores(selected
       .filter((row) => !isOAuthAccount(row))
       .map((row) => scoreRecentDatabaseRow(

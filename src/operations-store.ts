@@ -1094,6 +1094,7 @@ export class OperationsStore {
       WITH ranked AS MATERIALIZED (
         SELECT jsonb_build_object(
           'account_id', NULLIF(evidence->>'accountId', '')::bigint,
+          'group_id', CASE WHEN evidence->>'groupId' ~ '^[0-9]{1,16}$' THEN (evidence->>'groupId')::bigint END,
           'request_id', NULLIF(evidence->>'requestId', ''),
           'client_request_id', CASE WHEN evidence->>'requestKind' = 'single-tool' AND NULLIF(evidence->>'clientRequestId','') IS NOT NULL
             THEN 'client:' || (evidence->>'clientRequestId') ELSE NULLIF(evidence->>'clientRequestId', '') END,

@@ -77,15 +77,19 @@ test("V2 renders converted CNY balances while output and hourly usage remain USD
 test("Codex shows combined failures with separate wrong and abnormal counts", async () => {
   const view = await renderer();
   view.state.accounts = [
-    {accountId:1, candy:{penalty:36}, candyAttempts:{total:5,wrong:1,abnormal:2}, candyPromotion:{passed:2,required:3}},
+    {accountId:1, candy:{penalty:36}, candyAttempts:{total:5,wrong:1,abnormal:2,reasons:{protocol:1,"upstream-billing":1},excluded:{billing:4}}, candyPromotion:{passed:2,required:3}},
     {accountId:2, candyAttempts:{total:5,wrong:0}, candyPromotion:{passed:5,required:3}},
-    {accountId:3, candyPromotion:{passed:0,required:3}}, {accountId:4},
+    {accountId:3, candyPromotion:{passed:0,required:3}}, {accountId:4,candyAttempts:{total:0,excluded:{unknown:1}}},
   ];
   view.renderAccounts();
   const html = view.node("#v2-account-body").innerHTML;
   expect(html).toContain("3 / 5");
   expect(html).toContain("通过 2/3");
   expect(html).toContain("答错1 异常2 扣36分");
+  expect(html).toContain("协议1 · 上游余额1");
+  expect(html).toContain("未计分 · 平台余额4");
+  expect(html).toContain("暂无计分样本");
+  expect(html).toContain("未计分 · 待核实1");
   expect(html).toContain("达标 5 次");
   expect(html).toContain("通过 0/3");
   expect(html.split("candy-progress")).toHaveLength(4);

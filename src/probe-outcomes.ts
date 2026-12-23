@@ -54,6 +54,7 @@ export function recentProbeOutcomes(facts: Row[], keys = requestKeys(facts)) {
   for (const fact of facts) {
     const id = Number(fact.account_id);
     if (!Number.isSafeInteger(id) || typeof fact.quality_ok !== "boolean") continue;
+    if (fact.mode === "codex-candy" && fact.trigger_type === "automatic" && excludedCause(fact)) continue;
     const key = keys.get(fact) ?? (fact.completed_at ? id + ":at:" + fact.completed_at : "");
     const pair = samples.get(id) ?? new Map<string, boolean>();
     if (!key || pair.size >= 2 || pair.has(key)) continue;
@@ -80,7 +81,7 @@ export function poolProbeHealth(accounts: Row[], fresh: boolean) {
 
 // Score the same deduplicated attempts used by the dashboard and promotion.
 function scoreAttempts(attempts: ReturnType<typeof candyAttempts>) {
-  return new Map(Array.from(attempts, ([id, {total, wrong, abnormal}]) => {
+  return new Map(Array.from(attempts).filter(([, value]) => value.total > 0).map(([id, {total, wrong, abnormal}]) => {
     const penalty = probePenalty(wrong + abnormal, total);
     return [id, { valid: total, wrong, abnormal, penalty }] as const;
   }));
@@ -90,20 +91,46 @@ export function candyScores(facts: Row[]) {
   return scoreAttempts(candyAttempts(facts));
 }
 
+function excludedCause(fact: Row) {
+  if (fact.cause === "billing" || fact.cause === "routing") return fact.cause;
+  if (fact.cause === "unknown") return "unknown";
+  if (fact.cause === "upstream-http" || fact.cause === "upstream-link" || fact.cause === "upstream-billing") return null;
+  if (fact.reachability_only || (typeof fact.error_marker === "string" && /^(http_|timeout|transport_error|stream_timeout|stream_disconnected|sse_idle_timeout)/u.test(fact.error_marker))) return "unknown";
+  return null;
+}
+
+type CandyAttempts = {
+  total: number; wrong: number; abnormal: number;
+  excluded?: { billing: number; routing: number; unknown: number };
+  reasons?: Record<string, number>;
+};
+
 export function candyAttempts(facts: Row[], keys = requestKeys(facts)) {
-  const summaries = new Map<number, {total:number; wrong:number; abnormal:number}>();
+  const summaries = new Map<number, CandyAttempts>();
   const seen = new Set<string>();
   for (const fact of facts) {
     if (fact.mode !== "codex-candy" || fact.trigger_type !== "automatic") continue;
     const id = Number(fact.account_id);
-    const summary = summaries.get(id) ?? {total:0,wrong:0,abnormal:0};
+    const summary: CandyAttempts = summaries.get(id) ?? {total:0,wrong:0,abnormal:0};
     const key = keys.get(fact) ?? (fact.completed_at ? id + ":at:" + fact.completed_at : "");
     if (!Number.isSafeInteger(id) || summary.total >= CANDY_WINDOW_SIZE || !key || seen.has(key)) continue;
     seen.add(key);
+    summaries.set(id,summary);
+    const excluded = excludedCause(fact);
+    if (excluded) {
+      summary.excluded ??= {billing:0, routing:0, unknown:0};
+      summary.excluded[excluded]++;
+      continue;
+    }
     summary.total++;
     if (fact.error_marker === "wrong_answer" && !fact.reachability_only) summary.wrong++;
-    else if (!fact.quality_ok || fact.reachability_only) summary.abnormal++;
-    summaries.set(id,summary);
+    else if (!fact.quality_ok || fact.reachability_only) {
+      summary.abnormal++;
+      const reason = fact.cause === "upstream-http" || fact.cause === "upstream-link" || fact.cause === "upstream-billing"
+        ? fact.cause : "protocol";
+      summary.reasons ??= {};
+      summary.reasons[reason] = (summary.reasons[reason] ?? 0) + 1;
+    }
   }
   return summaries;
 }

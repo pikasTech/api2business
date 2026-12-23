@@ -89,9 +89,9 @@ test("automatic exceptions displace older passes in the newest five attempts", (
   expect(candyAttempts(a).get(1)?.total).toBe(1);
   const facts = [...a, {...pass,client_request_id:null,request_id:" "},
     {...pass,client_request_id:null,request_id:"2",trigger_type:"manual"},
-    {...pass,client_request_id:null,request_id:"3",reachability_only:true},
+    {...pass,client_request_id:null,request_id:"3",quality_ok:false,reachability_only:true,cause:"upstream-link"},
     {...pass,client_request_id:null,request_id:"4",quality_ok:false,error_marker:"call_count"},
-    {...pass,client_request_id:null,request_id:"5",quality_ok:false,error_marker:"http_500"},
+    {...pass,client_request_id:null,request_id:"5",quality_ok:false,error_marker:"http_500",cause:"upstream-http"},
     ...[false,true,false,false,true].map((quality_ok,i)=>({...pass,client_request_id:null,
       quality_ok,request_id:String(6+i),error_marker:quality_ok ? null : "wrong_answer"}))];
   const verdict = candyScores(facts).get(1)!;
