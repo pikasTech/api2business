@@ -79,17 +79,17 @@ test("Codex shows combined failures with separate wrong and abnormal counts", as
   view.state.accounts = [
     {accountId:1, candy:{penalty:36}, candyAttempts:{total:5,wrong:1,abnormal:2,reasons:{protocol:1,"upstream-billing":1},excluded:{billing:4}}, candyPromotion:{passed:2,required:3}},
     {accountId:2, candyAttempts:{total:5,wrong:0}, candyPromotion:{passed:5,required:3}},
-    {accountId:3, candyPromotion:{passed:0,required:3}}, {accountId:4,candyAttempts:{total:0,excluded:{unknown:1}}},
+    {accountId:3, candyPromotion:{passed:0,required:3}}, {accountId:4,candyAttempts:{total:0,excluded:{unknown:1,"platform-billing":2,routing:3}}},
   ];
   view.renderAccounts();
   const html = view.node("#v2-account-body").innerHTML;
   expect(html).toContain("3 / 5");
   expect(html).toContain("通过 2/3");
   expect(html).toContain("答错1 异常2 扣36分");
-  expect(html).toContain("协议1 · 上游余额1");
-  expect(html).toContain("未计分 · 平台余额4");
+  expect(html).toContain("协议异常 1 次 · 上游额度不足 1 次");
+  expect(html).toContain("未计分 · 平台探活余额不足 4 次");
   expect(html).toContain("暂无计分样本");
-  expect(html).toContain("未计分 · 待核实1");
+  expect(html).toContain("未计分 · 平台计费异常 2 次 · 路由失败 3 次 · 待核实 1 次");
   expect(html).toContain("达标 5 次");
   expect(html).toContain("通过 0/3");
   expect(html.split("candy-progress")).toHaveLength(4);

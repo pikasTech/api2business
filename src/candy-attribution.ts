@@ -11,7 +11,9 @@ candy_evidence AS MATERIALIZED (
       WHEN o.account_id IS NOT NULL AND o.account_id <> p.account_id THEN 'unknown'
       WHEN o.id IS NOT NULL AND lower(concat_ws(' ', o.error_message, o.error_body,
         o.upstream_error_message, o.upstream_error_detail)) LIKE ANY (${modelRoutingPatternsSql}) THEN 'routing'
-      WHEN o.account_id IS NULL AND o.error_phase IN ('request', 'business') AND o.error_type = 'billing_error' THEN 'billing'
+      WHEN o.account_id IS NULL AND o.error_phase IN ('request', 'business') AND o.error_type = 'billing_error' THEN
+        CASE WHEN lower(concat_ws(' ', o.error_message, o.error_body))
+          LIKE ANY (${nonScoreableBillingErrorPatternsSql}) THEN 'billing' ELSE 'platform-billing' END
       WHEN o.account_id IS NULL AND o.error_phase = 'routing' THEN 'routing'
       WHEN o.account_id = p.account_id AND ${explicitUpstreamErrorSql("o")} THEN
         CASE WHEN lower(concat_ws(' ', o.upstream_error_message, o.upstream_error_detail))
