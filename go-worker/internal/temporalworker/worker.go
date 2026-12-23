@@ -245,16 +245,15 @@ func ensureSchedules(c client.Client, cfg Config, replaceRunning bool) error {
 			if configured, ok := cfg.V2IdleProbeIntervals[scope]; ok && configured > 0 {
 				intervalSeconds = configured
 			}
-			// Round timeout and interval are workflow inputs. Startup replaces a
-			// running schedule so configuration changes do not remain pinned to
-			// stale inputs; the watchdog only restores a missing execution.
-			if err := startWorkflow(c, cadenceScheduleOptions(workflowID, cfg.TaskQueue, replaceRunning), "upstreamSchedulingV2IdleProbeScheduleWorkflow", ScheduleInput{
+			input := ScheduleInput{
 				IntervalMS:                  intervalSeconds * 1000,
 				RoundTimeoutMS:              cfg.IdleProbeTimeoutSeconds * 1000,
 				ActivityStartToCloseTimeout: cfg.ActivityTimeout,
 				MaximumAttempts:             1,
 				Scope:                       scope,
-			}); err != nil {
+			}
+			options := probeScheduleOptions(c, cfg, workflowID, input, replaceRunning)
+			if err := startWorkflow(c, options, probeWorkflowName, input); err != nil {
 				return err
 			}
 		}
@@ -402,7 +401,7 @@ func Run(ctx context.Context, cfg Config) error {
 	w.RegisterWorkflowWithOptions(ApiKeyCutoffWorkflow, workflow.RegisterOptions{Name: "apiKeyCutoffWorkflow"})
 	w.RegisterWorkflowWithOptions(ScoreRefreshScheduleWorkflow, workflow.RegisterOptions{Name: "scoreRefreshScheduleWorkflow"})
 	w.RegisterWorkflowWithOptions(UpstreamQuotaScheduleWorkflow, workflow.RegisterOptions{Name: "upstreamQuotaScheduleWorkflow"})
-	w.RegisterWorkflowWithOptions(UpstreamSchedulingV2IdleProbeScheduleWorkflow, workflow.RegisterOptions{Name: "upstreamSchedulingV2IdleProbeScheduleWorkflow"})
+	w.RegisterWorkflowWithOptions(UpstreamSchedulingV2IdleProbeScheduleWorkflow, workflow.RegisterOptions{Name: probeWorkflowName})
 	w.RegisterWorkflowWithOptions(BugTeamCostScheduleWorkflow, workflow.RegisterOptions{Name: "bugTeamCostScheduleWorkflow"})
 	w.RegisterWorkflowWithOptions(UpstreamSchedulingV2PriorityAutomationScheduleWorkflow, workflow.RegisterOptions{Name: "upstreamSchedulingV2PriorityAutomationScheduleWorkflow"})
 	w.RegisterWorkflowWithOptions(UpstreamSchedulingV2ModelSyncScheduleWorkflow, workflow.RegisterOptions{Name: "upstreamSchedulingV2ModelSyncScheduleWorkflow"})
