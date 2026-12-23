@@ -657,9 +657,9 @@ export class IdleAccountProbeService {
     const unreadyAccountIds = new Set<number>();
     let repairBudget = policy.provisionCandidateLimit;
     let monitorBalance: ProbeMonitorBalance | null = null;
+    let replenished = false;
     let monitorBalanceError: string | null = null;
     try {
-      let balanceChecked = false;
       for (let round = 1; round <= rounds; round += 1) {
         if (Date.now() >= roundDeadline) {
           results.push({ round, skipped: true, reason: "round-timeout" });
@@ -668,10 +668,13 @@ export class IdleAccountProbeService {
         const plan = await this.plan(accountIds, "automatic", scopeName);
         for (const id of plan.modelSkippedAccountIds as number[]) modelSkippedAccountIds.add(id);
         const plannedCandidates = plan.candidates as IdleProbeCandidate[];
-        if (plannedCandidates.length && !balanceChecked) {
-          balanceChecked = true;
+        if (plannedCandidates.length) {
           try {
-            monitorBalance = await this.isolation!.ensureMonitorBalance?.() ?? null;
+            const checked = await this.isolation!.ensureMonitorBalance?.(roundDeadline) ?? null;
+            if (checked) {
+              replenished ||= checked.replenished;
+              monitorBalance = { ...checked, replenished };
+            }
           } catch (error) {
             monitorBalanceError = error instanceof Error ? error.message : String(error);
           }

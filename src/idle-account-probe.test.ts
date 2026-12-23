@@ -593,7 +593,7 @@ test("idle probe reconciles the monitor wallet before a round", async () => {
   const isolation = {
     ensureMonitorBalance: async () => {
       balanceChecks += 1;
-      return { userId: 61, balanceUsd: 100, targetBalanceUsd: 100, replenished: true, observedAt: new Date().toISOString() };
+      return { userId: 61, balanceUsd: 100, targetBalanceUsd: 100, replenished: balanceChecks === 1, observedAt: new Date().toISOString() };
     },
     get: () => ({ accountId: 369, groupId: 51, keyCreated: false }),
     probe: async () => ({ classification: "alive", ordinaryLogRecorded: true, qualityOk: true }),
@@ -603,11 +603,11 @@ test("idle probe reconciles the monitor wallet before a round", async () => {
     account_status: "active", schedulable: true, group_ids: [51],
   }]), {} as never, isolation as never);
 
-  expect(await service.run([369], 1)).toMatchObject({
+  expect(await service.run([369], 2)).toMatchObject({
     ok: true,
     monitorBalance: { userId: 61, balanceUsd: 100, replenished: true },
   });
-  expect(balanceChecks).toBe(1);
+  expect(balanceChecks).toBe(2);
 });
 
 test("idle probe does not claim an ordinary log when the gateway never responds", async () => {
