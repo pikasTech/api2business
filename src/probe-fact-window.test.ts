@@ -31,6 +31,21 @@ test.skipIf(!process.env.TEST_OPERATIONS_POOL)("only answers completed in the sc
       expect(facts.map(row => row.request_id)).toEqual(["last","start"]);
       expect(candyPasses(candyScores(facts).get(accountId) ?? null)).toBe(2);
       expect((await read(1)).map(row => row.request_id)).toEqual(["last"]);
+      await store.addIdleProbeRound({
+        operationId:crypto.randomUUID(), scope:"codex", triggerType:"automatic",
+        startedAt:iso(from+1),completedAt:iso(from+5000),durationMs:4999,status:"failed",
+        plannedCount:1,readyCount:1,attemptedCount:1,succeededCount:0,failedCount:1,unreadyCount:0,errorSummary:null,
+        requestEvidence:[{accountId,groupId:51,requestKind:"single-tool",mode:"codex-candy",
+          qualityOk:false,ordinaryLogRecorded:false,completedAt:iso(from+4000),stage:"receipt",errorMarker:"timeout",
+          requestId:null,clientRequestId:null,httpStatus:null,requests:[
+            {stage:"call",requestId:"setup",clientRequestId:"c",httpStatus:200},
+            {stage:"receipt",requestId:null,clientRequestId:null,httpStatus:null},
+          ]}],
+      });
+      const partial = await read(10);
+      expect(partial[1]).toMatchObject({setup_keys:["setup","client:c"],request_id:null,client_request_id:null,
+        http_status:null,reachability_only:true,error_marker:"timeout"});
+      expect(candyPasses(candyScores(partial).get(accountId) ?? null)).toBe(2);
     } finally { await store.close(); }
   }
 }, 30000);

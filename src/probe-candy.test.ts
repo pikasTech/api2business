@@ -85,3 +85,20 @@ test("automatic candy preserves both hops and the verified receipt", async () =>
   });
   expect(result).toMatchObject({mode:"codex-candy",qualityOk:true,ordinaryLogRecorded:true,requestIds:["first","second"]});
 });
+
+test.each(["call","receipt"])("pre-header %s timeout never reuses a previous hop", async failing => {
+  const result = await runAutomaticToolProbe(1,2,"test","codex-candy","responses", async body => {
+    const last = (body.input as Record<string,string>[]).at(-1)!;
+    if (failing === "call" || last.output) throw new DOMException("timeout","TimeoutError");
+    const response = completed([{type:"custom_tool_call",name:"exec",call_id:"call",input:`text('${JSON.parse(last.content).challenge}:21')`}]);
+    response.headers.set("x-request-id","first");
+    response.headers.set("x-client-request-id","client-first");
+    return response;
+  });
+  expect(result).toMatchObject({stage:failing,qualityOk:false,reason:"timeout",ordinaryLogRecorded:false,
+    httpStatus:null,requestId:null,clientRequestId:null});
+  expect(result.requests).toHaveLength(failing === "receipt" ? 2 : 1);
+  expect(result.requests.at(-1)).toMatchObject({stage:failing,httpStatus:null,requestId:null,clientRequestId:null});
+  expect(result.requests.at(-1)!.headersElapsedMs).toBeGreaterThanOrEqual(0);
+  if (failing === "receipt") expect(result.requests[0]).toMatchObject({stage:"call",requestId:"first",clientRequestId:"client-first",httpStatus:200});
+});
