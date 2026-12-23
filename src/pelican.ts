@@ -17,9 +17,21 @@ type Entry={
 
 export function drawing(text:string) {
   // Ignore XML comments before locating the root, including examples of closing tags.
-  const svg=text.replace(/<!--[\s\S]*?-->/g,"").match(/<svg\b[\s\S]*?<\/svg\s*>/i)?.[0];
+  if (!/<svg\b/i.test(text) && /&lt;svg\b/i.test(text)) {
+    text=text.replaceAll("&lt;","<").replaceAll("&gt;",">").replaceAll("&quot;",'"').replaceAll("&#39;","'").replaceAll("&amp;","&");
+  }
+  const clean=text.replace(/<!--[\s\S]*?-->/g,"");
+  let depth=0, start=0, svg="";
+  for (const tag of clean.matchAll(/<\/?svg\b[^>]*>/gi)) {
+    if(tag[0].startsWith("</")){
+      if(depth && --depth===0){ svg=clean.slice(start,tag.index+tag[0].length); break; }
+    } else if(!tag[0].endsWith("/>") && depth++===0) start=tag.index;
+  }
   if (!svg || svg.length>512000 || /<!|<\?|<\s*(?:[\w.-]+:)?(?:script|foreignObject|iframe|image|object|embed)\b|\son\w+\s*=|href\s*=\s*["'](?!#)|url\((?!\s*["']?#)|@import/i.test(svg))
     throw new ToolProbeError("invalid_svg");
+  if(!/^<svg\b[^>]*\sxmlns\s*=/i.test(svg)) svg=svg.replace(/^<svg\b/i,'<svg xmlns="http://www.w3.org/2000/svg"');
+  if(/\bxlink:href\s*=/.test(svg) && !/\sxmlns:xlink\s*=/.test(svg))
+    svg=svg.replace(/^<svg\b/,'<svg xmlns:xlink="http://www.w3.org/1999/xlink"');
   return svg;
 }
 
@@ -27,13 +39,27 @@ export function gallery(path:string,cfg:PelicanConfig,bind:()=>Promise<Send>) {
   mkdirSync(dirname(path),{recursive:true,mode:0o700});
   const db=new Database(path,{create:true});
   db.exec("CREATE TABLE IF NOT EXISTS samples(slot INTEGER PRIMARY KEY, group_id INTEGER NOT NULL, data TEXT NOT NULL)");
+  // Keep the generated answer out of the public JSON, including rejected markup.
+  db.exec("CREATE TABLE IF NOT EXISTS drawing_outputs(slot INTEGER PRIMARY KEY, group_id INTEGER NOT NULL, answer TEXT NOT NULL)");
+  function recover(){
+    const pending=db.query<{slot:number;answer:string},[number]>(
+      "SELECT slot,answer FROM samples JOIN drawing_outputs USING(slot,group_id) WHERE group_id=? AND json_extract(data,'$.status')='invalid_svg'"
+    ).all(cfg.groupId);
+    for (const {slot,answer} of pending) {
+      let svg:string;
+      try { svg=drawing(answer); } catch { continue; }
+      db.run("UPDATE samples SET data=json_set(data,'$.svg',?,'$.status','ready') WHERE slot=? AND group_id=? AND json_extract(data,'$.status')='invalid_svg'",[svg,slot,cfg.groupId]);
+    }
+  }
   const save=(entry:Entry)=>db.run("UPDATE samples SET data=? WHERE slot=? AND group_id=?", [JSON.stringify(entry),entry.slot,cfg.groupId]);
-  async function collect(now=Date.now()){
-    const slot=Math.floor(now/hour)*hour;
+  async function collect(now=Date.now(),manual=false){
+    const slot=manual ? now : Math.floor(now/hour)*hour;
     const entry:Entry={slot,startedAt:now,model:cfg.model,effort:cfg.effort,status:"binding"};
     const claim=db.run("INSERT INTO samples VALUES(?,?,?) ON CONFLICT(slot) DO UPDATE SET data=excluded.data WHERE samples.group_id=excluded.group_id AND json_extract(samples.data,'$.status')='binding_failed' AND json_extract(samples.data,'$.startedAt')<excluded.slot+?",[slot,cfg.groupId,JSON.stringify(entry),now-slot-300000]);
     if (!claim.changes) return;
-    db.run("DELETE FROM samples WHERE slot < ?",[slot-(cfg.keep-1)*hour]);
+    const oldest=Math.floor(now/hour)*hour-(cfg.keep-1)*hour;
+    db.run("DELETE FROM samples WHERE slot < ?",[oldest]);
+    db.run("DELETE FROM drawing_outputs WHERE slot < ?",[oldest]);
     let send:Send;
     try { send=await bind(); }
     catch (e) {
@@ -52,6 +78,7 @@ export function gallery(path:string,cfg:PelicanConfig,bind:()=>Promise<Send>) {
       const items=await readToolTurn(response,undefined,4*1024*1024);
       const text=items.flatMap(item=>item.type==="message"&&Array.isArray(item.content)?item.content:[])
         .filter(p=>p?.type==="output_text").map(p=>p.text).join("");
+      db.run("INSERT OR REPLACE INTO drawing_outputs VALUES(?,?,?)",[slot,cfg.groupId,text]);
       entry.svg=drawing(text);
       entry.status="ready";
     } catch (e) {
@@ -65,7 +92,7 @@ export function gallery(path:string,cfg:PelicanConfig,bind:()=>Promise<Send>) {
     save(entry);
   }
   function report(now=Date.now()){
-    const rows=db.query<{data:string},[number,number]>("SELECT data FROM samples WHERE group_id=? ORDER BY slot DESC LIMIT ?").all(cfg.groupId,cfg.keep);
+    const rows=db.query<{data:string},[number]>("SELECT data FROM samples WHERE group_id=? ORDER BY slot DESC").all(cfg.groupId);
     const samples=rows.map(({data})=>{
       const entry=JSON.parse(data) as Entry;
       const expired=now-entry.startedAt>cfg.timeoutMs*2+60000;
@@ -75,10 +102,11 @@ export function gallery(path:string,cfg:PelicanConfig,bind:()=>Promise<Send>) {
     return {prompt,source,model:cfg.model,effort:cfg.effort,keep:cfg.keep,samples};
   }
   function start(){
+    recover();
     const tick=()=>void collect().catch(()=>console.warn("pelican","collection_failed"));
     tick();
     const timer=setInterval(tick,15000);
     return ()=>clearInterval(timer);
   }
-  return {start,collect,report};
+  return {start,collect,report,recover};
 }
