@@ -1619,7 +1619,7 @@ export class OperationsService {
   }
 
   async priorityHistory(accountId: number | null = null) {
-    const rows = await this.store.priorityHistory(this.config.operations.auditLimit) as Array<Record<string, unknown>>;
+    const rows = await this.store.priorityHistory(this.config.operations.auditLimit, accountId === null) as Array<Record<string, unknown>>;
     const historyRecords: Array<Record<string, unknown>> = rows.map((row) => {
         const priorities = typeof row.priorities === "string" ? JSON.parse(row.priorities) : row.priorities;
         const result = typeof row.result === "string" ? JSON.parse(row.result) : object(row.result);

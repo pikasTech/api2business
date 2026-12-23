@@ -1,3 +1,4 @@
+import { readPriorityHistory } from "./priority-history";
 import { modelSyncRounds, readModelSyncPage } from "./model-sync-history";
 import { observationErrorKind, observationSchema, persistSample } from "./observation-write";
 import { readRateChanges, saveRateDays } from "./observed-rates";
@@ -1533,18 +1534,11 @@ export class OperationsStore {
     });
   }
 
-  async priorityHistory(limit: number) {
-    return await this.readQuery(() => this.pools.get("history")`
-      SELECT id, created_at, execution_started_at, completed_at, created_by,
-        trigger_type, status, recent_call_limit, priorities, result, apply_result,
-        CASE WHEN completed_at IS NULL THEN NULL
-          ELSE EXTRACT(EPOCH FROM (
-            completed_at - COALESCE(execution_started_at, created_at)
-          )) * 1000
-        END AS duration_ms
-      FROM api2business_priority_plans
-      ORDER BY created_at DESC LIMIT ${limit}
-    `, this.readTimeoutMs, "history");
+  async priorityHistory(limit: number, summary = false) {
+    return await this.readQuery(
+      () => readPriorityHistory(this.pools.get("history"), limit, summary),
+      this.readTimeoutMs, "history",
+    );
   }
 
   async audit(action: string, status: string, operator: string, input: unknown, result: unknown) {
