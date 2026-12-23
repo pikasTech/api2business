@@ -13,7 +13,7 @@ import {
   stableUpstreamErrorPatternsSql,
 } from "./scoring-error-policy";
 
-import { attributeCandy, candyAttributionSql } from "./candy-attribution";
+import { attributeProbes, needsProbeAttribution, probeAttributionSql } from "./probe-attribution";
 import { probeWindows, fingerprintScores, type FingerprintScore } from "./probe-outcomes";
 
 type Row = Record<string, unknown>;
@@ -21,7 +21,7 @@ type Row = Record<string, unknown>;
 // The three diagnostic calls must not improve reliability or multiply a transport failure.
 export function probeLogFacts(facts: Row[]) {
   return facts.flatMap(({fingerprint, ...fact}, index) => {
-    if (fact.mode === "codex-candy" && fact.trigger_type === "automatic") fact.fact_index = index;
+    if (needsProbeAttribution(fact)) fact.fact_index = index;
     const requests = (fingerprint as Row | null)?.requests;
     const ids = Array.isArray(requests) ? requests.flatMap(hop =>
       [hop?.requestId, hop?.clientRequestId && "client:" + hop.clientRequestId].filter(Boolean)) : [];
@@ -34,13 +34,13 @@ const recentAccountAggregateSql = `
 WITH bounded_probe_facts AS MATERIALIZED (
   SELECT *
   FROM (
-    SELECT account_id, request_id, client_request_id,
+    SELECT account_id, fact_index, request_id, client_request_id,
       COALESCE(NULLIF(request_id, ''), NULLIF(client_request_id, ''),
         CONCAT('probe:', account_id::text, ':', completed_at::text)) AS request_key,
       completed_at, quality_ok, ttft_ms, error_marker, setup_keys,
       ROW_NUMBER() OVER (PARTITION BY account_id ORDER BY completed_at DESC) AS fact_rank
     FROM jsonb_to_recordset($9::jsonb) AS p(
-      reachability_only boolean,
+      fact_index int, reachability_only boolean,
       account_id bigint, request_id text, client_request_id text,
       completed_at timestamptz, quality_ok boolean, ttft_ms numeric, error_marker text, setup_keys jsonb
     )
@@ -83,9 +83,10 @@ WITH bounded_probe_facts AS MATERIALIZED (
   FROM jsonb_to_recordset($9::jsonb) AS p(account_id bigint, setup_keys jsonb),
     LATERAL jsonb_array_elements_text(setup_keys) AS setup(key)
   WHERE key IS NOT NULL GROUP BY account_id
-), failed_probe_facts AS MATERIALIZED (
+), ${probeAttributionSql}, failed_probe_facts AS MATERIALIZED (
   SELECT probe.account_id, probe.request_key, probe.completed_at,
     CASE
+      WHEN proof.cause IS NOT NULL THEN proof.cause IN ('reply','upstream-billing','upstream-http','upstream-link')
       WHEN o.id IS NULL THEN COALESCE(probe.error_marker, '') <> 'no-available-account'
       WHEN LOWER(CONCAT_WS(' ', o.error_message, o.error_body,
         o.upstream_error_message, o.upstream_error_detail)) LIKE ANY (${nonScoreableBillingErrorPatternsSql})
@@ -100,14 +101,15 @@ WITH bounded_probe_facts AS MATERIALIZED (
       ELSE false
     END AS scoreable
   FROM bounded_probe_facts probe
+  LEFT JOIN probe_evidence proof ON proof.account_id=probe.account_id AND proof.fact_index=probe.fact_index
   LEFT JOIN LATERAL (
     SELECT o.* FROM ops_error_logs o
-    WHERE o.request_id = probe.request_key
+    WHERE o.request_id = probe.request_key AND probe.fact_index IS NULL
     ORDER BY o.created_at DESC
     LIMIT 1
   ) o ON true
   WHERE probe.quality_ok IS DISTINCT FROM true
-), ${candyAttributionSql}, target_accounts AS (
+), target_accounts AS (
   SELECT
     a.id AS account_id,
     a.name AS account_name,
@@ -324,7 +326,9 @@ account_stats AS (
             )
         ) o
         LEFT JOIN setup_by_account setup ON setup.account_id = a.account_id
-        WHERE NOT COALESCE(setup.keys ? o.request_id, false)
+        -- A rejected probe must not re-enter the reliability window through the raw error branch.
+        WHERE o.id NOT IN (SELECT error_id FROM excluded_probe_errors)
+          AND NOT COALESCE(setup.keys ? o.request_id, false)
           AND NOT COALESCE(setup.keys ? ('client:' || NULLIF(o.client_request_id, '')), false)
           AND LOWER(COALESCE(o.error_type, '')) <> 'failover_event'
           AND o.created_at >= NOW() - ($5::int * INTERVAL '1 hour')
@@ -393,7 +397,7 @@ account_stats AS (
 SELECT a.*, s.*, c.causes
 FROM target_accounts a
 JOIN account_stats s USING (account_id)
-LEFT JOIN candy_causes c USING (account_id)
+LEFT JOIN probe_causes c USING (account_id)
 ORDER BY a.account_id
 `;
 
@@ -774,7 +778,7 @@ export async function collectRecentCallScoresFromDatabase(
     const scope = config.operations?.upstreamSchedulingV2?.scopes.codex;
     const fingerprints = scope?.idleProbeMode === "codex-candy" && scope.fingerprintBatchSize && scope.fingerprintThresholdPercent
       ? fingerprintScores(idleProbeFacts, scope.fingerprintThresholdPercent / 100) : new Map<number, FingerprintScore>();
-    const {attempts, candy, reachability} = probeWindows(attributeCandy(idleProbeFacts, selected));
+    const {attempts, candy, reachability} = probeWindows(attributeProbes(idleProbeFacts, selected));
     const accounts = sortScores(selected
       .filter((row) => !isOAuthAccount(row))
       .map((row) => scoreRecentDatabaseRow(
