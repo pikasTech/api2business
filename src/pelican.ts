@@ -2,6 +2,7 @@ import {Database} from "bun:sqlite";
 import {readFileSync,mkdirSync} from "node:fs";
 import {dirname} from "node:path";
 import {runFingerprint} from "./probe-fingerprint";
+import {retryDelay} from "./pelican-retry";
 import {readDrawing} from "./pelican-stream";
 import {ToolProbeError} from "./probe-tool-stream";
 import type {PelicanConfig} from "./pelican-config";
@@ -13,6 +14,7 @@ type Send=Parameters<typeof runFingerprint>[1];
 type Entry={
   slot:number; startedAt:number; model:string; effort:string; status:string;
   durationMs?:number; svg?:string; recoveredFrom?:string;
+  attempts?:{startedAt:number;status:string;durationMs?:number}[]; retryAt?:number;
   fingerprint?:{confidence:number|null;reason:string;completed:number;bank?:string;prediction?:string;model:string};
 };
 
@@ -36,6 +38,18 @@ export function drawing(text:string) {
   return svg;
 }
 
+function capture(entry:Entry,result:Awaited<ReturnType<typeof readDrawing>>,store:(text:string)=>void){
+  const {text,failure,streamed}=result;
+  try {
+    entry.svg=drawing(text);
+  } catch {
+    if(!streamed || streamed===text) throw new ToolProbeError(failure??"invalid_svg");
+    entry.svg=drawing(streamed);
+    store(streamed);
+  }
+  if(failure) entry.recoveredFrom=failure;
+}
+
 export function gallery(path:string,cfg:PelicanConfig,bind:()=>Promise<Send>) {
   mkdirSync(dirname(path),{recursive:true,mode:0o700});
   const db=new Database(path,{create:true});
@@ -54,6 +68,7 @@ export function gallery(path:string,cfg:PelicanConfig,bind:()=>Promise<Send>) {
   }
   const save=(entry:Entry)=>db.run("UPDATE samples SET data=? WHERE slot=? AND group_id=?", [JSON.stringify(entry),entry.slot,cfg.groupId]);
   async function collect(now=Date.now(),manual=false){
+    const hourEnd=Date.now()+hour-now%hour;
     const slot=manual ? now : Math.floor(now/hour)*hour;
     const entry:Entry={slot,startedAt:now,model:cfg.model,effort:cfg.effort,status:"binding"};
     const claim=db.run("INSERT INTO samples VALUES(?,?,?) ON CONFLICT(slot) DO UPDATE SET data=excluded.data WHERE samples.group_id=excluded.group_id AND json_extract(samples.data,'$.status')='binding_failed' AND json_extract(samples.data,'$.startedAt')<excluded.slot+?",[slot,cfg.groupId,JSON.stringify(entry),now-slot-300000]);
@@ -70,25 +85,48 @@ export function gallery(path:string,cfg:PelicanConfig,bind:()=>Promise<Send>) {
       // Binding failed before any inference. Recheck after a corrected configuration.
       return;
     }
-    entry.status="drawing";
-    save(entry);
+    const store=(text:string)=>db.run("INSERT OR REPLACE INTO drawing_outputs VALUES(?,?,?)",[slot,cfg.groupId,text]);
     const start=Date.now();
-    try {
-      const response=await send({model:cfg.model,reasoning:{effort:cfg.effort},stream:true,store:false,
-        input:[{role:"user",content:prompt}]},AbortSignal.timeout(cfg.timeoutMs));
-      const store=(text:string)=>db.run("INSERT OR REPLACE INTO drawing_outputs VALUES(?,?,?)",[slot,cfg.groupId,text]);
-      const {text,failure,streamed}=await readDrawing(response,store);
+    const delays=cfg.retryDelaysMs??[];
+    entry.attempts=[];
+    for(let i=0;i<=delays.length;i++){
+      const attempt:{startedAt:number;status:string;durationMs?:number}={startedAt:Date.now(),status:"drawing"};
+      entry.attempts.push(attempt);
+      entry.status="drawing";
+      save(entry);
+      let headers:Headers|undefined;
       try {
-        entry.svg=drawing(text);
-      } catch {
-        if(!streamed || streamed===text) throw new ToolProbeError(failure??"invalid_svg");
-        entry.svg=drawing(streamed);
-        store(streamed);
+        const response=await send({model:cfg.model,reasoning:{effort:cfg.effort},stream:true,store:false,
+          input:[{role:"user",content:prompt}]},AbortSignal.timeout(cfg.timeoutMs));
+        headers=response.headers;
+        capture(entry,await readDrawing(response,store),store);
+        attempt.status="ready";
+      } catch (e) {
+        attempt.status=e instanceof ToolProbeError?e.message:e instanceof Error&&e.name==="TimeoutError"?"timeout":headers?"drawing_error":"transport";
       }
-      if(failure) entry.recoveredFrom=failure;
-      entry.status="ready";
-    } catch (e) {
-      entry.status=e instanceof ToolProbeError?e.message:e instanceof Error&&e.name==="TimeoutError"?"timeout":"transport";
+      attempt.durationMs=Date.now()-attempt.startedAt;
+      const delay=retryDelay(attempt.status,delays[i],headers);
+      if(delay===undefined || Date.now()+delay>=hourEnd){
+        entry.status=attempt.status;
+        break;
+      }
+      entry.retryAt=Date.now()+delay;
+      save(entry);
+      await Bun.sleep(delay);
+      delete entry.retryAt;
+      if(Date.now()>=hourEnd){
+        entry.status=attempt.status;
+        break;
+      }
+      try { send=await bind(); }
+      catch {
+        // This slot already used inference. Do not release it for another scheduled claim.
+        entry.status="retry_binding_failed";
+        entry.durationMs=Date.now()-start;
+        save(entry);
+        return;
+      }
+      if(Date.now()>=hourEnd){ entry.status=attempt.status; break; }
     }
     entry.durationMs=Date.now()-start;
     save(entry);
@@ -110,7 +148,7 @@ export function gallery(path:string,cfg:PelicanConfig,bind:()=>Promise<Send>) {
     const rows=db.query<{data:string},[number]>("SELECT data FROM samples WHERE group_id=? ORDER BY slot DESC").all(cfg.groupId);
     const samples=rows.map(({data})=>{
       const entry=JSON.parse(data) as Entry;
-      const expired=now-entry.startedAt>cfg.timeoutMs*2+60000;
+      const expired=now-(entry.retryAt??entry.attempts?.at(-1)?.startedAt??entry.startedAt)>cfg.timeoutMs*2+60000;
       if(expired && ["binding","drawing"].includes(entry.status)) entry.status="interrupted";
       return {...entry,expired};
     });
