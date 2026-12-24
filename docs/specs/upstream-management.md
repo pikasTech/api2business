@@ -15,6 +15,20 @@
 - Codex、Claude、Grok、DeepSeek 和 Gemini 是平等作用域；作用域之间不得通过历史标签、URL 或混池结果
   互相推断账号归属。
 
+## 新增 GPT 上游的默认业务分组
+
+新增 OpenAI API-key 上游时，未另行指定分组就按下表分配。
+全部账号加入保不降智组，按账号类型选择另一个业务组。
+
+| 账号类型 | 保不降智 | GPT Pro/Plus 混池 | UltraFast |
+|---|---|---|---|
+| 普通账号（含 pro、plus、63a） | 加入 | 加入 | 不加入 |
+| UF（UltraFast） | 加入 | 不加入 | 加入 |
+
+创建前从当前平台的有效业务组解析 ID，显式传入完整业务分组。
+各账号的私有探活组由[新上游初始化](../../skills/api2business/references/upstream-scheduling.md#新上游初始化)单独绑定。
+这项默认分配只用于新增账号，不自动调整存量账号。
+
 ## 手动探针选题
 
 - 手动探针不调整账号调度；选题和质量判据见[手动工具探针](../../skills/api2business/references/upstream-scheduling.md#手动工具探针)。

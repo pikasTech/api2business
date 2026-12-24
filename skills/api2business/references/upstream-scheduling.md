@@ -1362,6 +1362,7 @@ bun skills/api2business/scripts/api2business-cli.ts upstream-scheduling-v2 revie
   - 动作参数和 Secret stdin 的共同合同以
     [CLI 工作区合同](../SKILL.md#工作区) 为准；先执行 `upstreams create --help`。
   - CLI 必须显式传入平台、实时解析的业务分组及 `--api-key-stdin`。
+    GPT 账号未指定分组时，按[默认业务分组](../../../docs/specs/upstream-management.md#新增-gpt-上游的默认业务分组)选组。
   - 预览不读取 Secret；只有 `--confirm` 才从标准输入读取密钥。
   - Codex 初始优先级与验收见[糖果题提档](#糖果题提档)。
   - 创建所需占位费率来自 owning YAML，省略 `--rate` 后自动探测并回写。
