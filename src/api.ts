@@ -1,5 +1,4 @@
-import {gallery} from "./pelican";
-import {resolve,dirname} from "node:path";
+import {gallery,pelicanPath} from "./pelican";
 import { OperationalObservability } from "./operational-observability";
 import { createServerContext } from "./bootstrap";
 import { loadConfig, startConfigHotReload } from "./config";
@@ -78,7 +77,7 @@ const observability = new OperationalObservability(config, operationsStore, read
 await observability.start();
 const handle=createHandler(dispatcher, config, context.auth, adminToken, target.secureCookies, operations, imports, purchases, lifecycle, upstreams, reads, context.runtime, executeWorkerOperation, upstreamSchedulingV2, observability);
 const cfg=config.pelican;
-const pelicans=cfg && gallery(resolve(config.rootDirectory,dirname(config.sub2api.idleProbe.isolation.secretFile),"pelican.sqlite"),
+const pelicans=cfg && gallery(pelicanPath(config),
   cfg,()=>probeIsolation.galleryChannel(cfg));
 const server = Bun.serve({
   idleTimeout: config.runtime.httpIdleTimeoutSeconds,

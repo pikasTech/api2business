@@ -876,10 +876,10 @@ export function operationHelp(args: string[]): Record<string, unknown> | null {
   if (position("config","subscription-retirements") >= 0) return {ok:true, command:"config subscription-retirements",
     usage:"config subscription-retirements --file <policy.json> [--confirm] [--json]",
     behavior:"预览或替换 owning YAML 的订阅退役策略。JSON 含 groupIds、models 和可选 edgeConfig。指定边缘配置时同步安装提示。清空需传空数组和空映射。热加载后另用 gateway service-policy 核对原生分组准入。"};
-  if (position('pelican','inspect') >= 0) return {ok:true,command:'pelican inspect',usage:'pelican inspect --id <slot>',behavior:'只读核对本机绘图记录、原文长度和可恢复性，不返回原文，不请求模型。'};
+  if (position('pelican','inspect') >= 0) return {ok:true,command:'pelican inspect',usage:'pelican inspect [--id <slot>] [--json]',behavior:'默认只读最新一条，返回最近成功与失败标识、退避配置、尝试结果、原文长度及恢复判定。按 lastFailure 传 --id 定位旧失败。不返回原文，不请求模型。'};
   if (position('pelican','fingerprint') >= 0) return {ok:true,command:'pelican fingerprint',usage:'pelican fingerprint --id <slot> [--confirm]',behavior:'默认预览。确认后仅为缺少指纹的已完成作品补采同渠道指纹，消耗渠道额度。按采样标识核对结果，不重新绘图。'};
   if (position('pelican','collect') >= 0) return {ok:true,command:'pelican collect',usage:'pelican collect [--confirm]',behavior:'默认预览。确认后使用本地画廊配置追加一张真实作品和指纹，消耗渠道额度。按返回的实际时间核对画廊，保留整点记录。'};
-  if (position('config','pelican') >= 0) return {ok:true,command:'config pelican',usage:'config pelican --file <yaml> [--confirm]',behavior:'写入本地小时画廊分组、模型、推理等级、时限和保留数量。null 停用。重启 API 生效。'};
+  if (position('config','pelican') >= 0) return {ok:true,command:'config pelican',usage:'config pelican --file <yaml> [--confirm]',behavior:'写入本地小时画廊分组、模型、推理等级、时限、保留数量及 retryDelaysMs。null 停用。重启 API 生效。'};
   if (position('config','idle-probes') >= 0) return {ok:true, command:'config idle-probes', usage:'config idle-probes --file <scope-policy.json> [--confirm]', behavior:'只修改本地 owning YAML。输入为作用域到 {mode?, models?, enabled?, intervalSeconds?, candyMinimumPasses?, fingerprintBatchSize?, fingerprintThresholdPercent?} 的对象，默认预览。指纹仅用于自动 Codex 糖果题，每轮前 N 个账号采样，0 关闭，启用需设置信心阈值（整数百分比）。Codex 糖果题使用最近 5 次有效判题，完整通过门槛为 2 到 5 次。未列出的字段保持原状。重新加载服务后核对调度计划。'};
   if (position('config','web-profiles') >= 0) return {
     ok:true, command:'config web-profiles', usage:`${entry} --config <owning-YAML> config web-profiles [--confirm] [--json]`,

@@ -1,5 +1,6 @@
-import {dirname,resolve} from "node:path";
-import {gallery} from "../../../../src/pelican";
+import {Database} from "bun:sqlite";
+import {ToolProbeError} from "../../../../src/probe-tool-stream";
+import {gallery,drawing,pelicanPath,readSamples} from "../../../../src/pelican";
 import {ProbeIsolationService} from "../../../../src/probe-isolation";
 import {Sub2ApiClient} from "../../../../src/sub2api-client";
 import {readSub2ApiCredentials} from "../../../../src/secrets";
@@ -11,31 +12,43 @@ export async function collectPelican(config:AppConfig,confirm:boolean,slot?:numb
   const plan={command:slot===undefined?"pelican collect":"pelican fingerprint",slot,groupId:cfg.groupId,groupName:cfg.groupName,model:cfg.model,effort:slot===undefined?cfg.effort:"low"};
   if(!confirm) return {...plan,ok:true,mutation:false};
   const probe=new ProbeIsolationService(config,new Sub2ApiClient(config,readSub2ApiCredentials(config)));
-  const feed=gallery(resolve(config.rootDirectory,dirname(config.sub2api.idleProbe.isolation.secretFile),"pelican.sqlite"),
+  const feed=gallery(pelicanPath(config),
     cfg,()=>probe.galleryChannel(cfg));
   const now=slot??Date.now();
   if(slot===undefined) await feed.collect(now,true);
   else await feed.resumeFingerprint(slot);
   const row=feed.report().samples.find(s=>s.slot===now);
-  return {...plan,ok:row?.status==="ready" && (slot===undefined || row.fingerprint?.completed===3),mutation:true,startedAt:now,status:row?.status,durationMs:row?.durationMs,fingerprint:row?.fingerprint};
+  return {...plan,slot:now,attempts:row?.attempts,bindingReason:row?.bindingReason,ok:row?.status==="ready" && (slot===undefined || row.fingerprint?.completed===3),mutation:true,startedAt:row?.startedAt,status:row?.status,durationMs:row?.durationMs,fingerprint:row?.fingerprint};
 }
 
-export async function inspectPelican(config:AppConfig,slot:number) {
+export function inspectPelican(config:AppConfig,slot?:number) {
   const cfg=config.pelican;
   if(!cfg) throw Error("pelican disabled");
-  const {Database}=await import("bun:sqlite");
-  const {drawing}=await import("../../../../src/pelican");
-  const db=new Database(resolve(config.rootDirectory,dirname(config.sub2api.idleProbe.isolation.secretFile),"pelican.sqlite"),{readonly:true});
-  try {
-    const row=db.query<{status:string;answer:string|null},[number,number]>(
-      "SELECT json_extract(data,'$.status') AS status,answer FROM samples LEFT JOIN drawing_outputs USING(slot,group_id) WHERE slot=? AND group_id=?"
-    ).get(slot,cfg.groupId);
-    if(!row) throw Error("sample not found");
-    let recoverable=false;
-    if(row.answer) {
-      try { recoverable=Boolean(drawing(row.answer)); } catch { /* rejected drawing */ }
+  using db=new Database(pelicanPath(config),{readonly:true});
+  const summary={command:"pelican inspect",groupId:cfg.groupId,retryDelaysMs:cfg.retryDelaysMs??[]};
+  const {entry,answer,recent}=db.transaction(()=>{
+    const samples=readSamples(db,cfg,Date.now(),true);
+    const entry=slot===undefined?samples[0]:samples.find(s=>s.slot===slot);
+    if(!entry) throw Error("pelican sample not found: group="+cfg.groupId+" slot="+(slot??"latest"));
+    const output=db.query<{answer:string},[number,number]>(
+      "SELECT answer FROM drawing_outputs WHERE group_id=? AND slot=?"
+    ).get(cfg.groupId,entry.slot);
+    const recent={
+      lastReady:samples.find(s=>s.status==="ready")?.slot??null,
+      lastFailure:samples.find(s=>!["ready","binding","drawing"].includes(s.status))?.slot??null,
+    };
+    return {entry,answer:output?.answer??null,recent};
+  })();
+  let rejection:string|undefined;
+  if(answer===null) rejection="missing_output";
+  else {
+    try { drawing(answer); } catch (error) {
+      if(!(error instanceof ToolProbeError)) throw error;
+      rejection=error.message;
     }
-    return {ok:true,command:"pelican inspect",slot,groupId:cfg.groupId,status:row.status,
-      stored:row.answer!==null,bytes:Buffer.byteLength(row.answer??""),recoverable};
-  } finally { db.close(); }
+  }
+  const {status,startedAt,durationMs,recoveredFrom,attempts,retryAt,bindingReason,fingerprint}=entry;
+  return {ok:true,...summary,...recent,slot:entry.slot,status,startedAt,durationMs,recoveredFrom,
+    attempts,retryAt,bindingReason,fingerprintReason:fingerprint?.reason,
+    stored:answer!==null,bytes:Buffer.byteLength(answer??""),recoverable:!rejection,rejection};
 }
