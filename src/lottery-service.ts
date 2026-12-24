@@ -123,15 +123,19 @@ export class LotteryService {
       const trendDays = options.trendDays && options.trendDays - history.length;
       type RateEvent = Record<string, unknown> & { account_id: string | number; at: string | Date };
       let rates: RateEvent[] = [];
+      let failedWindow: {start:string; end:string} | undefined;
       let costError = this.costStore ? null : "成本历史未接入";
       if (this.costStore) {
         try {
-          const days = Math.max(this.config.ranking.windowDays, trendDays ?? 1);
+          // Even an incremental usage query needs the same rate history as
+          // a full weekly refresh, including infrequently sampled accounts.
+          const days = Math.max(this.config.ranking.windowDays, trendDays ?? 1, 7);
           let until = now.toISOString();
           let anchors = new Set<string>();
           for (let offset = 0; offset < days; offset += 7) {
             const span = Math.min(days, offset + 7);
             const since = local.minus({ days: span - 1 }).startOf("day").toUTC().toISO()!;
+            failedWindow = {start:since,end:until};
             const batch: RateEvent[] = await this.costStore.observedCostRates(since, until);
             // An older segment cannot supply evidence missing in the newer one.
             if (offset > 0) {
@@ -147,7 +151,9 @@ export class LotteryService {
           }
         } catch (error) {
           costError = rates.length ? "较早日期成本历史读取失败，保留近期数据" : "成本历史读取失败";
-          console.error(JSON.stringify({component:"ranking-costs", errorType:error instanceof Error ? error.name : "unknown", valuesPrinted:false}));
+          const errorType = error instanceof Error ? error.name : "unknown";
+          if (failedWindow) costError += `（${failedWindow.start} 至 ${failedWindow.end}，${errorType}）`;
+          console.error(JSON.stringify({component:"ranking-costs", failedWindow, errorType, valuesPrinted:false}));
         }
       }
       // Contract estimates replace every wallet observation for the selected
@@ -207,8 +213,8 @@ export class LotteryService {
         const actualCost = sales.reduce((sum,row) => sum + row.actualCost, 0);
         const requests = sales.reduce((sum,row) => sum + row.requests, 0);
         const tokens = sales.reduce((sum,row) => sum + row.tokens, 0);
-        const { revenueCny, profitCny, margin, missingRecords, records } = economics;
-        Object.assign(today, { actualCost, requests, tokens, revenueCny, profitCny, margin, missingRecords, records });
+        const { revenueCny, profitCny, margin, missingRecords, records, walletRateRecords, walletRateCostCny } = economics;
+        Object.assign(today, { actualCost, requests, tokens, revenueCny, profitCny, margin, missingRecords, records, walletRateRecords, walletRateCostCny });
       }
       return {
         excludeInternal, trend, costError, economics, totals,

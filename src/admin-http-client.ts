@@ -157,7 +157,11 @@ export class AdminHttpClient {
       body: JSON.stringify({ accountIds, ...(scope ? { scope } : {}) }),
     });
   }
-  ranking(): Promise<Record<string, unknown>> { return this.request("/api/ranking"); }
+  ranking(days?: 7 | 30): Promise<Record<string, unknown>> {
+    if (!days) return this.request("/api/ranking");
+    return this.request(`/api/ranking?days=${days}&excludeInternal=true`,
+      {headers:{"x-api2business-refresh":"1"}}, 120000);
+  }
   lottery(): Promise<Record<string, unknown>> { return this.request("/api/lottery"); }
   workflowSubmit(command: Record<string, unknown>): Promise<Record<string, unknown>> {
     return this.request("/api/admin/workflows", { method: "POST", body: JSON.stringify({ command }) });

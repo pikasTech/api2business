@@ -9,6 +9,7 @@ import { addSchedulingScope } from "./configure-scope";
 import { followup, summarizeFollowup } from "./patrol-followup";
 import { collectPatrol } from "./patrol";
 import { verifyObservationWindow } from "./observability-fixture";
+import { readMargin } from "./usage-margin";
 import { observabilityHelp, configureObservability, compactObservation, checkObservability } from "./observability";
 import { configureEconomics } from "./configure-economics";
 import { configureIdleProbes } from './configure-idle-probes';
@@ -455,7 +456,7 @@ function help(): Record<string, unknown> {
       "upstream-scheduling-v2 model-sync plan|run|history [--scope <configured-scope>] [--accounts id,...] [--confirm] --over-api <absolute-http(s)-URL>",
       "reads status --over-api <absolute-http(s)-URL>",
       "reads runtime --group <positive-id> --platform openai|anthropic|grok|deepseek|opencode_go|command_code|gemini --over-api <absolute-http(s)-URL> (read-only live availability/concurrency/native version)",
-      "observability patrol|followup|report|web-performance|costs|probe-costs|get|check|configure --help",
+      "observability patrol|followup|report|web-performance|margin|costs|probe-costs|get|check|configure --help",
       "errors aggregate [--start ISO --end ISO] [--limit N] [--top N] [--account <id-or-name>] [--group <id-or-exact-name>] [--model <exact-id>]",
       "errors diagnose [--start ISO --end ISO] [--request-id <request-id>] [--model <exact-id>] [--limit N] [--top N] [--account <id-or-name>] [--group <id-or-exact-name>]",
       "errors cooldowns [--since <ISO>] [--until <ISO>] [--limit N] [--account <id-or-name>] [--model <exact-id>]",
@@ -1074,6 +1075,10 @@ async function remote(parsed: Parsed, config: ReturnType<typeof loadConfig>, tar
     }
     if (parsed.command[1] === "report") return compactObservation(await client.observationReport(parsed.start,parsed.end),parsed.includeRecords);
     if (parsed.command[1] === "consumption-stalls") return await client.observationConsumptionStalls(parsed.start,parsed.end);
+    if (parsed.command.join(" ") === "observability margin") {
+      if (parsed.start || parsed.end) throw Error("observability margin 使用 --days 7|30，不接受 --start 或 --end");
+      return readMargin(client, parsed.days ?? 7, parsed.includeRecords);
+    }
     if (parsed.command[1] === "costs") return compactObservation(await client.observationCosts(parsed.start,parsed.end),parsed.includeRecords);
     if (parsed.command[1] === "probe-costs") {
       const days = parsed.days ?? 7;
@@ -1082,7 +1087,7 @@ async function remote(parsed: Parsed, config: ReturnType<typeof loadConfig>, tar
     }
     if (parsed.command[1] === "get" && parsed.id) return compactObservation(await client.observationGet(parsed.id),parsed.includeRecords);
     if (parsed.command[1] === "check") return await checkObservability(client,parsed.rounds ?? 3);
-    throw new Error("observability requires patrol, followup, report, web-performance, consumption-stalls, costs, probe-costs, get --id, check, verify or configure --file");
+    throw new Error("observability requires patrol, followup, report, web-performance, consumption-stalls, margin, costs, probe-costs, get --id, check, verify or configure --file");
   }
   const [group, action] = parsed.command;
   if (group === "bugteam" && action === "cost-monitor") {

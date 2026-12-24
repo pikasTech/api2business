@@ -6,7 +6,7 @@ import { audioRequestSql, customerBillingLimitSql } from "./scoring-error-policy
 // USD).  It is request-independent, so a missing provider multiplier can still be
 // priced at the request-time sale multiplier without backfilling a current rate.
 export const observedRateEventsSql = `rate_samples AS (
-  SELECT DISTINCT account_id,at,rate_cny,wallet_rate_cny FROM jsonb_to_recordset($3::jsonb)
+  SELECT DISTINCT account_id,at,rate_cny,wallet_rate_cny FROM jsonb_to_recordset($3::text::jsonb)
     AS r(account_id bigint,at timestamptz,rate_cny double precision,wallet_rate_cny double precision)
 ), rate_changes AS (
   SELECT *,LAG(rate_cny) OVER (PARTITION BY account_id ORDER BY at,rate_cny,wallet_rate_cny) AS previous_rate,

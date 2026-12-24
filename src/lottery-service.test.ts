@@ -99,6 +99,7 @@ test("a failed older rate segment preserves the recent margin and today's snapsh
   expect(calls).toHaveLength(2);
   if (!("trend" in result)) throw new Error("missing trend");
   expect(result.costError).toContain("保留近期");
+  expect(result.costError).toContain(calls[1]!);
   expect(result.trend?.points.at(-1)?.profitCny).toBeCloseTo(0.6);
 });
 
@@ -168,17 +169,17 @@ test("automatic refresh reads one local day, retains self costs and gaps, and re
   Object.assign(trend.points[0]!, {selfCostCny:5, missingRecords:1});
   starts.length = 0;
   const fresh = await service.ranking(now, {trendDays:30,history:trend});
-  expect(starts).toEqual(["2026-12-17T16:00:00.000Z"]);
-  expect(windows.at(-1)).toBe(starts[0]!);
+  expect(windows.at(-1)).toBe("2026-12-17T16:00:00.000Z");
+  expect(starts).toEqual(["2026-12-11T16:00:00.000Z"]);
   expect(fresh.trend?.points).toHaveLength(30);
   expect(fresh.trend?.points[0]).toMatchObject({selfCostCny:5, missingRecords:1});
   starts.length = 0;
   const rolled = await service.ranking(new Date("2026-12-18T16:00:00Z"), {trendDays:30,history:trend});
+  expect(starts).toEqual(["2026-12-12T16:00:00.000Z"]);
   expect(rolled.trend?.points).toHaveLength(30);
   expect(rolled.trend?.startDate).toBe("2026-11-20");
   expect(rolled.trend?.endDate).toBe("2026-12-19");
-  expect(starts).toEqual(["2026-12-17T16:00:00.000Z"]);
-  expect(windows.at(-1)).toBe(starts[0]!);
+  expect(windows.at(-1)).toBe("2026-12-17T16:00:00.000Z");
   starts.length = 0;
   trend.points[5]!.date = "2026-01-01";
   await service.ranking(new Date("2026-12-18T16:00:00Z"), {trendDays:30,history:trend});

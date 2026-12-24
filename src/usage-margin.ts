@@ -5,6 +5,8 @@ export function usageAmounts(row: Row) {
     billed: Number(row.actual_cost ?? 0),
     missingBilled: Number(row.missing_billed ?? 0),
     matchedBilled: Number(row.matched_billed ?? 0),
+    walletRateRecords: Number(row.wallet_rate_records ?? 0),
+    walletRateCost: Number(row.wallet_rate_cost ?? 0),
     knownCost: Number(row.known_cost ?? 0),
     records: Number(row.usage_records ?? row.requests ?? 0),
     matched: Number(row.matched_records ?? 0),
@@ -16,6 +18,8 @@ export function usageMargin(amounts: ReturnType<typeof usageAmounts>[], unit?: n
     a.billed += x.billed;
     a.missingBilled += x.missingBilled;
     a.matchedBilled += x.matchedBilled;
+    a.walletRateRecords += x.walletRateRecords;
+    a.walletRateCost += x.walletRateCost;
     a.knownCost += x.knownCost;
     a.records += x.records;
     a.matched += x.matched;
@@ -51,6 +55,7 @@ export function usageMargin(amounts: ReturnType<typeof usageAmounts>[], unit?: n
   const profitCny = revenueCny === null || costCny === null ? null : revenueCny - costCny;
   const margin = profitCny !== null && revenueCny && revenueCny > 0 ? profitCny / revenueCny : null;
   return {
+    walletRateRecords: total.walletRateRecords, walletRateCostCny: total.walletRateCost,
     balanceUnitCny: unit ?? null, revenueCny, knownCostCny, matchedRevenueCny, matchedProfitCny, matchedMargin,
     records: total.records, missingRecords: total.records - total.matched, complete,
     matchedRate, estimatedCostCny, pooledRecords, costCny, profitCny, margin,

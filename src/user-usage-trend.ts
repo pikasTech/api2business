@@ -62,10 +62,10 @@ export async function collectUserUsageTrend(
   }
   return { days, timezone, startDate: points[0]!.date, endDate: points.at(-1)!.date,
     points: points.map(point => {
-      const { revenueCny, profitCny, margin, missingRecords, records } = usageMargin(daily.get(point.date)!, unit);
+      const { revenueCny, profitCny, margin, missingRecords, records, walletRateRecords, walletRateCostCny } = usageMargin(daily.get(point.date)!, unit);
       const self = usageMargin(personal.get(point.date)!);
       return { ...point, selfCostCny:self.costCny, selfRecords:self.records, selfMissingRecords:self.missingRecords,
-        revenueCny, profitCny, margin, missingRecords, records };
+        revenueCny, profitCny, margin, missingRecords, records, walletRateRecords, walletRateCostCny };
     }),
     queryCompletedAt: result.queryCompletedAt, databaseQueries: sharedDayRows || ("cached" in result && result.cached) ? 0 : 1 };
 }

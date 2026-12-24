@@ -171,7 +171,7 @@ bun skills/api2business/scripts/api2business-cli.ts --config config/api2business
 
 - 用户用量的活跃人数、完整集合和分页口径见
   [用户用量规格](../../docs/specs/user-usage.md)。
-  - 调整成本权重或核对折算价先看[用量毛利](../../docs/specs/user-usage.md#用量毛利)，用支付端实际倍率交叉核对。
+  - 查毛利、折算价和自用成本走[毛利复核](references/accounting.md#毛利复核)。
   - 图表定向取证按[单页与交互](references/web-acceptance.md#单页与交互)执行。
     金额、日期与窗口切换见[用量验收](../../docs/specs/user-usage.md#验收)。
   - 内部测试账号名单只由 owning YAML `ranking.internalIdentities` 管理。

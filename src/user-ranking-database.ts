@@ -13,6 +13,7 @@ WITH ${observedRateEventsSql}, intervals AS MATERIALIZED (
 
 function pricedRows(start: string, end: string) {
   return `SELECT l.created_at,l.user_id,l.request_id,l.id,l.input_tokens,l.output_tokens,l.actual_cost,
+    r.rate_cny IS NULL AND r.wallet_rate_cny>0 AS wallet_only,
     CASE WHEN r.rate_cny=0 THEN 0
       WHEN l.actual_cost>=0 AND l.rate_multiplier>0
       AND COALESCE(r.rate_cny,l.rate_multiplier*r.wallet_rate_cny)>0
@@ -25,7 +26,7 @@ function pricedRows(start: string, end: string) {
   LEFT JOIN groups g ON g.id=l.group_id
   WHERE l.created_at >= ${start} AND l.created_at < ${end}
     AND l.user_id IS NOT NULL
-    AND (l.api_key_id IS NULL OR l.api_key_id NOT IN (SELECT value::bigint FROM jsonb_array_elements_text($5::jsonb)))
+    AND (l.api_key_id IS NULL OR l.api_key_id NOT IN (SELECT value::bigint FROM jsonb_array_elements_text($5::text::jsonb)))
     AND LOWER(COALESCE(k.name,'')) NOT LIKE 'api2business-probe-%'
     AND LOWER(COALESCE(g.name,'')) NOT LIKE 'api2business-probe-%'`;
 }
@@ -40,6 +41,8 @@ export const usageAggregatesSql = `
     COUNT(l.cost_cny)::int AS matched_records,
     SUM(l.actual_cost) FILTER (WHERE l.cost_cny IS NOT NULL) AS matched_billed,
     SUM(l.cost_cny) AS known_cost,
+    COUNT(l.cost_cny) FILTER (WHERE l.wallet_only)::int AS wallet_rate_records,
+    SUM(l.cost_cny) FILTER (WHERE l.wallet_only) AS wallet_rate_cost,
     COALESCE(SUM(l.actual_cost), 0)::numeric AS actual_cost,
     COUNT(DISTINCT COALESCE(l.request_id, 'usage:' || l.id::text))::int AS requests,
     COALESCE(SUM(l.input_tokens + l.output_tokens), 0)::bigint AS tokens
@@ -87,7 +90,7 @@ SELECT
   usage.actual_cost,
   usage.usage_records, usage.missing_billed, usage.matched_records, usage.matched_billed, usage.known_cost,
   usage.requests,
-  usage.tokens,
+  usage.wallet_rate_records, usage.wallet_rate_cost, usage.tokens,
   COALESCE(recharges.recharge_cny, 0)::numeric AS recharge_cny
 FROM usage
 JOIN users u ON u.id = usage.user_id

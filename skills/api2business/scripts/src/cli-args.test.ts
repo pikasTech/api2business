@@ -168,6 +168,9 @@ test("operation help returns action-specific contracts without loading config", 
   expect(String(report?.usage)).toContain("--include-records");
   expect(String(report?.verification)).toContain("sourceCoverage");
 
+  const margin = operationHelp(["observability", "margin", "--help"]);
+  expect(margin).toMatchObject({ok:true,command:"observability margin"});
+  expect(String(margin?.usage)).toContain("--days 7|30");
   const probeCosts = operationHelp(["observability", "probe-costs", "--help"]);
   expect(probeCosts).toMatchObject({ ok: true, command: "observability probe-costs" });
   expect(String(probeCosts?.usage)).toContain("--days 1..90");

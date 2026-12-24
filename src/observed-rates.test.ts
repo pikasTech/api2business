@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test";
 import { SQL } from "bun";
+import { pricedUsageSql, usageAggregatesSql } from "./user-ranking-database";
+import { usageAmounts, usageMargin } from "./usage-margin";
 import { OperationsStore } from "./operations-store";
 
 test.skipIf(!process.env.TEST_OPERATIONS_POOL)("closed rate days replace full scans without changing missing rates, edge days or late corrections", async () => {
@@ -37,7 +39,7 @@ test.skipIf(!process.env.TEST_OPERATIONS_POOL)("closed rate days replace full sc
       const store = new OperationsStore("postgres://fixture",()=>tx,prepare,45000);
       const load = async () => {
         const rows = await store.observedCostRates("2026-03-10T12:00:00Z","2026-03-12T12:00:00Z");
-        return Array.from(rows, (item:any) => [Number(item.account_id),item.rate_cny,item.wallet_rate_cny]);
+        return Array.from(rows, (item:{account_id:unknown; rate_cny:unknown; wallet_rate_cny:unknown}) => [Number(item.account_id),item.rate_cny,item.wallet_rate_cny]);
       };
       const first = await load();
       const setting = async () => (await db.unsafe("SHOW jit"))[0].jit;
@@ -67,6 +69,34 @@ test.skipIf(!process.env.TEST_OPERATIONS_POOL)("closed rate days replace full sc
         ('2026-03-11T12:00:05Z','a',0,'[{"accountId":9,"costRateCnyPerApiUsd":0.3}]')`);
       for (let pass=0; pass<2; pass++) {
         expect((await load()).filter(row=>row[0]===9)).toEqual([[9,1.5,3],[9,0.2,3],[9,0.2,1],[9,0.3,1]]);
+      }
+      // A new wallet first appeared in the newer segment. The old
+      // segment must never append a wallet-only event at that same time.
+      await tx.unsafe(`INSERT INTO api2business_upstream_usage_cache VALUES (10,'{"walletKey":"new"}');
+        INSERT INTO api2business_upstream_quota_samples VALUES
+          ('2026-03-11T00:00:00Z','new',1,'[{"accountId":10,"costRateCnyPerApiUsd":0.14}]')`);
+      const older = await store.observedCostRates("2026-03-04T00:00:00Z","2026-03-11T00:00:00Z");
+      expect(older.some((row:{account_id:unknown}) => Number(row.account_id) === 10)).toBeFalse();
+      expect((await load()).filter(row=>row[0]===10)).toEqual([[10,0.14,1]]);
+      // Run the real ranking SQL against both a single batch and a
+      // stitched series. Account 8 legitimately has only a wallet price.
+      await tx.unsafe(`CREATE TEMP TABLE api_keys(id bigint, name text);
+        CREATE TEMP TABLE groups(id bigint, name text);
+        CREATE TEMP TABLE usage_logs(
+          created_at timestamptz,user_id bigint,request_id text,id bigint,input_tokens int,output_tokens int,
+          actual_cost numeric,rate_multiplier numeric,account_id bigint,api_key_id bigint,group_id bigint
+        );
+        INSERT INTO usage_logs VALUES
+          ('2026-03-11T00:00:00Z',1,'a',1,0,0,15,1.5,10,null,null),
+          ('2026-03-11T00:00:01Z',1,'b',2,0,0,1,1,8,null,null)`);
+      const recent = await store.observedCostRates("2026-03-11T00:00:00Z","2026-03-12T12:00:00Z");
+      for (const series of [recent,[...older,...recent]]) {
+        const [row] = await tx.unsafe(`${pricedUsageSql} SELECT ${usageAggregatesSql} FROM priced l WHERE $4::text IS NOT NULL`,
+          ["2026-03-11T00:00:00Z","2026-03-12T12:00:00Z",JSON.stringify(series),"Asia/Shanghai","[]"]);
+        const margin = usageMargin([usageAmounts(row)],0.25);
+        expect(margin).toMatchObject({records:2, missingRecords:0, walletRateRecords:1, walletRateCostCny:1});
+        expect(margin.costCny).toBeCloseTo(2.4);
+        expect(margin.margin).toBeCloseTo(0.4);
       }
       // Other suites migrate public tables in this disposable database.
       // The missing-temp-table test must not fall through to a real table.

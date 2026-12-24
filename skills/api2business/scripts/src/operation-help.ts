@@ -777,6 +777,13 @@ export function observabilityActionHelp(action: string): Record<string, unknown>
     behavior: "只读两窗消耗停滞读模型；强触发、watch 与 demand-insufficient 分别保留，不修改供给或调度。",
     verification: "核对 summary、alerts、逐账号 classification/reasonCodes、余额新鲜度、两窗真实成本和平台流量降幅。",
   };
+  if (action === "margin") return {
+    ok: true, command: "observability margin",
+    usage: `${entry} observability margin [--days 7|30] --over-api <absolute-http(s)-URL> [--include-records] [--json]`,
+    options: {...common, "--days":"趋势自然日数，默认 7，可选 30", "--include-records":"附每日汇总，不输出用户明细"},
+    behavior: "刷新用量榜单快照和趋势，按面板口径核算销售毛利与自用成本，不修改计价配置或账本。",
+    verification: "先核对查询时间、records、walletRateRecords 与 missingRecords。成本读取失败保留可用结果并非零退出。",
+  };
   if (action === "costs") return {
     ok: true,
     command: "observability costs",

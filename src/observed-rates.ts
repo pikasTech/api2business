@@ -101,6 +101,9 @@ export function readRateChanges(sql: SQL, start: string, end: string) {
       JOIN LATERAL (
         SELECT s.sampled_at AS at,s.cny_per_usd FROM api2business_upstream_quota_samples s
         WHERE s.wallet_key=COALESCE(c.result->>'walletKey','') AND s.cny_per_usd>0
+          -- A new wallet can first appear in a later batch. Its fallback
+          -- must not shadow the newer batch's measured account price.
+          AND s.sampled_at<${end}::timestamptz
         ORDER BY s.sampled_at LIMIT 1
       ) w ON true
       LEFT JOIN raw_accounts r USING (account_id)
