@@ -10,7 +10,7 @@ test("channel and fallback mismatch fail before any key access",async()=>{
     await expect(service.galleryChannel(cfg)).rejects.toThrow("channel_mismatch");
   }
 });
-test("first attempt wins, separate fingerprint failure, bounded history",async()=>{
+test("concurrent ticks claim one hourly sample, separate fingerprint failure, bounded history",async()=>{
   let drawings=0;
   const g=gallery(":memory:",cfg,async()=>async body=>{
     if(body.tool_choice) return new Response(null,{status:503});
@@ -20,7 +20,7 @@ test("first attempt wins, separate fingerprint failure, bounded history",async()
   });
   await Promise.all([g.collect(0),g.collect(1)]);
   expect(drawings).toBe(1);
-  expect(g.report().samples[0]).toMatchObject({status:"ready",fingerprint:{confidence:null,completed:0}});
+  expect(g.report().samples[0]).toMatchObject({status:"ready",attempts:[{status:"ready"}],fingerprint:{confidence:null,completed:0}});
   await g.collect(3600000);
   await g.collect(7200000);
   expect(g.report().samples.map(e=>e.slot)).toEqual([7200000,3600000]);

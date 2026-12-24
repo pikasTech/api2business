@@ -9,6 +9,9 @@ description: >-
 
 - 本技能遵循 Skill(cli-spec)。
 
+HWLAB 智商测试缺图或缺指纹，先用 `pelican inspect --json`。
+按[鹈鹕画廊](../../docs/specs/runtime-control.md#鹈鹕画廊)判断是否需要补采。
+
 ## 当前 Sub2API 架构
 
 - 唯一 Sub2API 运行面是 NC01 的 `sub2api-nc01-native`。
@@ -357,6 +360,7 @@ bun skills/api2business/scripts/api2business-cli.ts --config config/api2business
 - 在 Api2Business 仓库根目录执行 `cpu-limited bun run test:full`，一次完成严格类型检查、
   临时 PostgreSQL 下的 Bun 全量测试和 Go worker 测试。
   - 依赖 PostgreSQL 16 和 `pg_virtualenv`。脚本在临时实例内设置测试开关与连接，退出时销毁。
+    root 的临时目录若不允许 postgres 穿越，脚本只为临时集群改用 /run/postgresql。
     单跑 `bun test` 默认跳过数据库用例。只做定向检查时须注明范围。
   - 运行时测试通过不能替代严格 TypeScript 检查。
   - 在其他工作区执行会检查另一个仓库，不能当作本仓库类型通过。

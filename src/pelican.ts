@@ -1,6 +1,7 @@
 import {Database} from "bun:sqlite";
 import {readFileSync,mkdirSync} from "node:fs";
-import {dirname} from "node:path";
+import type {AppConfig} from "./config";
+import {dirname,resolve} from "node:path";
 import {runFingerprint} from "./probe-fingerprint";
 import {retryDelay} from "./pelican-retry";
 import {readDrawing} from "./pelican-stream";
@@ -13,10 +14,25 @@ const hour=3600000;
 type Send=Parameters<typeof runFingerprint>[1];
 type Entry={
   slot:number; startedAt:number; model:string; effort:string; status:string;
-  durationMs?:number; svg?:string; recoveredFrom?:string;
+  durationMs?:number; svg?:string; recoveredFrom?:string; bindingReason?:string;
   attempts?:{startedAt:number;status:string;durationMs?:number}[]; retryAt?:number;
   fingerprint?:{confidence:number|null;reason:string;completed:number;bank?:string;prediction?:string;model:string};
 };
+
+export function pelicanPath(config:AppConfig){
+  return resolve(config.rootDirectory,dirname(config.sub2api.idleProbe.isolation.secretFile),"pelican.sqlite");
+}
+
+function failureInfo(error:unknown){
+  const code=error instanceof Error && "code" in error ? error.code : null;
+  return {type:error instanceof Error?error.name:"unknown",
+    code:typeof code==="string" && /^(SQLITE_[A-Z_]+|E[A-Z]+)$/.test(code)?code:undefined};
+}
+
+function bindingFailure(entry:Entry,error:unknown){
+  entry.bindingReason=error instanceof ToolProbeError?error.message:entry.status;
+  console.warn("pelican",entry.slot,entry.status,entry.bindingReason,failureInfo(error));
+}
 
 export function drawing(text:string) {
   // Ignore XML comments before locating the root, including examples of closing tags.
@@ -42,12 +58,26 @@ function capture(entry:Entry,result:Awaited<ReturnType<typeof readDrawing>>,stor
   const {text,failure,streamed}=result;
   try {
     entry.svg=drawing(text);
-  } catch {
+  } catch (error) {
+    if(!(error instanceof ToolProbeError)) throw error;
     if(!streamed || streamed===text) throw new ToolProbeError(failure??"invalid_svg");
     entry.svg=drawing(streamed);
     store(streamed);
   }
   if(failure) entry.recoveredFrom=failure;
+}
+
+export function readSamples(db:Database,cfg:PelicanConfig,now:number,metadataOnly=false){
+  const column=metadataOnly?"json_remove(data,'$.svg')":"data";
+  const rows=db.query<{data:string},[number]>(
+    `SELECT ${column} AS data FROM samples WHERE group_id=? ORDER BY slot DESC`
+  ).all(cfg.groupId);
+  return rows.map(({data})=>{
+    const entry:Entry=JSON.parse(data);
+    const expired=now-(entry.retryAt??entry.attempts?.at(-1)?.startedAt??entry.startedAt)>cfg.timeoutMs*2+60000;
+    if(expired && ["binding","drawing"].includes(entry.status)) entry.status="interrupted";
+    return {...entry,expired};
+  });
 }
 
 export function gallery(path:string,cfg:PelicanConfig,bind:()=>Promise<Send>) {
@@ -62,7 +92,11 @@ export function gallery(path:string,cfg:PelicanConfig,bind:()=>Promise<Send>) {
     ).all(cfg.groupId);
     for (const {slot,answer} of pending) {
       let svg:string;
-      try { svg=drawing(answer); } catch { continue; }
+      try { svg=drawing(answer); } catch (error) {
+        if(!(error instanceof ToolProbeError)) throw error;
+        console.warn("pelican",slot,"recovery_rejected",error.message);
+        continue;
+      }
       db.run("UPDATE samples SET data=json_set(data,'$.recoveredFrom',json_extract(data,'$.status'),'$.svg',?,'$.status','ready') WHERE slot=? AND group_id=? AND json_extract(data,'$.status') NOT IN ('ready','binding','binding_failed')",[svg,slot,cfg.groupId]);
     }
   }
@@ -80,12 +114,19 @@ export function gallery(path:string,cfg:PelicanConfig,bind:()=>Promise<Send>) {
     try { send=await bind(); }
     catch (e) {
       entry.status="binding_failed";
-      console.warn("pelican",e instanceof ToolProbeError?e.message:"binding_failed");
+      bindingFailure(entry,e);
       save(entry);
       // Binding failed before any inference. Recheck after a corrected configuration.
       return;
     }
-    const store=(text:string)=>db.run("INSERT OR REPLACE INTO drawing_outputs VALUES(?,?,?)",[slot,cfg.groupId,text]);
+    const store=(text:string)=>{
+      try { db.run("INSERT OR REPLACE INTO drawing_outputs VALUES(?,?,?)",[slot,cfg.groupId,text]); }
+      catch (error) {
+        // A failed local write must not be reclassified as a retryable network disconnect.
+        console.error("pelican",slot,"drawing_store_failed",failureInfo(error));
+        throw new ToolProbeError("drawing_store_failed");
+      }
+    };
     const start=Date.now();
     const delays=cfg.retryDelaysMs??[];
     entry.attempts=[];
@@ -104,6 +145,7 @@ export function gallery(path:string,cfg:PelicanConfig,bind:()=>Promise<Send>) {
       } catch (e) {
         attempt.status=e instanceof ToolProbeError?e.message:e instanceof Error&&e.name==="TimeoutError"?"timeout":headers?"drawing_error":"transport";
       }
+      if(attempt.status!=="ready") console.warn("pelican",slot,"attempt",i+1,attempt.status);
       attempt.durationMs=Date.now()-attempt.startedAt;
       const delay=retryDelay(attempt.status,delays[i],headers);
       if(delay===undefined || Date.now()+delay>=hourEnd){
@@ -119,9 +161,10 @@ export function gallery(path:string,cfg:PelicanConfig,bind:()=>Promise<Send>) {
         break;
       }
       try { send=await bind(); }
-      catch {
+      catch (error) {
         // This slot already used inference. Do not release it for another scheduled claim.
         entry.status="retry_binding_failed";
+        bindingFailure(entry,error);
         entry.durationMs=Date.now()-start;
         save(entry);
         return;
@@ -145,18 +188,15 @@ export function gallery(path:string,cfg:PelicanConfig,bind:()=>Promise<Send>) {
     db.run("UPDATE samples SET data=json_set(data,'$.fingerprint',json(?)) WHERE slot=? AND group_id=? AND json_extract(data,'$.fingerprint') IS NULL",[JSON.stringify(fp),entry.slot,cfg.groupId]);
   }
   function report(now=Date.now()){
-    const rows=db.query<{data:string},[number]>("SELECT data FROM samples WHERE group_id=? ORDER BY slot DESC").all(cfg.groupId);
-    const samples=rows.map(({data})=>{
-      const entry=JSON.parse(data) as Entry;
-      const expired=now-(entry.retryAt??entry.attempts?.at(-1)?.startedAt??entry.startedAt)>cfg.timeoutMs*2+60000;
-      if(expired && ["binding","drawing"].includes(entry.status)) entry.status="interrupted";
-      return {...entry,expired};
-    });
+    const samples=readSamples(db,cfg,now);
     return {prompt,source,model:cfg.model,effort:cfg.effort,keep:cfg.keep,samples};
   }
   function start(){
     recover();
-    const tick=()=>void collect().catch(()=>console.warn("pelican","collection_failed"));
+    const tick=()=>{
+      const now=Date.now();
+      void collect(now).catch(error=>console.error("pelican",Math.floor(now/hour)*hour,"collection_failed",failureInfo(error)));
+    };
     tick();
     const timer=setInterval(tick,15000);
     return ()=>clearInterval(timer);

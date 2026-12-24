@@ -48,7 +48,7 @@ export async function readDrawing(response:Response,save:(text:string)=>void) {
     });
     final=output.map(messageText).join("");
   } catch(error) {
-    if(!(error instanceof ToolProbeError)) throw error;
+    if(!(error instanceof ToolProbeError) || error.message==="drawing_store_failed") throw error;
     failure=error.message;
   }
   const streamed=combine();

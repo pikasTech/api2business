@@ -537,6 +537,8 @@ function help(): Record<string, unknown> {
       "bugteam public-recovery import --account-id <原OAuth账号ID> --file <已下载JSON> --plan-type <type> --confirm（保留原账号并创建复活副本，固定按 ¥0.01 记账）",
       "bugteam public-recovery status|logs|continue|retry --id <job-id> [--stage health|reclaim|status|download|import-submit|import-status|verify] [--card-code-stdin] [--confirm]",
       "bugteam purchase-import options|create --quantity N [--priority 1 --capacity 16 --rate-multiplier 1000 --groups 2,3 --proxy-id 0] [--confirm] --over-api <absolute-http(s)-URL>|status --id <job-id> --over-api <absolute-http(s)-URL>",
+      "pelican inspect [--id <slot>] | pelican collect [--confirm] | pelican fingerprint --id <slot> [--confirm]",
+      "config pelican --file <yaml> [--confirm]",
       "native start|stop|status|logs [--component all|api|worker|web] [--tail N] [--no-build for start]",
     ],
     output: "k8s-style text by default; add --json for machine output",
@@ -1841,15 +1843,16 @@ export async function runCli(args: string[]): Promise<void> {
       return emit(configureRetirements(parsed.configPath,parsed.file,parsed.confirm),parsed.json);
     }
     if (summaryCommand === 'pelican inspect') {
-      const slot=Number(parsed.id);
-      if(parsed.overApiUrl || !Number.isSafeInteger(slot) || slot<=0) throw Error('pelican inspect requires local --id <slot>');
+      const slot=parsed.id===null?undefined:Number(parsed.id);
+      if(parsed.overApiUrl) throw Error('pelican inspect uses the local sampler');
+      if(slot!==undefined && (!Number.isSafeInteger(slot) || slot<=0)) throw Error('pelican inspect expects --id <positive slot>');
       const {inspectPelican}=await import('./collect-pelican');
-      return emit(await inspectPelican(loadConfig(parsed.configPath),slot),parsed.json);
+      return emit(inspectPelican(loadConfig(parsed.configPath),slot),parsed.json);
     }
     if (summaryCommand === 'pelican collect' || summaryCommand === 'pelican fingerprint') {
       const slot=summaryCommand === 'pelican fingerprint' ? Number(parsed.id) : undefined;
       if(slot!==undefined && (!Number.isSafeInteger(slot)||slot<=0)) throw Error('pelican fingerprint requires --id <slot>');
-      if (parsed.overApiUrl) throw Error('pelican collect uses the local sampler');
+      if (parsed.overApiUrl) throw Error(summaryCommand+' uses the local sampler');
       const {collectPelican}=await import('./collect-pelican');
       const result=await collectPelican(loadConfig(parsed.configPath),parsed.confirm,slot);
       if (!result.ok) process.exitCode=1;

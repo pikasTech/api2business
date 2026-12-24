@@ -80,3 +80,24 @@ test("retry settings, server limits and transport classification",()=>{
   expect(retryDelay("http_429",10000,new Headers({"retry-after":"45"}))).toBe(45000);
   expect(retryDelay("http_400",10000,new Headers({"x-should-retry":"false"}))).toBeUndefined();
 });
+
+test("a local checkpoint failure never retries the drawing or exposes SQLite text",async()=>{
+  const {Database}=await import("bun:sqlite");
+  const {mkdtempSync,rmSync}=await import("node:fs");
+  const dir=mkdtempSync("/tmp/iq-write-");
+  try{
+    let drawings=0;
+    const path=dir+"/samples.sqlite";
+    const g=gallery(path,cfg,async()=>async body=>{
+      if(body.tool_choice)return new Response(null,{status:503});
+      drawings++;
+      return success();
+    });
+    using db=new Database(path);
+    db.exec("CREATE TRIGGER reject_output BEFORE INSERT ON drawing_outputs BEGIN SELECT RAISE(ABORT,'private'); END");
+    await g.collect(0);
+    expect(drawings).toBe(1);
+    expect(g.report().samples[0]).toMatchObject({status:"drawing_store_failed",attempts:[{status:"drawing_store_failed"}]});
+    expect(JSON.stringify(g.report())).not.toContain("private");
+  }finally{rmSync(dir,{recursive:true});}
+});
