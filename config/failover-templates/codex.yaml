@@ -106,6 +106,7 @@ rules:
   - no tool output found for custom tool call
   - no tool call found for function call output
   - This input item type is not supported
+  - requires Responses for tool calls; this account only supports Chat Completions
   - User subscription sharing currently supports only text, image, and file messages
   - stream_required
   - 'Non-streaming requests are disabled. Set stream=true; Gemini clients must use streamGenerateContent.'
