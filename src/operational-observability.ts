@@ -1,3 +1,4 @@
+import { channelHealth } from "./observability-channels";
 import { observationPath } from "./observation-path";
 import { observationErrorKind } from "./observation-write";
 import { DateTime } from "luxon";
@@ -390,11 +391,12 @@ export class OperationalObservability {
     await this.flushObservations();
     // The local evidence, observer history and wallet snapshot are
     // independent. All native queries still go through the same broker.
-    const [query, http, sourceCoverage, walletSnapshot] = await Promise.all([
+    const [query, http, sourceCoverage, walletSnapshot, channels] = await Promise.all([
       this.reportUsage(window),
       this.store.httpObservationFacts(window.start,window.end),
       this.reportCoverage(window),
       this.reportWallets(window),
+      channelHealth(this.reads,window),
     ]);
     const facts=row(query.rows[0]?.facts);
     const {cache, capturedAt, consumptionStalls} = walletSnapshot;
@@ -413,11 +415,22 @@ export class OperationalObservability {
       ttftSlo:slo(finite(taskFacts.ttftP95Ms),settings.sub2apiTtftP95Ms,"max",
         Number(taskFacts.ttftKnown)===Number(taskFacts.streaming) && sourceCoverage.taskScope.complete)};
     const id=crypto.randomUUID();
-    const payload={ ok:true,id,capturedAt,window,settings,valuesPrinted:false,
+    const valueCosts=(costAccounts:Row[])=>costGovernance({accounts:facts.accounts,costAccounts},cache,this.config,
+      window.end,valuation,valuationAt);
+    const valuation=readUpstreamValuationPolicy(this.config.operations.ledgerYamlPath);
+    const valuationAt=statSync(this.config.operations.ledgerYamlPath).mtime.toISOString();
+    const {ultraFast:groupFacts,...systemFacts}=facts;
+    const groupIds=this.ultraFastGroups();
+    const {costAccounts,...metrics}=row(groupFacts);
+    const {accounts:_,...cost}=valueCosts(costAccounts);
+    const ultraFast=groupIds.length && groupFacts
+      ? {groupIds,...metrics,requests:metrics.succeeded+metrics.failed,cost}
+      : {groupIds,status:"unavailable"};
+    const payload={ ok:true,id,capturedAt,window,settings,valuesPrinted:false,channels,ultraFast,
       sources:{ sub2api:{ queryStartedAt:query.queryStartedAt,queryCompletedAt:query.queryCompletedAt,queueDurationMs:query.queueDurationMs,queryDurationMs:query.queryDurationMs },
         walletAsOf:capturedAt,costPolicy:"recorded evidence at or before first usage; no historical backfill" },
       broker:this.reads.status(),
-      sub2api:{ ...facts,accounts:undefined,costAccounts:undefined,requests:total,taskScope,
+      sub2api:{ ...systemFacts,accounts:undefined,costAccounts:undefined,requests:total,taskScope,
         sourceCoverage,
         successSlo:slo(total ? Number(facts.succeeded)/total*100 : null,settings.sub2apiSuccessPercent,"above",Number(facts.missingRequestIdRecords)===0 && sourceCoverage.complete),
         ttftSlo:slo(finite(facts.ttftP95Ms),settings.sub2apiTtftP95Ms,"max",Number(facts.ttftKnown)===Number(facts.streaming) && sourceCoverage.complete) },
@@ -426,17 +439,21 @@ export class OperationalObservability {
         non5xxSlo:slo(http.requests ? (http.requests-http.failed)/http.requests*100 : null,settings.api2businessNon5xxPercent,"min",coverage.complete),
         latencySlo:slo(finite(http.latency_p95_ms),settings.api2businessLatencyP95Ms,"max",coverage.complete) },
       wallets:walletGovernance(facts.accounts ?? [],cache,this.config,capturedAt),
-      cost:costGovernance(facts,cache,this.config,window.end,readUpstreamValuationPolicy(this.config.operations.ledgerYamlPath),statSync(this.config.operations.ledgerYamlPath).mtime.toISOString()),
+      cost:valueCosts(facts.costAccounts),
       consumptionStalls,
     };
     await this.store.completeSnapshot(`observability:${id}`,"observability.v1",payload,capturedAt);
     return payload;
   }
 
+  private ultraFastGroups() {
+    return this.config.operations.upstreamSchedulingV2?.scopes.codex?.ultraFastGroupIds ?? [];
+  }
+
   private async reportUsage(window:ReturnType<typeof observationWindow>) {
     const rates=await this.store.observedCostRates(window.start,window.end);
     return await this.reads.query<Row>({ key:`observability:${window.start}:${window.end}`,kind:"observability.window",sql:observabilitySql,
-      parameters:[window.start,window.end,JSON.stringify(rates.map((r:Row)=>({...r,at:iso(r.at)})))],priority:"manual",cacheMode:"bypass-cache" });
+      parameters:[window.start,window.end,JSON.stringify(rates.map((r:Row)=>({...r,at:iso(r.at)}))),JSON.stringify(this.ultraFastGroups())],priority:"manual",cacheMode:"bypass-cache" });
   }
 
   private async reportWallets(window:ReturnType<typeof observationWindow>) {

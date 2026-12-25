@@ -1,6 +1,8 @@
 # 固定窗口巡检
 
 - 指标语义唯一见 [运维观测规格](../../../docs/specs/operational-observability.md)。
+- 渠道异常取数、覆盖缺口与 UltraFast 分组复核见
+  [巡检步骤](../../../docs/specs/sub2api-patrol.md#渠道监控独立告警)。
 - 自动任务的状态、风险处置与充值报告格式统一见
   [巡检邮件呈现](../../../docs/specs/operational-observability.md#巡检邮件呈现)。
 - 自动任务的模型纳入范围和 Luna 排除只见

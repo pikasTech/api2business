@@ -1,3 +1,4 @@
+import { internalKeysSql } from "./observability-sql";
 import { audioRequestSql } from "./scoring-error-policy";
 
 // Project just the join keys. Never copy full replies or nested evidence into a row per hop.
@@ -21,9 +22,7 @@ export const sourceCoverageSql = `WITH probe_requests AS (
   SELECT * FROM jsonb_to_recordset($3::jsonb) AS p("clientRequestId" text,"requestId" text,"accountId" bigint,
     "startedAt" timestamptz)
 ), probe_keys AS (
-  SELECT k.id FROM api_keys k LEFT JOIN users u ON u.id=k.user_id
-  WHERE u.email='monitor-user@sub2api.platform-infra.local'
-    OR LOWER(COALESCE(k.name,'')) LIKE 'api2business-probe-%'
+${internalKeysSql}
 ), source AS (
   SELECT l.id,l.created_at,l.request_id,l.client_request_id,l.account_id,
     COALESCE(NULLIF(l.model,''),NULLIF(l.extra->>'model','')) AS model,
@@ -33,7 +32,8 @@ export const sourceCoverageSql = `WITH probe_requests AS (
     l.extra->>'terminal_event' AS terminal_event,
     l.extra->>'client_disconnected' AS client_disconnected,
     l.extra->>'suppressed_since_last' AS suppressed_since_last,
-    (p.id IS NOT NULL OR LOWER(COALESCE(g.name,'')) LIKE 'api2business-probe-%'
+    COALESCE(p.admin,false) AS admin,
+    (COALESCE(p.probe,false) OR LOWER(COALESCE(g.name,'')) LIKE 'api2business-probe-%'
       OR EXISTS (SELECT 1 FROM probe_requests pr
         WHERE (pr."clientRequestId"=l.client_request_id OR pr."requestId"=l.request_id)
         AND pr."accountId"=l.account_id AND l.created_at >= pr."startedAt")) AS probe
@@ -42,7 +42,7 @@ export const sourceCoverageSql = `WITH probe_requests AS (
   WHERE l.created_at >= $1::timestamptz AND l.created_at < $2::timestamptz
     AND l.message='openai_usage.success_missing_usage'
 ), eligible AS (
-  SELECT * FROM source s WHERE NOT probe AND NOT ${audioRequestSql("s", true)}
+  SELECT * FROM source s WHERE NOT probe AND NOT admin AND NOT ${audioRequestSql("s", true)}
 ), unresolved AS (
   SELECT DISTINCT ON (COALESCE(NULLIF(TRIM(s.request_id),''),'missing-id:'||s.id::text)) s.*
   FROM eligible s WHERE NULLIF(TRIM(s.request_id),'') IS NULL
@@ -53,8 +53,9 @@ export const sourceCoverageSql = `WITH probe_requests AS (
 )
 SELECT jsonb_build_object(
   'observedWarningRecords',(SELECT COUNT(*) FROM source),
+  'excludedAdminRecords',(SELECT COUNT(*) FROM source WHERE admin AND NOT probe),
   'excludedProbeRecords',(SELECT COUNT(*) FROM source WHERE probe),
-  'excludedAudioRecords',(SELECT COUNT(*) FROM source s WHERE NOT probe AND ${audioRequestSql("s", true)}),
+  'excludedAudioRecords',(SELECT COUNT(*) FROM source s WHERE NOT probe AND NOT admin AND ${audioRequestSql("s", true)}),
   'unrepresentedRequests',(SELECT COUNT(*) FROM unresolved),
   'suppressedWarningRecords',(SELECT COALESCE(SUM(CASE WHEN suppressed_since_last ~ '^[0-9]{1,18}$'
     THEN suppressed_since_last::numeric ELSE 0 END),0) FROM source),

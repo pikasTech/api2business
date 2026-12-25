@@ -36,7 +36,7 @@ bun skills/api2business/scripts/api2business-cli.ts observability patrol --scope
 ```
 
 主报告先看 errors、report 与 snapshots 的 summary、pool、priority、cache 四表。
-再分别读下面两段，和额度等待并行。probeCosts 在顶层，含 days、budget、top 和 omitted。
+先核对 report.channels 和 report.ultraFast，再分别读下面两段，和额度等待并行。probeCosts 在顶层，含 days、budget、top 和 omitted。
 
 ```bash
 jq -c '.snapshots.details' P
@@ -114,6 +114,16 @@ jq -c '.results | {recharge,reserves}' Q
   摘要和链接，以官网、价目、状态页或受控 API 核验，其余标未知。禁止发聊天或运行附件。
   确有新增候选才查调度权威“QQ 渠道上游发现与零余额复活建议”。
 
+## 渠道监控独立告警
+
+- 每轮查 report.channels 的 alertIds、gapIds 和 channels 表。逐个列出所有告警渠道的
+  ID、名称、模型、协议、红数/总数、降级数、最长和当前连红、末次时间与错误分类。
+  任何红点或降级都写入邮件“发现的问题”和检查点，整体达标或末次转绿也不能省略。
+  查询失败、空配置、缺测、旧报告未记录均报覆盖缺口，继续交付其余结果。
+  统计口径见[独立系统与同一窗口](operational-observability.md#独立系统与同一窗口)。
+- 将监控和真实用户影响分开。遇到 400 先核对监控协议、流式开关与同模型真实请求。
+  只有精确请求证据才能归因上游或切号。不得按时间猜配，不据监控红点改模板、移组或扣分。
+
 ## 用户错误与探活模板维护
 
 每次新全巡在 /root/api2business 复用首批的 UTC 起止时间，执行一次并复用脱敏结果。
@@ -186,7 +196,9 @@ UltraFast 等报错集中的通道。没有充分证据时写明不改理由，�
   本轮各域按 scope 关联四表和 details，核对池分、承流、可用账号、priority 与 previousAutomaticAt。
   查看 cache.state、details 各域的 failedSources、pool.sampleStale。完整性与新鲜度分开判定。
   complete 但 stale 时标出缓存年龄，单凭此状态不循环补查，不能声明已刷新。
-  UltraFast 单列用量、成本、首字延迟及可用供应商，缺独立样本就标缺，不挪用 OpenAI 汇总。
+  UltraFast 是 Codex 分组，不传独立 scope。读 report.ultraFast 的 groupIds、请求与失败数、
+  cost 覆盖和已知成本、流式样本和首字 P95。读 snapshots.summary 的 codex 行
+  ultraFastNow 列，单列当前可用供应商及未知数。无样本或数据缺失标缺，不挪用平台汇总。
   停滞按 stalledAccounts 的账号和 stalledNow 的当前状态核查两窗需求、余额、调度与自然流量，
   在发现的问题中用“余额与消耗停滞”分开记强触发账号数和钱包告警数。watch、需求不足和冷却解除均不能直接判恢复。
 - 低分、陈旧、无样本、自动调度失败先区分供给、调度和证据不足。

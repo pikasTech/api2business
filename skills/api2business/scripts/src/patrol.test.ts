@@ -46,3 +46,20 @@ test("mismatched report and incomplete snapshots remain visible for targeted fol
   expect(result.errors["snapshot.live"]).toBeDefined();
   expect(result.probeCosts).not.toBeNull();
 });
+
+test("a failed monitor source preserves SLO and codex-only UltraFast availability",async()=>{
+  const result=await collectPatrol({
+    async observationReport(){return {ok:true,id:"new",window:{start,end},
+      channels:{status:"unavailable",error:"history_failed"},ultraFast:{groupIds:[727]},
+      sub2api:{taskScope:{successSlo:{status:"met"}}}};},
+    async upstreamSchedulingV2Snapshot(scope){return {ok:true,scope,data:{complete:true,accounts:[
+      {groupIds:[727],currentlyAvailable:true,baseUrl:"https://a.example/private"},
+      {groupIds:[727],currentlyAvailable:false,baseUrl:"https://b.example"},
+      {groupIds:[2],currentlyAvailable:true,baseUrl:"https://c.example"},
+    ]}};},
+    async observationProbeCosts(){return {ok:true,days:[]};},
+  },["codex"],start,end);
+  expect(result.errors).toEqual({channels:"history_failed"});
+  expect(result.report?.sub2api.successSlo.status).toBe("met");
+  expect(result.snapshots.codex?.ultraFastNow).toMatchObject({members:2,available:1,providers:["a.example"]});
+});

@@ -17,20 +17,31 @@ export const observedRateEventsSql = `rate_samples AS (
   WHERE previous_rate IS DISTINCT FROM rate_cny OR previous_wallet_rate IS DISTINCT FROM wallet_rate_cny
 )`;
 
+export const internalKeysSql = `SELECT k.id,LOWER(COALESCE(u.role,''))='admin' AS admin,
+    COALESCE(u.email='monitor-user@sub2api.platform-infra.local',false)
+    OR LOWER(COALESCE(u.email,'')) LIKE 'api2business-probe-%@%'
+    OR LOWER(COALESCE(k.name,'')) LIKE 'api2business-probe-%' AS probe FROM api_keys k LEFT JOIN users u ON u.id=k.user_id`;
+
+const costColumns = `SELECT account_id,COUNT(*)::int AS records,
+    COUNT(*) FILTER (WHERE actual_cost IS NOT NULL AND actual_cost>=0 AND rate_multiplier>0 AND rate_cny IS NULL)::int AS valid_records,
+    COUNT(*) FILTER (WHERE actual_cost>=0 AND rate_multiplier>0 AND rate_cny>0)::int AS historical_records,
+    SUM(actual_cost / NULLIF(rate_multiplier,0)*rate_cny) FILTER (WHERE actual_cost>=0 AND rate_multiplier>0 AND rate_cny>0)::float8 AS historical_cost_cny,
+    MIN(rate_at) AS first_rate_at,MAX(rate_at) AS last_rate_at,
+    SUM(actual_cost / NULLIF(rate_multiplier,0)) FILTER (WHERE actual_cost>=0 AND rate_multiplier>0 AND rate_cny IS NULL)::float8 AS normalized_cost,
+    MIN(created_at) AS first_at`;
+
 // Both event sources use the same half-open window. No recent-N truncation.
 export const observabilitySql = `
 WITH ${observedRateEventsSql}, probe_keys AS (
-  SELECT k.id FROM api_keys k LEFT JOIN users u ON u.id=k.user_id
-  WHERE u.email='monitor-user@sub2api.platform-infra.local'
-    OR LOWER(COALESCE(k.name,'')) LIKE 'api2business-probe-%'
+${internalKeysSql}
 ), usage_source AS (
-  SELECT u.*, (p.id IS NOT NULL OR LOWER(COALESCE(g.name,'')) LIKE 'api2business-probe-%') AS probe
+  SELECT u.*,COALESCE(p.admin,false) AS admin, (COALESCE(p.probe,false) OR LOWER(COALESCE(g.name,'')) LIKE 'api2business-probe-%') AS probe
   FROM usage_logs u LEFT JOIN probe_keys p ON p.id=u.api_key_id
   LEFT JOIN groups g ON g.id=u.group_id
   WHERE u.created_at >= $1::timestamptz AND u.created_at < $2::timestamptz
 ), error_source AS (
   SELECT o.*, k.user_id AS api_user_id, k.name AS api_key_name, u.email AS api_user_email,
-    (p.id IS NOT NULL OR LOWER(COALESCE(g.name,'')) LIKE 'api2business-probe-%') AS probe
+    COALESCE(p.admin,false) AS admin,(COALESCE(p.probe,false) OR LOWER(COALESCE(g.name,'')) LIKE 'api2business-probe-%') AS probe
   FROM ops_error_logs o LEFT JOIN probe_keys p ON p.id=o.api_key_id
   LEFT JOIN api_keys k ON k.id=o.api_key_id
   LEFT JOIN users u ON u.id=k.user_id
@@ -38,7 +49,7 @@ WITH ${observedRateEventsSql}, probe_keys AS (
   WHERE o.created_at >= $1::timestamptz AND o.created_at < $2::timestamptz
 ), usage AS (SELECT * FROM usage_source WHERE NOT probe),
 errors AS (
-  SELECT * FROM error_source e WHERE NOT probe
+  SELECT * FROM error_source e WHERE NOT probe AND NOT admin
     AND NOT ${audioRequestSql("e", true)}
     AND LOWER(COALESCE(error_type,'')) <> 'failover_event'
     AND (NOT (COALESCE(status_code,upstream_status_code,0) BETWEEN 200 AND 399)
@@ -52,8 +63,8 @@ errors AS (
   WHERE t.error_phase='request' AND t.error_type='cyber_policy'
     AND NULLIF(identity_log.extra->>'client_request_id','') IS NOT NULL
 ), success AS (
-  SELECT DISTINCT ON (request_id) request_id, account_id, requested_model, model, upstream_model, stream, first_token_ms
-  FROM usage u WHERE NULLIF(TRIM(request_id),'') IS NOT NULL
+  SELECT DISTINCT ON (request_id) request_id, account_id, group_id, requested_model, model, upstream_model, stream, first_token_ms
+  FROM usage u WHERE NOT admin AND NULLIF(TRIM(request_id),'') IS NOT NULL
     AND NOT ${audioRequestSql("u")}
     -- Native request-level policy events are terminal, even when HTTP 200 and a
     -- zero-token usage row were persisted. Upstream attempt errors are not final.
@@ -79,7 +90,7 @@ errors AS (
     AND ${customerBillingLimitSql("e")}
   ORDER BY e.request_id,e.created_at DESC,e.id DESC
 ), failure AS (
-  SELECT DISTINCT ON (e.request_id) e.request_id,e.account_id,e.error_phase,e.error_type,
+  SELECT DISTINCT ON (e.request_id) e.request_id,e.account_id,e.group_id,e.error_phase,e.error_type,
     e.status_code,e.upstream_status_code,e.network_error_type,e.model,e.requested_model,e.upstream_model,
     e.inbound_endpoint,e.api_user_id,e.api_key_id,e.api_key_name,e.api_user_email,e.created_at,
     CASE
@@ -99,9 +110,9 @@ errors AS (
   ORDER BY e.request_id,e.created_at DESC,e.id DESC
 ), task_scope_luna_requests AS (
   SELECT DISTINCT request_id FROM (
-    SELECT request_id,requested_model,model,upstream_model FROM usage_source WHERE NOT probe
+    SELECT request_id,requested_model,model,upstream_model FROM usage_source WHERE NOT probe AND NOT admin
     UNION ALL
-    SELECT request_id,requested_model,model,upstream_model FROM error_source WHERE NOT probe
+    SELECT request_id,requested_model,model,upstream_model FROM error_source WHERE NOT probe AND NOT admin
   ) models
   WHERE NULLIF(TRIM(request_id),'') IS NOT NULL
     AND CONCAT_WS('/',requested_model,model,upstream_model) ILIKE '%luna%'
@@ -126,14 +137,15 @@ errors AS (
     ORDER BY r.at DESC LIMIT 1
   ) rate ON true
 ), cost AS (
-  SELECT account_id,COUNT(*)::int AS records,
-    COUNT(*) FILTER (WHERE actual_cost IS NOT NULL AND actual_cost>=0 AND rate_multiplier>0 AND rate_cny IS NULL)::int AS valid_records,
-    COUNT(*) FILTER (WHERE actual_cost>=0 AND rate_multiplier>0 AND rate_cny>0)::int AS historical_records,
-    SUM(actual_cost / NULLIF(rate_multiplier,0)*rate_cny) FILTER (WHERE actual_cost>=0 AND rate_multiplier>0 AND rate_cny>0)::float8 AS historical_cost_cny,
-    MIN(rate_at) AS first_rate_at,MAX(rate_at) AS last_rate_at,
-    SUM(actual_cost / NULLIF(rate_multiplier,0)) FILTER (WHERE actual_cost>=0 AND rate_multiplier>0 AND rate_cny IS NULL)::float8 AS normalized_cost,
-    MIN(created_at) AS first_at
+  ${costColumns}
   FROM cost_usage GROUP BY account_id
+), ultra_groups AS (
+  SELECT value::bigint AS id FROM jsonb_array_elements_text($4::text::jsonb)
+), ultra_cost AS (
+  ${costColumns}
+  FROM cost_usage WHERE NOT admin AND group_id IN (SELECT id FROM ultra_groups) GROUP BY account_id
+), ultra_success AS (
+  SELECT * FROM success WHERE group_id IN (SELECT id FROM ultra_groups)
 ), account_rows AS (
   SELECT id,platform,type,RTRIM(COALESCE(credentials->>'base_url',''),'/') AS base_url,
     deleted_at IS NULL AS active
@@ -158,10 +170,12 @@ SELECT jsonb_build_object(
   'streaming',(SELECT COUNT(*) FROM success WHERE stream),
   'ttftKnown',(SELECT COUNT(*) FROM success WHERE stream AND first_token_ms>=0),
   'ttftP95Ms',(SELECT percentile_cont(0.95) WITHIN GROUP (ORDER BY first_token_ms) FROM success WHERE stream AND first_token_ms>=0),
-  'missingRequestIdRecords',(SELECT COUNT(*) FROM usage u WHERE NULLIF(TRIM(request_id),'') IS NULL AND NOT ${audioRequestSql("u")})
+  'missingRequestIdRecords',(SELECT COUNT(*) FROM usage u WHERE NOT admin AND NULLIF(TRIM(request_id),'') IS NULL AND NOT ${audioRequestSql("u")})
     +(SELECT COUNT(*) FROM errors WHERE NULLIF(TRIM(request_id),'') IS NULL),
-  'excludedAudioRecords',(SELECT COUNT(*) FROM usage_source u WHERE NOT probe AND ${audioRequestSql("u")})
-    +(SELECT COUNT(*) FROM error_source e WHERE NOT probe AND ${audioRequestSql("e", true)}),
+  'excludedAudioRecords',(SELECT COUNT(*) FROM usage_source u WHERE NOT probe AND NOT admin AND ${audioRequestSql("u")})
+    +(SELECT COUNT(*) FROM error_source e WHERE NOT probe AND NOT admin AND ${audioRequestSql("e", true)}),
+  'excludedAdminRecords',(SELECT COUNT(*) FROM usage_source WHERE admin AND NOT probe)
+    +(SELECT COUNT(*) FROM error_source WHERE admin AND NOT probe),
   'excludedProbeRecords',(SELECT COUNT(*) FROM usage_source WHERE probe)+(SELECT COUNT(*) FROM error_source WHERE probe),
   'recoveredRequests',(SELECT COUNT(*) FROM recovered_request_ids),
   'errorFamilies',COALESCE((SELECT jsonb_agg(t) FROM (SELECT family,COUNT(*)::int AS requests FROM failure GROUP BY family ORDER BY COUNT(*) DESC) t),'[]'::jsonb),
@@ -185,6 +199,15 @@ SELECT jsonb_build_object(
     GROUP BY s.model,s.account_id,a.name
     ORDER BY p95_ms DESC,samples DESC,s.model,s.account_id
   ) t),'[]'::jsonb),
+  'ultraFast',jsonb_build_object(
+    'succeeded',(SELECT COUNT(*) FROM ultra_success),
+    'failed',(SELECT COUNT(*) FROM failure WHERE group_id IN (SELECT id FROM ultra_groups)),
+    'streaming',(SELECT COUNT(*) FROM ultra_success WHERE stream),
+    'ttftKnown',(SELECT COUNT(*) FROM ultra_success WHERE stream AND first_token_ms>=0),
+    'ttftP95Ms',(SELECT percentile_cont(0.95) WITHIN GROUP (ORDER BY first_token_ms)
+      FROM ultra_success WHERE stream AND first_token_ms>=0),
+    'costAccounts',COALESCE((SELECT jsonb_agg(t) FROM ultra_cost t),'[]'::jsonb)
+  ),
   'taskScope',jsonb_build_object(
     'excludedLunaRequests',(SELECT COUNT(*) FROM success)-(SELECT COUNT(*) FROM task_scope_success)
       +(SELECT COUNT(*) FROM failure)-(SELECT COUNT(*) FROM task_scope_failure),
@@ -195,7 +218,7 @@ SELECT jsonb_build_object(
     'ttftP95Ms',(SELECT percentile_cont(0.95) WITHIN GROUP (ORDER BY first_token_ms)
       FROM task_scope_success WHERE stream AND first_token_ms>=0),
     'missingRequestIdRecords',
-      (SELECT COUNT(*) FROM usage_source u WHERE NOT u.probe AND NULLIF(TRIM(u.request_id),'') IS NULL
+      (SELECT COUNT(*) FROM usage_source u WHERE NOT u.probe AND NOT u.admin AND NULLIF(TRIM(u.request_id),'') IS NULL
         AND NOT ${audioRequestSql("u")} AND COALESCE(CONCAT_WS('/',u.requested_model,u.model,u.upstream_model),'') NOT ILIKE '%luna%')
       +(SELECT COUNT(*) FROM errors e WHERE NULLIF(TRIM(e.request_id),'') IS NULL
         AND NOT ${audioRequestSql("e", true)} AND COALESCE(CONCAT_WS('/',e.requested_model,e.model,e.upstream_model),'') NOT ILIKE '%luna%')

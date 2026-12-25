@@ -38,10 +38,12 @@ export function reportSummary(r:Row) {
   }
   return {
     id,window,capturedAt,
+    channels:r.channels??{status:"not_recorded",complete:false,channels:null},
+    ultraFast:r.ultraFast??null,
     sub2api:{
       ...pick(sub.taskScope,["scope","requests","failed","successPercent","ttftP95Ms","ttftKnown","ttftMissing",
         "successSlo","ttftSlo","sourceCoverage","excludedLunaRequests","missingRequestIdRecords"]),
-      ...pick(sub,["excludedAudioRecords","excludedProbeRecords","excludedBusinessLimitRecords"]),
+      ...pick(sub,["excludedAdminRecords","excludedAudioRecords","excludedProbeRecords","excludedBusinessLimitRecords"]),
     },
     // Full-system attribution is not scoped to the Luna-excluded SLO.
     allSub2api:{
@@ -61,7 +63,23 @@ export function reportSummary(r:Row) {
   };
 }
 
-export function snapshotSummary(raw:Row,scope:string,stalled:Set<unknown>|null) {
+function availableProviders(accounts:Row[]|null,groupIds:unknown) {
+  if(!accounts || !Array.isArray(groupIds) || !groupIds.length) return null;
+  const members=accounts.filter(a=>Array.isArray(a.groupIds) && a.groupIds.some(id=>groupIds.includes(id)));
+  const available=members.filter(a=>a.currentlyAvailable===true);
+  const providers=new Set<string>();
+  let unknownProviders=0;
+  for(const a of available) {
+    const url=typeof a.baseUrl==="string" ? URL.parse(a.baseUrl) : null;
+    if(url?.hostname) providers.add(url.hostname);
+    else unknownProviders++;
+  }
+  return {members:members.length,available:available.length,providers:[...providers],unknownProviders,
+    unknownMembership:accounts.filter(a=>!Array.isArray(a.groupIds)).length,
+    unknownAvailability:members.filter(a=>typeof a.currentlyAvailable!=="boolean").length};
+}
+
+export function snapshotSummary(raw:Row,scope:string,stalled:Set<unknown>|null,ultraGroups?:unknown) {
   if(raw.scope!==scope) throw new Error("快照作用域不匹配");
   const summary=summarizeUpstreamSchedulingSnapshot(raw);
   const data=object(summary.data), original=object(raw.data);
@@ -76,6 +94,7 @@ export function snapshotSummary(raw:Row,scope:string,stalled:Set<unknown>|null) 
     .sort((a,b)=>Number(b.failureRequests)-Number(a.failureRequests));
   return {
     ...pick(data,["status","complete","refreshedAt","accountCount","schedulableCount","currentlyAvailableCount","gradeCounts"]),
+    ...(scope==="codex"?{ultraFastNow:availableProviders(accounts,ultraGroups)}:{}),
     pool:pick(data.poolQuality,["score","grade","observedAttempts","failureRate","ttftP95Ms","sampledAt","sampleStale"]),
     probeHealth:pick(data.probeHealth,["state","passed","repeatedFailures"]),
     cache:summary.cache,failedSources:failedSections.length?failedSources:undefined,

@@ -7,7 +7,7 @@ type Row=Record<string,any>;
 export const observabilityHelp={ok:true,commands:[
   'observability configure --file settings.json [--confirm] (合并所给字段，默认预览；--confirm 写入后重启 API)',
   'observability followup --id UUID --scope NAME[,NAME...] [--resume] [--workflow-id ID] [--only SOURCE[,SOURCE...]] [--summary] --over-api <absolute-http(s)-URL> --json [--brief] (复用报告 ID 补查)',
-  'observability patrol --scope NAME[,NAME...] --start ISO --end ISO --over-api <absolute-http(s)-URL> --json [--brief] (固定窗口报告、快照、七日探活成本)',
+  'observability patrol --scope NAME[,NAME...] --start ISO --end ISO --over-api <absolute-http(s)-URL> --json [--brief] (固定窗口报告、渠道告警、Codex 下的 UltraFast 分组、快照和七日探活成本)',
   'observability report [--start ISO --end ISO] --over-api <absolute-http(s)-URL> [--include-records] (default: last 2 hours)',
   'observability web-performance --help (按来源、版本查看首屏与实绘时间，支持 --summary)',
   'observability consumption-stalls [--start ISO --end ISO] --over-api <absolute-http(s)-URL> (只读两窗消耗停滞与独立告警读模型)',

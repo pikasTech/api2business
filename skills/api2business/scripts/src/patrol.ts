@@ -27,10 +27,12 @@ export async function readPatrol(client:Omit<Client,"observationReport">,scopes:
     }
   }
   const report=await read("report",loadReport,reportSummary);
+  if(report?.channels?.status==="unavailable" || report?.channels?.status==="empty")
+    errors.channels=report.channels.error??"no_enabled_channel_monitors";
   const stalled=report?.stalledAccounts ? new Set(report.stalledAccounts.flatMap((group:Row)=>group.accountIds)) : null;
   const snapshots:Record<string,Row|null>=Object.create(null);
   for (const scope of new Set(scopes)) {
-    snapshots[scope]=await read("snapshot."+scope,()=>client.upstreamSchedulingV2Snapshot(scope),r=>snapshotSummary(r,scope,stalled));
+    snapshots[scope]=await read("snapshot."+scope,()=>client.upstreamSchedulingV2Snapshot(scope),r=>snapshotSummary(r,scope,stalled,report?.ultraFast?.groupIds));
   }
   const probeCosts=includeProbeCosts?await read("probeCosts",()=>client.observationProbeCosts(7,end),probeSummary):undefined;
   if(probeCosts?.asOf && Date.parse(probeCosts.asOf)!==Date.parse(end)) errors.probeCosts="探活成本截止时刻不符";
