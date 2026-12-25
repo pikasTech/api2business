@@ -113,6 +113,12 @@ export class AccountScoreService {
     return { ...this.snapshot, status };
   }
 
+  async refreshAfterWrite() {
+    // An earlier reader owns its result and error. Its query may predate this write.
+    if (this.inFlight) await Promise.allSettled([this.inFlight]);
+    return await this.refresh();
+  }
+
   async refresh(
     recentCallLimit = this.config.monitor.recentCallLimit,
     priority: Sub2ApiReadPriority = "automatic",

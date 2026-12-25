@@ -187,3 +187,22 @@ test("public recovery OAuth imports do not trigger the API Key cutoff", async ()
 
   expect(submitted).toEqual([{ kind: "oauth.runtime.sample" }]);
 });
+
+test("refresh only after automatic hot plans and never repeat paid probes on refresh failure", async () => {
+  let refreshes = 0, probes = 0;
+  const run = createWorkerOperationExecutor({
+    operations:{runIdleProbe:async () => ({priority: ++probes === 1 ? {} : {planId:"fast"}})},
+    scores:{refreshAfterWrite:async () => {
+      if (++refreshes === 2) throw Error("unavailable");
+      return {ok:true};
+    }},
+  } as never);
+  const execute = (operationId:string) => run({operationId,command:{kind:"account.idle-probe.run",scope:"codex",accountIds:[],rounds:1}});
+  await execute("auto:idle-probe:1");
+  await execute("manual");
+  expect(refreshes).toBe(0);
+  await execute("auto:idle-probe:2");
+  expect(refreshes).toBe(1);
+  expect(await execute("auto:idle-probe:3")).toMatchObject({priority:{planId:"fast"},scoreRefresh:{ok:false}});
+  expect(probes).toBe(4);
+});

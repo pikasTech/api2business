@@ -80,11 +80,25 @@ export function createWorkerOperationExecutor(services: WorkerOperationServices)
     }
     if (command.kind === "oauth.runtime.sample") return await services.operations.sampleOAuthRuntime();
     if (command.kind === "upstream.benchmark") return await services.operations.runUpstreamBenchmark(command.benchmarkRunId, command.accountId, command.model);
-    if (command.kind === "account.idle-probe.run") return await services.operations.runIdleProbe(command.accountIds, command.rounds, {
-      operationId: operation.operationId,
-      triggerType: operation.operationId.includes(":idle-probe:") ? "automatic" : "manual",
-      scope: command.scope,
-    });
+    if (command.kind === "account.idle-probe.run") {
+      const automatic = operation.operationId.includes(":idle-probe:");
+      const result = await services.operations.runIdleProbe(command.accountIds, command.rounds, {
+        operationId: operation.operationId,
+        triggerType: automatic ? "automatic" : "manual",
+        scope: command.scope,
+      }) as Record<string, unknown>;
+      const priority = result.priority as {planId?: string} | undefined;
+      if (automatic && command.scope === "codex" && priority?.planId) {
+        // A periodic snapshot can predate the demotion and miss the next recovery slot.
+        try {
+          await services.scores.refreshAfterWrite();
+        } catch (error) {
+          console.error("Post-probe score refresh failed", priority.planId, error instanceof Error ? error.name : "unknown");
+          result.scoreRefresh = {ok:false, recoveryAction:"next-periodic-score-refresh"};
+        }
+      }
+      return result;
+    }
     if (command.kind === "account.idle-probe.reconcile") return await services.operations.reconcileIdleProbe(command.accountIds, command.scope);
     if (command.kind === "priority.automation.v2.run") {
       return await services.operations.runV2AutomaticPriorityPlan(command.scope, command.recentCallLimit);

@@ -301,6 +301,8 @@ test("rank refreshes the shared snapshot and both reads return the policy score"
   expect(queriedLimit).toBe(1000);
   expect(latest.accounts[0]?.score).toBe(72.3);
   expect(latest.accounts[0]?.score).toBe(snapshot.accounts[0]?.score);
+  await Promise.all([service.refresh(),service.refreshAfterWrite()]);
+  expect(queries).toBe(3);
 });
 
 async function commandCodeSnapshot(commandPolicies: boolean) {
