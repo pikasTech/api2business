@@ -59,3 +59,10 @@ test("failed snapshot sections keep timing and verified writes even on an API fa
   const unsupported = {...data,sectionStatus:{quota:{state:"unsupported",error:"not applicable"}}};
   expect(verifyRounds({...snapshot,data:unsupported},Date.parse(start),1).ok).toBe(true);
 });
+
+test("pending priority plans are still incomplete, not a failed verification", () => {
+  const check = (delta:Record<string,unknown>) => verifyRounds({...snapshot,
+    data:{...snapshot.data,priorityHistory:[{...row,...delta}]}},Date.parse(start),1);
+  expect(check({status:"pending",completed_at:null})).toMatchObject({ok:false,errors:["round-in-progress"]});
+  expect(check({changed_count:-1,verified_count:-1}).ok).toBeFalse();
+});

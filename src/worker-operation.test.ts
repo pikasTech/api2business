@@ -193,7 +193,7 @@ test("refresh only after automatic hot plans and never repeat paid probes on ref
   const run = createWorkerOperationExecutor({
     operations:{runIdleProbe:async () => ({priority: ++probes === 1 ? {} : {planId:"fast"}})},
     scores:{refreshAfterWrite:async () => {
-      if (++refreshes === 2) throw Error("unavailable");
+      if (++refreshes === 2) throw Error("unavailable sk-private");
       return {ok:true};
     }},
   } as never);
@@ -203,6 +203,6 @@ test("refresh only after automatic hot plans and never repeat paid probes on ref
   expect(refreshes).toBe(0);
   await execute("auto:idle-probe:2");
   expect(refreshes).toBe(1);
-  expect(await execute("auto:idle-probe:3")).toMatchObject({priority:{planId:"fast"},scoreRefresh:{ok:false}});
+  expect(await execute("auto:idle-probe:3")).toMatchObject({priority:{planId:"fast"},scoreRefresh:{ok:false,error:"unavailable [REDACTED]"}});
   expect(probes).toBe(4);
 });

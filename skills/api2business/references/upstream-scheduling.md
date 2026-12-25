@@ -165,11 +165,7 @@
   在评分保留窗口内按时间顺序重放去重结果。流量减少不解除降权。
   同模型、同参考库连续两次糖果与指纹均通过后解除，未知结果跳过，新质量失败清零。
   解除后仍须满足[糖果题提档](#糖果题提档)，不保证恢复到原名次。
-- 用 `accounts idle-probe plan` 查看候选，用 `accounts idle-probe history` 核对实际
-  `selection`、`hotAccountRequestCount` 和双检结果。两者都传
-  `--scope codex --over-api <绝对服务地址> --json`。
-  [调度发布复验](#调度发布复验)中 `promotion.held` 列出待恢复账号，
-  与糖果未达标的 `pending` 可重叠。两者任一未处于尾档均计入 `violations`。
+- 发布和异常复查统一走[热门探活自查](#热门探活自查)。
 
 ### 糖果题提档
 
@@ -955,7 +951,7 @@ bun skills/api2business/scripts/api2business-cli.ts upstreams group-sync \
 ## 调度发布复验
 
 从最终发布或批次恢复回执取带时区的开始时间，等预期轮次结束。
-核对 [Codex 提档](#糖果题提档)时在仓库根执行一次。只查调度执行时将 `review --summary` 换成 `verify`。
+核对 Codex 账号时在仓库根执行一次。只查调度执行时将 `review --summary` 换成 `verify`。
 
 ```bash
 bun skills/api2business/scripts/api2business-cli.ts upstream-scheduling-v2 review --summary \
@@ -963,7 +959,8 @@ bun skills/api2business/scripts/api2business-cli.ts upstream-scheduling-v2 revie
 ```
 
 - 默认核对全部启用自动调度的作用域。只看 Codex 加 `--scope codex`。
-  `--rounds` 默认 2，每域从最近 25 条历史里选取独立自动轮次。
+  `--rounds` 默认为 2，可选 1 到 25。每域从快照历史选取起点之后的独立自动优先级轮次。
+  `pending` 会返回 `round-in-progress`，等该轮结束后保留原起点重查。
   `review` 另取一次计划和一次原生批量回读。无需手写 SQL、逐账号查询或重复运行 `verify`。
 - 追加 `--accounts` 和恢复回执里的 ID 列表可查看 `promotion.batch`。
   全池仍参与检查。去掉 `--summary` 后从 `promotion.accounts` 查原生状态、优先级和通过数。
@@ -973,6 +970,34 @@ bun skills/api2business/scripts/api2business-cli.ts upstream-scheduling-v2 revie
   变更和回读同时为零是有效结果。失败域看 `sectionErrors` 和 `sectionFailures` 的耗时与采样时间。
   超时再查 `reads status` 的 `operationsDatabase`，区分读池排队、连接回收和数据库等待。
   按版本分开看累计计数。单次锁等待不能定位持锁方，优化后未复现也不能证明根因消失。
+
+### 热门探活自查
+
+启用[热门检测](#热门账号加密检测与恢复)后，上述命令同时返回 `hotProbes`。
+仅关注指定账号时加 `--scope codex --accounts <ID列表>`，席位和指纹统计仍覆盖整轮。
+
+- [ ] 看 `historyAvailable`、`historyError` 和 `observed`。
+  快照中起点之后的自动探活按操作 ID 去重，最多展示 `--rounds` 轮。
+  调度通过不能证明已观察到探活。缺轮次先看起点和快照范围。
+- [ ] 看每轮 `counts`、`missingEvidence` 和 `errorSummary`。
+  区分热门、恢复、轮转和未知席位。评分读取失败会影响选人，仍可继续探活。
+  只在选人异常时用 `accounts idle-probe plan` 看下一轮候选。
+  查更早的实测用 `accounts idle-probe history --page N`。
+  两者均加 `--scope codex --over-api https://api2business.hwpod.com --json`。
+- [ ] 核对 `accounts` 的业务请求数、糖果结果和指纹置信度。
+  看 `fingerprint.reasons`、`withoutFingerprint` 和 `invalidAccountIds`。
+  指纹只用带缓存的流式请求，实际命中、未命中和未知分开看 `cache`。
+  按[双评分规则](#自动指纹与糖果题双评分)区分低分、超时和缺样本。
+- [ ] `priority` 仅按探活操作 ID 关联快速调度计划。
+  为 `null` 时未找到对应计划，可能没有状态变化或历史不在窗口内。
+  不按相邻时间猜测，也不据此断言写回成功或失败。
+  有计划时查看 `status`、`error`、`changed` 和 `verified`。
+  `afterRoundMs` 从探活结束算到计划结束，含排队和计算时间。
+- [ ] 对照当轮 `transition` 的原值、目标值、是否选中及恢复进度。
+  `scoreUpdated` 只比较快照时间和计划结束时间，无法证明由哪次刷新产生。
+  `current` 列出当前计划和原生优先级。历史写入以当轮回读为准。
+  `promotion.held` 与糖果未达标的 `pending` 可重叠，任一偏离尾档均计入 `violations`。
+  自动降权和恢复保留分组，不手动移组、不补发付费探针。
 
 ### 账号恢复与提档自查
 
@@ -1225,15 +1250,15 @@ bun skills/api2business/scripts/api2business-cli.ts upstream-scheduling-v2 revie
      `gradeCounts`、`assessmentCounts`、`currentlyAvailableCount`、`schedulableCount` 与
      `highestScores`/`lowestScores`，不存在顶层 `scopes`。需要具体账号时用 `--account` 下钻，
      不先拉取整组明细。
-  2. 对 Codex、Claude、Grok、DeepSeek、Gemini 分别读取 `upstream-scheduling-v2 snapshot`、
-     `plan` 和 `priority history --scope <scope>`。
+  2. 按[调度发布复验](#调度发布复验)用 `verify` 查全部启用域。
+     仅对异常域下钻快照、计划和优先级历史。
   3. 若历史出现 `score-query-slow-or-unknown`、`score-query-failed` 或查询耗时接近
      `automationSafety.maximumScoreQueryDurationMs`，进入评分 SQL 和大作用域下推检查。
   4. 核对探活事实数量、是否按账号限量、成功/失败事实是否已预聚合，以及平台/分组是否已下推。
   5. 修复代码后运行类型检查、定向测试、全量测试和 `deploy:validate`，再走 owning CLI 部署；
      不直接查询 Sub2API 业务库，不放宽读超时或自动调度预算来掩盖慢查询。
-  6. 部署后重跑全部已启用作用域的 snapshot、plan 和自动优先级轮次，要求全部成功或明确 `no-change`，
-     且查询耗时低于预算；同时确认 `scores rank` 的 `refreshedAt` 前进、样本时间持续更新。
+  6. 部署后按发布起点复验自然产生的自动轮次，要求全部成功或明确 `no-change`，
+     且查询耗时低于预算。同时确认 `scores rank` 的 `refreshedAt` 前进、样本时间持续更新。
 - 自动优先级只有在“查询成功、写入/回读成功、历史无阻断、新鲜样本持续产生”同时满足时才算恢复。
   `planWrite=false` 不等于自动调度关闭；单次 `no-change` 也不等于查询恢复。
 - 不把本轮查询变快当成长期修复。必须用完整探活事实规模和全部作用域复验，防止只在 Codex

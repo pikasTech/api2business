@@ -109,17 +109,18 @@ export function verifyRounds(snapshot: Row, since: number, required: number) {
     seen.add(r.id);
     return true;
   }).sort((a,b) => start(b) - start(a))
-    .slice(0, required).map(r => pick(r, ["id", "created_at", "execution_started_at", "completed_at", "status",
+    .slice(0, required).map(r => pick(r, ["id", "created_by", "probe_operation_id", "created_at", "execution_started_at", "completed_at", "status",
       "changed_count", "verified_count", "failure_reason", "score_error", "automation_blocked_reasons"]));
   const errors: string[] = [];
   if (snapshot.ok !== true || data?.complete !== true || cache?.complete !== true
     || cache.state !== "refreshed" || cache.error) errors.push("snapshot-incomplete-or-stale");
   if (rounds.length < required) errors.push("insufficient-automatic-rounds");
-  if (rounds.some(r => r.status !== "applied" || !(Date.parse(String(r.completed_at)) >= start(r))
+  if (rounds.some(r => r.status === "pending")) errors.push("round-in-progress");
+  if (rounds.some(r => r.status !== "pending" && (r.status !== "applied" || !(Date.parse(String(r.completed_at)) >= start(r))
     || (Array.isArray(r.automation_blocked_reasons) && r.automation_blocked_reasons.length > 0)
     || r.failure_reason || r.score_error
     || !Number.isSafeInteger(r.changed_count) || Number(r.changed_count) < 0
-    || r.changed_count !== r.verified_count)) errors.push("round-not-verified");
+    || r.changed_count !== r.verified_count))) errors.push("round-not-verified");
   const sections = Object.entries(object(data?.sectionStatus) ?? {});
   const sectionErrors = Object.fromEntries(sections
     .flatMap(([key, section]) => object(section)?.error ? [[key, object(section)?.error]] : []));
@@ -138,7 +139,8 @@ export function verifyRounds(snapshot: Row, since: number, required: number) {
 export async function verifyScheduling(client: {
   upstreamSchedulingV2Scopes(): Promise<Row>;
   upstreamSchedulingV2Snapshot(scope: string, refresh: boolean): Promise<Row>;
-}, scope: string | null, since: string | null, required: number) {
+}, scope: string | null, since: string | null, required: number,
+  onSnapshot?: (name:string, snapshot:Row) => void) {
   if (!since || !/(Z|[+-]\d\d:\d\d)$/u.test(since) || !Number.isFinite(Date.parse(since)))
     throw new Error("--since 需要带时区的 ISO 发布时间");
   if (!Number.isInteger(required) || required < 1 || required > 25) throw new Error("--rounds 需要 1–25");
@@ -158,6 +160,7 @@ export async function verifyScheduling(client: {
       const snapshot = await client.upstreamSchedulingV2Snapshot(name, true);
       if (snapshot.ok === false && snapshot.error && !snapshot.data) throw new Error(String(snapshot.error));
       if (snapshot.scope !== name) throw new Error("快照作用域不匹配");
+      onSnapshot?.(name,snapshot);
       results.push({ scope: name, ...verifyRounds(snapshot, Date.parse(since), required), elapsedMs: Date.now()-start });
     } catch (error) {
       results.push({ scope: name, ok: false, error: error instanceof Error ? error.message : String(error),

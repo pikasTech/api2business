@@ -85,7 +85,7 @@ test.skipIf(!process.env.TEST_OPERATIONS_POOL)("business heat includes other gro
     `).simple();
     const query = (window:number)=>sql.unsafe(idleProbeCandidatesSql,["openai","2",60,1,null,false,false,"[]",true,"{}",window,"13"]);
     expect(await query(0)).toHaveLength(1);
-    expect((await query(900)).map((r:any) => [r.account_id,r.hot_account_request_count])).toEqual([[1,0],[2,2]]);
+    expect((await query(900)).map((r:{account_id:number;hot_account_request_count:number}) => [r.account_id,r.hot_account_request_count])).toEqual([[1,0],[2,2]]);
   } finally {await sql.close();}
 });
 
@@ -121,4 +121,27 @@ test("save before queued fast write, restrict to current round, verify native de
   }
   await service.runIdleProbe([],1,{scope:"codex",triggerType:"manual",operationId:"manual"});
   expect(writes).toEqual([{"7":300},{"7":132}]);
+});
+
+test("a failed score read keeps eligible probes running and reports a bounded cause", async () => {
+  const service = new IdleAccountProbeService(settings,{query:async()=>({rows:[{account_id:7,account_name:"test",
+    account_status:"active",schedulable:true,platform:"openai",group_ids:[2],hot_account_request_count:12}]})} as never,null,
+    {get:()=>({groupId:2}),automaticToolProbe:async()=>({ordinaryLogRecorded:true,qualityOk:true})} as never,
+    async()=>{throw Error("read timeout sk-hidden postgresql://me:hidden@db/test Bearer hidden")});
+  const result = await service.run([],1,"codex",true);
+  expect(result).toMatchObject({attempted:1,succeeded:1,scoreWarning:expect.stringContaining("read timeout")});
+  expect(JSON.stringify(result)).not.toContain("hidden");
+});
+
+test("unsuccessful priority results cannot report success or cause a second paid attempt", async () => {
+  let attempts = 0;
+  const service = new OperationsService(settings,{addIdleProbeRound:async()=>{}} as never,{} as never);
+  service["idleProbe"].run = async()=>({ok:true,attempted:++attempts,results:[{selection:"hot",
+    response:{accountId:7,requestKind:"single-tool",mode:"codex-candy",qualityOk:true}}]});
+  for (const failure of [{ok:false,writeMode:"score-query-failed"},{ok:true,writeMode:"cycle-skipped"}]) {
+    service.runV2AutomaticPriorityPlan = async()=>failure as never;
+    const result = await service.runIdleProbe([],1,{scope:"codex",triggerType:"automatic",operationId:"test"});
+    expect(result).toMatchObject({ok:false,priority:failure});
+  }
+  expect(attempts).toBe(2);
 });

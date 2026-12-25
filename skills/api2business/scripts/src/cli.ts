@@ -295,6 +295,8 @@ export function parseArgs(args: string[]): Parsed {
     const item = args[index]!;
     if (optionNames.has(item)) { index += 1; continue; }
     if (flags.has(item)) continue;
+    if (item === "--page-size" && command.join(" ") === "accounts idle-probe history")
+      throw new Error("accounts idle-probe history 不支持 --page-size，请用 --page N 分页。仅核对热门降权与恢复用 upstream-scheduling-v2 review --scope codex --since ISO --summary");
     if (item.startsWith("--")) throw new Error(`unknown option ${item}`);
     command.push(item);
   }
@@ -1998,10 +2000,11 @@ export async function runCli(args: string[]): Promise<void> {
           rounds ?? "", (item.errors as string[] | undefined)?.join(",") ?? "", item.error ?? "", item.failedSections ?? "", item.sectionErrors ?? "");
       }
       if (output.error) console.error(output.error);
+      if (output.hotProbes) console.log("Codex 自动探活",JSON.stringify(output.hotProbes));
       if (output.promotion) {
         const { accounts, ...summary } = output.promotion as Row;
         console.log("Codex", JSON.stringify(summary));
-        if (parsed.accounts) for (const row of accounts as Row[]) console.log(JSON.stringify(row));
+        if (parsed.accounts && Array.isArray(accounts)) for (const row of accounts) console.log(JSON.stringify(row));
       }
     }
     else if (parsed.command.join(" ") === "priority history") emitPriorityHistory(output, parsed.json, parsed.scope);

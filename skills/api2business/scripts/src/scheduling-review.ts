@@ -1,6 +1,7 @@
 import type { AdminHttpClient } from "../../../../src/admin-http-client";
 import type { AppConfig } from "../../../../src/config";
 import { candyEntryPolicy } from "../../../../src/candy-entry";
+import { hotProbeReview } from "./hot-probe-review";
 import { candyPlan } from "./candy-plan";
 import { verifyScheduling } from "./upstream-scheduling-snapshot-summary";
 
@@ -104,7 +105,12 @@ export async function reviewScheduling(client: Client, config: AppConfig, scope:
   const policy = candyEntryPolicy(config);
   if (!policy || (scope && !scope.split(",").some(s => s.trim() === "codex")))
     throw new Error("提档复验需要启用 Codex 糖果题并包含 codex，其他范围请用 verify");
-  const verified = await verifyScheduling(client,scope,since,rounds);
+  const codex = config.operations.upstreamSchedulingV2?.scopes.codex;
+  let hotProbes: ReturnType<typeof hotProbeReview> | undefined;
+  const verified = await verifyScheduling(client,scope,since,rounds,(name,snapshot) => {
+    if (name === "codex" && codex?.hotAccountProbeSlots && codex.fingerprintThresholdPercent)
+      hotProbes = hotProbeReview(snapshot,Date.parse(since!),rounds,ids,codex.fingerprintThresholdPercent/100);
+  });
   let stage = "codex plan";
   try {
     console.error(stage);
@@ -121,11 +127,15 @@ export async function reviewScheduling(client: Client, config: AppConfig, scope:
         plan.changes.map(a => a.accountId).join(","),(config.ranking.relayApiKeyIds ?? []).join(","),
         JSON.stringify(config.ranking.internalIdentities.map(s => s.trim().toLowerCase()))],
     });
+    if (!Array.isArray(result.rows)) throw new Error("原生回读缺少账号列表");
     const promotion = comparePromotion(plan,result.rows,policy.priority,ids);
     const {accounts, ...totals} = promotion;
-    return {...verified, ok:verified.ok && promotion.ok,
+    const focus = new Set(hotProbes?.rounds.flatMap(r => r.accounts.map(a => a.accountId)));
+    const current = accounts.filter(a => focus.has(a.accountId)).map(({accountId,priority,desiredPriority,held,pending}) =>
+      ({accountId,priority,desiredPriority,held,pending}));
+    return {...verified, ...(hotProbes ? {hotProbes:{...hotProbes,current}} : {}), ok:verified.ok && promotion.ok,
       promotion:{...(summary ? totals : promotion), end, readAt:result.queryCompletedAt, eligibleGroupIds:policy.groupIds}};
   } catch (error) {
-    return {...verified,ok:false,error:stage+" 读取失败，"+(error instanceof Error ? error.message : String(error))};
+    return {...verified,hotProbes,ok:false,error:stage+" 读取失败，"+(error instanceof Error ? error.message : String(error))};
   }
 }

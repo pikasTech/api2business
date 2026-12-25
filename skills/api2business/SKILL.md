@@ -202,7 +202,7 @@ bun skills/api2business/scripts/api2business-cli.ts --config config/api2business
 - 对缺少采购成本记录的整池账号，先用 `--scope pool --plan-type <type> --unit-cost-cny <CNY>`
   显式声明本批结算单价；该模式只支持单一账号类型，并在计划与确认回读中固定成本。
 - 退役删除按 `operations.accountLifecycle.deleteBatchSize` 分批调用原生批量接口；单批失败会跳过并继续，终态只以排队回读为准，失败且有剩余账号时复用原计划恢复。
-- Codex 批次恢复、糖果题提档和兜底流量用 `upstream-scheduling-v2 review --summary`。
+- Codex [热门探活自查](references/upstream-scheduling.md#热门探活自查)、批次恢复、糖果题提档和兜底流量用 `upstream-scheduling-v2 review --summary`。
   仅查调度轮次用 `verify`。两者选一，见[调度发布复验](references/upstream-scheduling.md#调度发布复验)。
 - 上游、评分、优先级、探活、定时稳定性观察和截图报错归因的唯一业务权威是
   [上游与调度](references/upstream-scheduling.md)。

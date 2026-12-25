@@ -69,3 +69,10 @@ test("hot demotion checks native tail independently of candy progress", () => {
   expect(comparePromotion(plan,[{...native,priority:90},second],300,[1]))
     .toMatchObject({ok:false,violations:[1],batch:{promoted:[]}});
 });
+
+test("missing or inconsistent hot status is never interpreted as recovery", () => {
+  const profile = {...input.profile,candyPendingCount:0,hotAccountRiskCount:1};
+  const hot = {...pending,priorityMode:"hot-quality-demotion",candyPromotion:{passed:5,required:3}};
+  expect(()=>candyPlan({...input,profile,changes:[hot]})).toThrow("热门降权状态");
+  expect(()=>candyPlan({...input,profile,changes:[fixed]})).toThrow("热门降权数量");
+});

@@ -1,3 +1,4 @@
+import { boundedErrorMessage } from "./operation-error";
 import type { AppConfig, UpstreamSchedulingV2Scope } from "./config";
 import type { Sub2ApiReadClient, Sub2ApiReadPriority } from "./sub2api-read-executor";
 import type { Sub2ApiRuntimeService } from "./sub2api-runtime-service";
@@ -5,12 +6,6 @@ import type { MathProbeCacheMode } from "./probe-math";
 import { selectIdleProbeModel, selectIdleProbeModels } from "./idle-probe-models";
 export { selectIdleProbeModel, selectIdleProbeModels } from "./idle-probe-models";
 import { ProbeRefillShortfall, type ProbeIsolationScope, type ProbeIsolationService, type ProbeMonitorBalance } from "./probe-isolation";
-
-function boundedProbeError(error: unknown): string {
-  return (error instanceof Error ? error.message : String(error))
-    .replace(/sk-[A-Za-z0-9_-]+/gu, "[REDACTED]")
-    .slice(0, 500);
-}
 
 const mappingKeysSql = `ARRAY(SELECT jsonb_object_keys(
   CASE WHEN jsonb_typeof(a.credentials->'model_mapping') = 'object'
@@ -418,11 +413,13 @@ export class IdleAccountProbeService {
     const preferredModels = scope?.idleProbeModels ?? policy.platformModels?.[probePlatform] ?? [policy.model];
     const defaultProbeModel = preferredModels[0] ?? policy.model;
     const hot = !explicit.length && scope?.hotAccountProbeSlots ? scope : undefined;
+    let scoreWarning: string | undefined;
     const recovering = new Set<number>();
     const order: Record<string, unknown> = {};
     if (scope?.idleProbeMode === "codex-candy" && !explicit.length && this.scoreRows) {
       const rows = await this.scoreRows().catch(error => {
-        console.warn("Candy rotation missing score snapshot", error?.name);
+        scoreWarning = boundedErrorMessage(error);
+        console.warn("Candy rotation missing score snapshot", scoreWarning);
         return [];
       });
       for (const row of rows) {
@@ -499,6 +496,7 @@ export class IdleAccountProbeService {
       idleSeconds: policy.idleSeconds,
       probeMode: scope?.idleProbeMode ?? 'math',
       candidateLimit,
+      ...(scoreWarning ? {scoreWarning} : {}),
       candidates,
       modelSkippedAccountIds,
       rolling24Hours,
@@ -650,7 +648,7 @@ export class IdleAccountProbeService {
         results.push({
           accountId: candidate.accountId,
           ok: false,
-          error: error instanceof Error ? error.message : String(error),
+          error: boundedErrorMessage(error),
         });
       }
     }
@@ -705,6 +703,7 @@ export class IdleAccountProbeService {
     let replenished = false;
     let monitorBalanceError: string | null = null;
     let walletBlocked = 0;
+    let scoreWarning: string | undefined;
     try {
       for (let round = 1; round <= rounds; round += 1) {
         if (Date.now() >= roundDeadline) {
@@ -712,6 +711,7 @@ export class IdleAccountProbeService {
           break;
         }
         const plan = await this.plan(accountIds, "automatic", scopeName);
+        if (typeof plan.scoreWarning === "string") scoreWarning = plan.scoreWarning;
         for (const id of plan.modelSkippedAccountIds as number[]) modelSkippedAccountIds.add(id);
         const plannedCandidates = plan.candidates as IdleProbeCandidate[];
         if (plannedCandidates.length) {
@@ -754,7 +754,7 @@ export class IdleAccountProbeService {
             await this.isolation!.ensure(candidate.accountId, isolationScope);
             repairedAccountIds.add(candidate.accountId);
           } catch (error) {
-            repairFailures.push({ accountId: candidate.accountId, error: boundedProbeError(error) });
+            repairFailures.push({ accountId: candidate.accountId, error: boundedErrorMessage(error) });
             unreadyAccountIds.add(candidate.accountId);
           }
         }
@@ -835,7 +835,7 @@ export class IdleAccountProbeService {
               modelAttempts,
               recoveredBeforeProbe: false,
               ok: false,
-              error: error instanceof Error ? error.message : String(error),
+              error: boundedErrorMessage(error),
             };
           }
         }));
@@ -866,6 +866,7 @@ export class IdleAccountProbeService {
         unreadyAccountIds: [...unreadyAccountIds].sort((left, right) => left - right),
         monitorBalance,
         monitorBalanceError,
+        ...(scoreWarning ? {scoreWarning} : {}),
         probeConcurrency: "all-ready-candidates",
         requestJitterMs: { minimum: policy.requestJitterMinMs, maximum: policy.requestJitterMaxMs },
         durationMs: Date.now() - startedAt,

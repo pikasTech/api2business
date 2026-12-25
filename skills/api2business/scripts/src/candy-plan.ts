@@ -35,10 +35,17 @@ export function candyPlan(plan: Row) {
     if (progress.required !== required || passed > CANDY_WINDOW_SIZE ||
         (passed < required) !== (priorityMode === "candy-insufficient-passes"))
       throw new Error("提档进度与模式不符 " + accountId);
-    const held = row.hotQuality != null && record(row.hotQuality).held === true;
+    const risk = row.hotQuality == null ? null : record(row.hotQuality);
+    const held = risk?.held === true;
+    if ((risk && typeof risk.held !== "boolean") ||
+        ((priorityMode === "hot-quality-demotion") !== (held && passed >= required)))
+      throw new Error("热门降权状态与模式不符 " + accountId);
     return {...base, ...(held ? {held:true} : {}), candyPromotion:{passed,required}};
   });
   const pending = changes.filter(x => x.priorityMode === "candy-insufficient-passes");
   if (pending.length !== profile.candyPendingCount) throw new Error("糖果题待积累数量与明细不符");
+  if (profile.hotAccountRiskCount != null &&
+      changes.filter(c => "held" in c && c.held).length !== profile.hotAccountRiskCount)
+    throw new Error("热门降权数量与明细不符");
   return {required, changes, pending};
 }

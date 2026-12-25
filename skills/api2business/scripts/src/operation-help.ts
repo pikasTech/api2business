@@ -368,7 +368,7 @@ export function idleProbeHelp(action?: string): Record<string, unknown> {
     behavior: selected === "plan"
       ? "只读计算同作用域待探活计划，不创建隔离 Key、不发送探活请求。"
       : selected === "history"
-        ? "只读读取持久化探活轮次；省略 scope 时不能把混合轮次归属到某个平台。"
+        ? "只读读取持久化轮次，按 --page N 翻页。核对热门账号降权和恢复用 upstream-scheduling-v2 review --scope codex --since ISO --summary。"
         : selected === "coverage"
           ? "只读统计同作用域专用 Key 的覆盖记录；短窗口缺失不等于账号永久无样本。"
           : selected === "reconcile"
@@ -402,11 +402,11 @@ export function upstreamSchedulingV2Help(action?: string, subaction?: string): R
     "--json": jsonOption,
   };
   if (selected === "review" || selected === "verify") {
-    if (selected === "review") options["--summary"] = "省略 promotion.accounts，保留顶层 promotion 的 mismatches、violations 和每域 results 中的写回轮次";
+    if (selected === "review") options["--summary"] = "省略 promotion.accounts，保留全池核验、写回轮次及启用热门检测时的 hotProbes。";
     if (selected === "review") options["--accounts"] = "仅筛选批次明细，支持账号 ID 逗号列表或范围，仍核验全池";
     options["--scope"] = "逗号分隔，默认所有已启用自动优先级的作用域";
     options["--since"] = "必填，带时区的 ISO 发布时间";
-    options["--rounds"] = "每域最近自动轮数，默认 2，范围 1–25";
+    options["--rounds"] = "每域最近自动优先级轮数，默认 2，范围 1–25。review 同时最多展示这么多轮已加载的 Codex 自动探活。";
   }
   if (selected === "snapshot") {
     options["--refresh"] = "同步等待一次读模型重建；不得与 --cache-only 同时使用";
@@ -442,7 +442,7 @@ export function upstreamSchedulingV2Help(action?: string, subaction?: string): R
         : selected === "model-sync"
           ? "plan 与 history 只读；run 默认预览，--confirm 后执行模型同步，并用 workflow 与原生账号回读核验。"
           : "scopes 与 plan 只读；其他动作按各自 usage 执行，不把页面存在或请求成功当作业务终态。",
-    verification: selected === "review" ? "未达标越过尾档、缺账号或读取失败均非零。流量按当前未达标名单回看，区分自用和外部。排名差异另列。" : selected === "verify" ? "核对每域轮次及写回数。probeHealth 单独展示，调度执行成功不代表供给正常。" : selected === "snapshot"
+    verification: selected === "review" ? "热门降权或糖果未达标账号越过尾档、缺账号或读取失败均非零。hotProbes 按操作 ID 对齐探活与计划，priority 为 null 表示没有匹配证据。pending 时保留起点重查。" : selected === "verify" ? "核对每域轮次及写回数。probeHealth 单独展示，调度执行成功不代表供给正常。" : selected === "snapshot"
       ? "同时核对 cache.state、cache.complete、capturedAt、cache.sections、failedSections 与 lastCompleteAt；state=stale 且 complete=true 不等于刷新失败。"
       : selected === "priority-run"
         ? "回读 priority history --scope <scope>、snapshot 和 plan，核对真实变更数、查询耗时、score_error 与阻断原因；applied 只表示执行过。"

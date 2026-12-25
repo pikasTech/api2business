@@ -1,3 +1,4 @@
+import { boundedErrorMessage } from "./operation-error";
 import type { AppConfig, UpstreamSchedulingV2Scope } from "./config";
 import { probeWalletEvidence } from "./probe-wallet-evidence";
 import { automaticModelSyncAllowed } from "./model-sync-policy";
@@ -98,12 +99,6 @@ function finiteNumber(value: unknown): number | null {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
-function boundedErrorMessage(error: unknown): string {
-  return (error instanceof Error ? error.message : String(error))
-    .replace(/sk-[A-Za-z0-9_-]+/gu, "[REDACTED]")
-    .slice(0, 500);
-}
-
 function idleProbeFailureDetail(failure: Record<string, unknown>): string {
   const attempts = records(failure.modelAttempts);
   const last = attempts.length > 0 ? attempts[attempts.length - 1] : null;
@@ -122,6 +117,7 @@ function idleProbeFailureDetail(failure: Record<string, unknown>): string {
 
 function idleProbeRoundErrorSummary(result: Record<string, unknown>): string | null {
   const parts: string[] = [];
+  if (result.scoreWarning) parts.push("score snapshot: " + boundedErrorMessage(result.scoreWarning));
   if (result.walletBlocked) parts.push(`平台探活账号余额不足，未发送 ${result.walletBlocked} 道题`);
   const repairFailures = records(result.repairFailures);
   for (const failure of repairFailures.slice(0, 5)) {
@@ -279,7 +275,8 @@ export class OperationsService {
     this.quotaSource = new QuotaHistorySource(config, store, reads);
     this.idleProbe = new IdleAccountProbeService(config, reads, runtime, probeIsolation, async () => {
       const snapshot = await store.getSnapshot("account-scores");
-      return records(snapshot?.payload?.accounts);
+      if (!Array.isArray(snapshot?.payload?.accounts)) throw new Error("account-scores snapshot missing accounts");
+      return records(snapshot.payload.accounts);
     });
     this.upstreamBenchmark = new UpstreamBenchmarkService(config, store, probeIsolation);
     this.bugTeamCostMonitor = new BugTeamCostMonitor(config, store);
@@ -626,7 +623,9 @@ export class OperationsService {
             && records(result.results).some(item => item.selection && item.response)) {
           // The round is durable. Priority failures must never replay paid probes.
           try {
-            result.priority = await this.runV2AutomaticPriorityPlan("codex", scheduling.automation.recentCallLimit, context.operationId);
+            const priority = await this.runV2AutomaticPriorityPlan("codex", scheduling.automation.recentCallLimit, context.operationId);
+            result.priority = priority;
+            if (!priority.ok || ("writeMode" in priority && priority.writeMode === "cycle-skipped")) result.ok = false;
           } catch (error) {
             const detail = boundedErrorMessage(error);
             console.error("Codex probe priority update failed", context.operationId, detail);
@@ -1738,6 +1737,15 @@ export class OperationsService {
         }
         return {
           ...visible,
+          ...(typeof result.probeOperationId === "string" ? {
+            probe_operation_id: result.probeOperationId,
+            probe_transitions: changes.map(c => ({
+              accountId: c.accountId, before: c.beforePriority, desired: c.desiredPriority,
+              selected: priorityIds.has(String(c.accountId)), held: object(c.hotQuality).held,
+              passes: object(c.hotQuality).passes, required: object(c.hotQuality).required,
+              reason: object(c.hotQuality).reason,
+            })),
+          } : {}),
           id: String(row.id),
           profile: profiles.length === 1 ? profiles[0] : "combined",
           profiles,
@@ -1844,6 +1852,7 @@ export class OperationsService {
           changedCount: 0,
           candidateChangedCount: 0,
           notSelectedChangedCount: 0,
+          ...(probeOperationId ? {probeOperationId} : {}),
           writeMode: "score-query-failed",
           verification: "not-started",
           reason: "score-query-failed",

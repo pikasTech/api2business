@@ -1,3 +1,4 @@
+import { boundedErrorMessage } from "./operation-error";
 import type { OperationRequest } from "./contracts";
 import type { ApplicationDispatcher } from "./dispatcher";
 import type { AccountScoreService } from "./account-score-service";
@@ -93,8 +94,9 @@ export function createWorkerOperationExecutor(services: WorkerOperationServices)
         try {
           await services.scores.refreshAfterWrite();
         } catch (error) {
-          console.error("Post-probe score refresh failed", priority.planId, error instanceof Error ? error.name : "unknown");
-          result.scoreRefresh = {ok:false, recoveryAction:"next-periodic-score-refresh"};
+          const detail = boundedErrorMessage(error);
+          console.error("Post-probe score refresh failed", priority.planId, detail);
+          result.scoreRefresh = {ok:false, error:detail, recoveryAction:"next-periodic-score-refresh"};
         }
       }
       return result;
