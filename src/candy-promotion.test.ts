@@ -111,3 +111,17 @@ test("dynamic Codex rank applies each quality deduction once, with no fingerprin
   expect(change(2)?.combinedScore).toBeCloseTo(change(1)?.combinedScore + 20);
   expect(change(1)?.candyPromotion).toEqual({passed:3,required:3});
 });
+
+test("hot demotion removes qualified accounts from ranking and preserves fixed and candy rules", () => {
+  const {run,scope,plan} = fixture();
+  scope.hotAccountProbeSlots = 2;
+  plan.fixedPriorities = {"3":123};
+  const risk = (id:number, valid:number, held = true) => ({...account(id,valid), hotQuality:{held}});
+  const {result,change} = run(risk(1,5),risk(2,2),risk(3,5),risk(4,5,false));
+  expect(result).toMatchObject({hotAccountRiskCount:2,candyPendingCount:1,eligibleCount:1});
+  expect(change(1)).toMatchObject({priorityMode:"hot-quality-demotion",desiredPriority:300});
+  expect(change(2)).toMatchObject({priorityMode:"candy-insufficient-passes",desiredPriority:300});
+  expect(change(3)).toMatchObject({priorityMode:"fixed",desiredPriority:123});
+  expect(change(4)?.desiredPriority).toBeLessThan(300);
+  expect(run(risk(2,2,false)).change(2)?.desiredPriority).toBe(300);
+});

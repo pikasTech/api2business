@@ -47,3 +47,22 @@ test("staged fingerprint policy is validated before writing the owning YAML", ()
     expect(apply({fingerprintBatchSize:0}).changed).toBeTrue();
   });
 });
+
+test("hot slots require full dual checks and leave room for rotation", () => {
+  withTestConfig((path,root) => {
+    const file = join(root,"hot.json");
+    writeFileSync(path,readFileSync("config/api2business.example.yaml"));
+    const apply = (codex:unknown) => {
+      writeFileSync(file,JSON.stringify({codex}));
+      return configureIdleProbes(path,file,true);
+    };
+    const hot = {hotAccountProbeSlots:2, hotAccountWindowSeconds:900, hotAccountRecoverySlots:1,
+      hotAccountMinimumRequests:3, hotAccountRecoveryPasses:2};
+    expect(()=>apply(hot)).toThrow();
+    apply({...hot,mode:"codex-candy",fingerprintBatchSize:10,fingerprintThresholdPercent:95});
+    for (const patch of [{hotAccountProbeSlots:9},{fingerprintBatchSize:3},{hotAccountRecoveryPasses:1}])
+      expect(()=>apply(patch)).toThrow();
+    expect(loadConfig(path).operations.upstreamSchedulingV2!.scopes.codex).toMatchObject(hot);
+    expect(apply({hotAccountProbeSlots:0}).changed).toBeTrue();
+  });
+});

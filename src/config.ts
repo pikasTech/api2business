@@ -192,6 +192,11 @@ export interface UpstreamSchedulingV2Scope {
   candyMinimumPasses?: number;
   fingerprintBatchSize?: number;
   fingerprintThresholdPercent?: number;
+  hotAccountWindowSeconds?: number;
+  hotAccountMinimumRequests?: number;
+  hotAccountProbeSlots?: number;
+  hotAccountRecoverySlots?: number;
+  hotAccountRecoveryPasses?: number;
   enabled: boolean;
   platform: "openai" | "anthropic" | "grok" | "deepseek" | "opencode_go" | "command_code" | "gemini";
   eligibleGroupIds: number[];
@@ -768,6 +773,20 @@ function readUpstreamSchedulingV2(value: unknown, path: string): UpstreamSchedul
       : integerValue(scope, "fingerprintBatchSize", scopePath, 0, 1000);
     const fingerprintThresholdPercent = scope.fingerprintThresholdPercent === undefined ? undefined
       : integerValue(scope, "fingerprintThresholdPercent", scopePath, 1, 100);
+    const hotAccountWindowSeconds = scope.hotAccountWindowSeconds === undefined ? undefined
+      : integerValue(scope, "hotAccountWindowSeconds", scopePath, 60, 86400);
+    const hotAccountMinimumRequests = scope.hotAccountMinimumRequests === undefined ? undefined
+      : integerValue(scope, "hotAccountMinimumRequests", scopePath, 1, 100000);
+    const hotAccountProbeSlots = scope.hotAccountProbeSlots === undefined ? undefined
+      : integerValue(scope, "hotAccountProbeSlots", scopePath, 0, 1000);
+    const hotAccountRecoverySlots = scope.hotAccountRecoverySlots === undefined ? undefined
+      : integerValue(scope, "hotAccountRecoverySlots", scopePath, 1, 1000);
+    const hotAccountRecoveryPasses = scope.hotAccountRecoveryPasses === undefined ? undefined
+      : integerValue(scope, "hotAccountRecoveryPasses", scopePath, 2, CANDY_WINDOW_SIZE);
+    if (hotAccountProbeSlots && (idleProbeMode !== "codex-candy" || !fingerprintBatchSize ||
+        !hotAccountWindowSeconds || !hotAccountMinimumRequests || !hotAccountRecoverySlots || !hotAccountRecoveryPasses)) {
+      throw new Error(`${scopePath}.hotAccountProbeSlots requires automatic candy fingerprints, traffic window, minimum requests and recovery slots/passes`);
+    }
     if (fingerprintBatchSize && (idleProbeMode !== "codex-candy" || !fingerprintThresholdPercent)) {
       throw new Error(`${scopePath}.fingerprintBatchSize requires codex-candy and fingerprintThresholdPercent`);
     }
@@ -788,6 +807,11 @@ function readUpstreamSchedulingV2(value: unknown, path: string): UpstreamSchedul
       idleProbeMode,
       ...(fingerprintBatchSize === undefined ? {} : {fingerprintBatchSize}),
       ...(fingerprintThresholdPercent === undefined ? {} : {fingerprintThresholdPercent}),
+      ...(hotAccountWindowSeconds === undefined ? {} : {hotAccountWindowSeconds}),
+      ...(hotAccountMinimumRequests === undefined ? {} : {hotAccountMinimumRequests}),
+      ...(hotAccountProbeSlots === undefined ? {} : {hotAccountProbeSlots}),
+      ...(hotAccountRecoveryPasses === undefined ? {} : {hotAccountRecoveryPasses}),
+      ...(hotAccountRecoverySlots === undefined ? {} : {hotAccountRecoverySlots}),
       ...(candyMinimumPasses === undefined ? {} : { candyMinimumPasses }),
       enabled: booleanValue(scope, "enabled", scopePath),
       platform: platform as UpstreamSchedulingV2Scope["platform"],
@@ -933,6 +957,12 @@ export function loadConfig(path: string): AppConfig {
     operations.upstreamSchedulingV2,
     "operations.upstreamSchedulingV2",
   );
+  const codex = upstreamSchedulingV2.scopes.codex;
+  if (codex?.hotAccountProbeSlots) {
+    const limit = codex.idleProbeCandidateLimit ?? integerValue(idleProbe, "candidateLimit", "sub2api.idleProbe", 1, 100);
+    if (codex.hotAccountProbeSlots + codex.hotAccountRecoverySlots! >= limit || codex.fingerprintBatchSize! < limit)
+      throw new Error("Codex hotAccountProbeSlots requires full fingerprint coverage and room for regular rotation");
+  }
   const upstreamBenchmark = object(operations.upstreamBenchmark, "operations.upstreamBenchmark");
   const templateFiles = object(upstreamManagement.templateFiles, "operations.upstreamManagement.templateFiles");
   const codexTemplatePath = stringValue(templateFiles, "codex", "operations.upstreamManagement.templateFiles");

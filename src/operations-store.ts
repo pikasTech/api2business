@@ -1113,6 +1113,7 @@ export class OperationsStore {
             THEN jsonb_build_array(evidence#>>'{requests,0,requestId}', 'client:' || (evidence#>>'{requests,0,clientRequestId}')) ELSE '[]'::jsonb END,
           'completed_at', NULLIF(evidence->>'completedAt', '')::timestamptz,
           'mode', evidence->>'mode', 'trigger_type', r.trigger_type,
+          'selection', evidence->>'selection', 'operation_id', r.operation_id,
           'model', evidence->>'model', 'fingerprint', evidence->'fingerprint',
           'quality_ok', COALESCE((evidence->>'qualityOk')::boolean, false),
           'ttft_ms', NULLIF(evidence->>'ttftMs', '')::numeric,

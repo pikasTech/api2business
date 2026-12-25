@@ -35,7 +35,8 @@ export function candyPlan(plan: Row) {
     if (progress.required !== required || passed > CANDY_WINDOW_SIZE ||
         (passed < required) !== (priorityMode === "candy-insufficient-passes"))
       throw new Error("提档进度与模式不符 " + accountId);
-    return {...base, candyPromotion:{passed,required}};
+    const held = row.hotQuality != null && record(row.hotQuality).held === true;
+    return {...base, ...(held ? {held:true} : {}), candyPromotion:{passed,required}};
   });
   const pending = changes.filter(x => x.priorityMode === "candy-insufficient-passes");
   if (pending.length !== profile.candyPendingCount) throw new Error("糖果题待积累数量与明细不符");

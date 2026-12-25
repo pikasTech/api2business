@@ -165,6 +165,7 @@ export function accountPriorityTransition(changes: unknown, accountId: number): 
     desired_priority: finiteNumber(match.desiredPriority ?? match.desired_priority),
     change: match.change ?? null,
     priority_mode: match.priorityMode ?? match.priority_mode ?? null,
+    ...(match.hotQuality ? {hot_quality: match.hotQuality} : {}),
     ...(match.fingerprint ? {fingerprint: match.fingerprint} : {}),
     ...(match.candyPromotion ? { candy_promotion: match.candyPromotion } : {}),
     score: finiteNumber(match.score),
@@ -608,6 +609,7 @@ export class OperationsService {
               ? [{
                   accountId,
                   accountName: typeof item?.accountName === "string" ? item.accountName.slice(0, 300) : null,
+                  ...(item.selection ? {selection:item.selection, hotAccountRequestCount:item.hotAccountRequestCount} : {}),
                   groupId, model, startedAt, completedAt, clientRequestId, requestId,
                   qualityOk, ordinaryLogRecorded, answerClassification,
                   answerRaw: typeof answerRaw === "string" ? answerRaw.slice(0, 512) : null,
@@ -619,6 +621,19 @@ export class OperationsService {
                 }] : [];
           }) : [],
         });
+        const scheduling = this.config.operations?.upstreamSchedulingV2;
+        if (context.triggerType === "automatic" && context.scope === "codex" && scheduling?.scopes.codex?.hotAccountProbeSlots
+            && records(result.results).some(item => item.selection && item.response)) {
+          // The round is durable. Priority failures must never replay paid probes.
+          try {
+            result.priority = await this.runV2AutomaticPriorityPlan("codex", scheduling.automation.recentCallLimit, context.operationId);
+          } catch (error) {
+            const detail = boundedErrorMessage(error);
+            console.error("Codex probe priority update failed", context.operationId, detail);
+            result.priority = {ok:false, error:detail, recoveryAction:"next-normal-priority-cycle"};
+            result.ok = false;
+          }
+        }
       }
       return result;
     } catch (error) {
@@ -1774,6 +1789,7 @@ export class OperationsService {
           desired_priority: change.desired_priority ?? null,
           change: change.change ?? null,
           priority_mode: change.priority_mode ?? null,
+          ...(change.hot_quality ? {hot_quality: change.hot_quality} : {}),
           ...(change.fingerprint ? {fingerprint: change.fingerprint} : {}),
           ...(change.candy_promotion ? { candy_promotion: change.candy_promotion } : {}),
           score: change.score ?? null,
@@ -1790,7 +1806,7 @@ export class OperationsService {
       };
   }
 
-  async runV2AutomaticPriorityPlan(scopeName: string, recentCallLimit: number) {
+  async runV2AutomaticPriorityPlan(scopeName: string, recentCallLimit: number, probeOperationId?: string) {
     const scheduling = this.config.operations.upstreamSchedulingV2;
     const scope = scheduling?.enabled ? scheduling.scopes[scopeName] : undefined;
     if (!scope?.enabled || !scope.features.priorityAutomation) {
@@ -1812,7 +1828,7 @@ export class OperationsService {
       };
     }
     return await this.store.withPriorityOptimizationQueue(async (queue) => {
-      const operator = `v2-scheduler:${scopeName}`;
+      const operator = probeOperationId ? `v2-probe:${scopeName}` : `v2-scheduler:${scopeName}`;
       let candidate: Record<string, unknown>;
       try {
         candidate = await this.v2PriorityState(
@@ -1852,6 +1868,14 @@ export class OperationsService {
         await this.store.audit("priority.automation.v2.run", "failed", operator,
           { scope: scopeName, recentCallLimit }, { planId: plan.id, ...failed });
         return { ok: false, due: true, planId: plan.id, ...failed };
+      }
+      if (probeOperationId) {
+        // Rank the whole pool under the existing queue lock, but write only transitions from this round.
+        const changes = records(candidate.changes).filter(change =>
+          change.profile === "codex" && change.priorityMode !== "fixed" &&
+          object(change.hotQuality).operationId === probeOperationId);
+        if (!changes.length) return {ok:true, skipped:true, reason:"no-hot-quality-transition"};
+        candidate = {...candidate, probeOperationId, changes};
       }
       const scoped = filterPriorityPlanProfiles(candidate, new Set([scopeName]));
       const prepared = preparePriorityAutomationBatch(

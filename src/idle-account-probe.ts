@@ -1,4 +1,4 @@
-import type { AppConfig } from "./config";
+import type { AppConfig, UpstreamSchedulingV2Scope } from "./config";
 import type { Sub2ApiReadClient, Sub2ApiReadPriority } from "./sub2api-read-executor";
 import type { Sub2ApiRuntimeService } from "./sub2api-runtime-service";
 import type { MathProbeCacheMode } from "./probe-math";
@@ -90,6 +90,20 @@ WITH target_accounts AS MATERIALIZED (
   SELECT COALESCE(SUM(cache_known_samples), 0)::int AS platform_cache_known_samples,
     COALESCE(SUM(cache_hit_samples), 0)::int AS platform_cache_hit_samples
   FROM cache_evidence
+), business_activity AS (
+  SELECT ta.account_id, COUNT(DISTINCT COALESCE(NULLIF(u.request_id,''), 'row:' || u.id::text))::int AS request_count
+  FROM target_accounts ta
+  JOIN usage_logs u ON u.account_id = ta.account_id
+    AND u.created_at >= NOW() - ($11::int * INTERVAL '1 second')
+  LEFT JOIN api_keys k ON k.id = u.api_key_id
+  LEFT JOIN users owner ON owner.id = COALESCE(u.user_id,k.user_id)
+  LEFT JOIN groups g ON g.id = u.group_id
+  WHERE $11::int > 0 AND u.created_at <= NOW()
+    AND (owner.email='monitor-user@sub2api.platform-infra.local'
+      OR lower(owner.email) LIKE 'api2business-probe-%@sub2api.platform-infra.local'
+      OR lower(k.name) LIKE 'api2business-probe-%' OR lower(g.name) LIKE 'api2business-probe-%'
+      OR u.api_key_id = ANY(string_to_array($12, ',')::bigint[])) IS NOT TRUE
+  GROUP BY ta.account_id
 ), error_events AS (
   SELECT ta.account_id, o.created_at, o.group_id, o.error_message, o.error_phase,
     o.error_type, o.error_body, o.upstream_error_message, o.upstream_error_detail
@@ -152,13 +166,15 @@ SELECT ta.account_id, ta.account_name, ta.platform, ta.priority,
   COALESCE(sc.available_sample_count, 0)::int AS available_sample_count,
   COALESCE(cb.cache_known_samples, 0)::int AS cache_known_samples,
   COALESCE(cb.cache_hit_samples, 0)::int AS cache_hit_samples,
-  pc.platform_cache_known_samples, pc.platform_cache_hit_samples
+  pc.platform_cache_known_samples, pc.platform_cache_hit_samples,
+  COALESCE(ba.request_count, 0)::int AS hot_account_request_count
 FROM target_accounts ta
 LEFT JOIN sample_counts sc ON sc.account_id = ta.account_id
 LEFT JOIN recent_usage ru ON ru.account_id = ta.account_id
 LEFT JOIN recent_errors re ON re.account_id = ta.account_id
 LEFT JOIN recent_activity ra ON ra.account_id = ta.account_id
 LEFT JOIN cache_by_account cb ON cb.account_id = ta.account_id
+LEFT JOIN business_activity ba ON ba.account_id = ta.account_id
 CROSS JOIN platform_cache pc
 -- Explicit plans retain mismatches for skip reporting. Filter scheduled rounds before LIMIT.
 WHERE $6::boolean OR (
@@ -172,7 +188,7 @@ ORDER BY CASE WHEN $9::boolean THEN ($10::jsonb -> ta.account_id::text ->> 'test
   CASE WHEN $9::boolean AND ($10::jsonb -> ta.account_id::text ->> 'tested')::boolean IS FALSE
     THEN ($10::jsonb -> ta.account_id::text ->> 'score')::numeric END DESC NULLS LAST,
   COALESCE(ra.latest_at, '-infinity'::timestamptz), ta.account_id
-LIMIT $4
+LIMIT CASE WHEN $11::int > 0 THEN NULL ELSE $4::int END
 `;
 
 export function idleProbeRequestJitterMs(minimumMs: number, maximumMs: number, random = Math.random): number {
@@ -196,6 +212,26 @@ export interface IdleProbeCandidate {
   probeCacheKnownSamples?: number;
   probeCacheHitSamples?: number;
   probeCachePlatformHitSamples?: number;
+  selection?: "hot" | "recovery" | "rotation";
+  hotAccountRequestCount?: number;
+}
+
+// SQL has already filtered bindings/models and ordered the entire eligible pool by rotation.
+export function selectHotProbes(pool: IdleProbeCandidate[], recovering: Set<number>, limit: number, scope: UpstreamSchedulingV2Scope) {
+  const selected = new Map<number, IdleProbeCandidate>();
+  const reserve = (rows: IdleProbeCandidate[], count: number, selection: IdleProbeCandidate["selection"]) => {
+    for (const row of rows) {
+      if (count <= 0 || selected.size >= limit) break;
+      if (selected.has(row.accountId)) continue;
+      selected.set(row.accountId, {...row, selection});
+      count--;
+    }
+  };
+  reserve(pool.filter(row => recovering.has(row.accountId)), scope.hotAccountRecoverySlots!, "recovery");
+  reserve(pool.filter(row => !recovering.has(row.accountId) && row.hotAccountRequestCount! >= scope.hotAccountMinimumRequests!)
+    .sort((a,b) => b.hotAccountRequestCount! - a.hotAccountRequestCount!), scope.hotAccountProbeSlots!, "hot");
+  reserve(pool, limit, "rotation");
+  return [...selected.values()];
 }
 
 // A compact prefix is a cost measure for accounts or platforms without observed
@@ -381,13 +417,19 @@ export class IdleAccountProbeService {
     const probePlatform = scope?.platform ?? this.config.sub2api.priorityPlan.platform;
     const preferredModels = scope?.idleProbeModels ?? policy.platformModels?.[probePlatform] ?? [policy.model];
     const defaultProbeModel = preferredModels[0] ?? policy.model;
+    const hot = !explicit.length && scope?.hotAccountProbeSlots ? scope : undefined;
+    const recovering = new Set<number>();
     const order: Record<string, unknown> = {};
     if (scope?.idleProbeMode === "codex-candy" && !explicit.length && this.scoreRows) {
       const rows = await this.scoreRows().catch(error => {
         console.warn("Candy rotation missing score snapshot", error?.name);
         return [];
       });
-      for (const row of rows) order[String(row.accountId)] = { tested: !!row.candyAttempts, score: row.score };
+      for (const row of rows) {
+        order[String(row.accountId)] = { tested: !!row.candyAttempts, score: row.score };
+        if ((row.hotQuality as {held?: boolean})?.held && !Object.hasOwn(this.config.sub2api.priorityPlan.fixedPriorities, String(row.accountId)))
+          recovering.add(Number(row.accountId));
+      }
     }
     const candidateLimit = scope?.idleProbeCandidateLimit ?? policy.candidateLimit;
     const result = await this.reads.query<Record<string, unknown>>({
@@ -404,12 +446,13 @@ export class IdleAccountProbeService {
         explicit.length > 0 && !scopeName,
         JSON.stringify(preferredModels.map((model) => model.toLowerCase())),
         scope?.idleProbeMode === "codex-candy", JSON.stringify(order),
+        hot?.hotAccountWindowSeconds ?? 0, (this.config.ranking?.relayApiKeyIds ?? []).join(","),
       ],
       priority,
       cacheMode: "bypass-cache",
     });
     const modelSkippedAccountIds: number[] = [];
-    const candidates = result.rows
+    const pool: IdleProbeCandidate[] = result.rows
       .filter((row) => explicit.length > 0 || row.account_status === "active" && row.schedulable === true)
       .flatMap((row) => {
         const probeModels = selectIdleProbeModels(
@@ -435,6 +478,7 @@ export class IdleAccountProbeService {
           probeCacheKnownSamples: Number(row.cache_known_samples ?? 0),
           probeCacheHitSamples: Number(row.cache_hit_samples ?? 0),
           probeCachePlatformHitSamples: Number(row.platform_cache_hit_samples ?? 0),
+          ...(hot ? {hotAccountRequestCount: Number(row.hot_account_request_count ?? 0)} : {}),
           probeCacheMode: scope?.idleProbeMode && scope.idleProbeMode !== 'math' ? 'full' : scope?.idleProbeCacheMode ?? selectProbeCacheMode(
             Number(row.cache_known_samples ?? 0),
             Number(row.cache_hit_samples ?? 0),
@@ -445,6 +489,7 @@ export class IdleAccountProbeService {
           probeModels,
         } satisfies IdleProbeCandidate;
       });
+    const candidates = hot ? selectHotProbes(pool, recovering, candidateLimit, hot) : pool;
     const includeRollingUsage = priority !== "automatic";
     const rolling24Hours = includeRollingUsage ? await this.rollingUsage(priority) : null;
     return {
@@ -771,6 +816,7 @@ export class IdleAccountProbeService {
               accountName: candidate.accountName,
               model,
               modelAttempts,
+              ...(automatic && candidate.selection ? {selection:candidate.selection, hotAccountRequestCount:candidate.hotAccountRequestCount} : {}),
               recoveredBeforeProbe: true,
               jitterMs,
               previousRuntimeState: {

@@ -32,6 +32,9 @@
 
 ## 自动调度与验收
 
+- 热门账号按业务量加密检测，证据充分时暂时降权，复测通过后重新参与排序。
+  保留分组和调度资格，触发与恢复规则见[热门账号加密检测与恢复](../../skills/api2business/references/upstream-scheduling.md#热门账号加密检测与恢复)。
+
 - Codex 动态调度和账号分采用[自动指纹与糖果题双评分](../../skills/api2business/references/upstream-scheduling.md#自动指纹与糖果题双评分)。
 - Codex 糖果题的最低通过次数只约束动态提档。账号继续保留调度和探活资格，
   计数与尾档见[糖果题提档](../../skills/api2business/references/upstream-scheduling.md#糖果题提档)。

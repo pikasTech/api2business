@@ -61,3 +61,11 @@ test.skipIf(!process.env.TEST_OPERATIONS_POOL)("PostgreSQL: include out-of-scope
     } finally {await db.close();}
   }
 });
+
+test("hot demotion checks native tail independently of candy progress", () => {
+  const hot = {...pending,priorityMode:"hot-quality-demotion",hotQuality:{held:true},candyPromotion:{passed:4,required:3}};
+  const plan = candyPlan({...input,profile:{...input.profile,candyPendingCount:0},changes:[hot,fixed]});
+  expect(comparePromotion(plan,[native,second],300,[])).toMatchObject({ok:true,held:[1],pending:0});
+  expect(comparePromotion(plan,[{...native,priority:90},second],300,[1]))
+    .toMatchObject({ok:false,violations:[1],batch:{promoted:[]}});
+});

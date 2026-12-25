@@ -14,7 +14,7 @@ import {
 } from "./scoring-error-policy";
 
 import { attributeProbes, needsProbeAttribution, probeAttributionSql } from "./probe-attribution";
-import { upstreamProbeCauses, probeWindows, fingerprintScores, type FingerprintScore } from "./probe-outcomes";
+import { upstreamProbeCauses, probeWindows, hotQualityStates, fingerprintScores, type FingerprintScore } from "./probe-outcomes";
 
 type Row = Record<string, unknown>;
 
@@ -723,6 +723,7 @@ export async function collectRecentCallScoresFromDatabase(
       Math.min(recentCallLimit, config.sub2api.scorePolicy.failureBurstCallLimit),
       config.sub2api.scoreSamplePolicy,
       scopeFilter,
+      idleProbeFacts.find(row => row.selection)?.operation_id ?? null,
     ]),
     kind: "scores.rank",
     sql: recentAccountAggregateSql,
@@ -778,7 +779,10 @@ export async function collectRecentCallScoresFromDatabase(
     const scope = config.operations?.upstreamSchedulingV2?.scopes.codex;
     const fingerprints = scope?.idleProbeMode === "codex-candy" && scope.fingerprintBatchSize && scope.fingerprintThresholdPercent
       ? fingerprintScores(idleProbeFacts, scope.fingerprintThresholdPercent / 100) : new Map<number, FingerprintScore>();
-    const {attempts, candy, reachability} = probeWindows(attributeProbes(idleProbeFacts, selected));
+    const attributed = attributeProbes(idleProbeFacts, selected);
+    const {attempts, candy, reachability} = probeWindows(attributed);
+    const hot = scope?.hotAccountProbeSlots && scope.fingerprintThresholdPercent && scope.hotAccountRecoveryPasses
+      ? hotQualityStates(attributed, scope.fingerprintThresholdPercent / 100, scope.hotAccountRecoveryPasses) : null;
     const accounts = sortScores(selected
       .filter((row) => !isOAuthAccount(row))
       .map((row) => scoreRecentDatabaseRow(
@@ -789,7 +793,9 @@ export async function collectRecentCallScoresFromDatabase(
         priorityPlanFor(String(row.platform)).procurementAdvice.billingErrorPatterns,
         row.platform === "openai" ? candy.get(Number(row.account_id)) : undefined,
         row.platform === "openai" ? fingerprints.get(Number(row.account_id)) : undefined,
-      )).map((row) => ({ ...row, candyAttempts: attempts.get(Number(row.accountId)), probeOutcome: reachability.get(Number(row.accountId)) ?? "unknown" })));
+      )).map((row) => ({ ...row,
+        ...(hot?.has(Number(row.accountId)) ? {hotQuality: hot.get(Number(row.accountId))} : {}),
+        candyAttempts: attempts.get(Number(row.accountId)), probeOutcome: reachability.get(Number(row.accountId)) ?? "unknown" })));
   return {
       ok: true,
       mode: "recent-account-calls-postgresql-local-score",

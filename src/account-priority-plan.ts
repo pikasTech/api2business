@@ -370,9 +370,14 @@ function buildPriorityProfile(
     promotion.set(row, {passed, required});
     if (passed < required) pending.add(row);
   }
-  const promotionSummary = required === undefined ? {} : { candyMinimumPasses: required, candyPendingCount: pending.size };
+  const hotEnabled = required !== undefined && !!config.operations.upstreamSchedulingV2?.scopes.codex?.hotAccountProbeSlots;
+  const held = (row: ScoreRow) => hotEnabled && record(row.hotQuality)?.held === true;
+  const promotionSummary = required === undefined ? {} : {
+    candyMinimumPasses: required, candyPendingCount: pending.size,
+    ...(hotEnabled ? { hotAccountRiskCount: scopedRows.filter(held).length } : {}),
+  };
   const availableScopedRows = scopedRows.filter((row) =>
-    !pending.has(row) && (!policy.requireCurrentAvailable || row.currentAvailable === true)
+    !held(row) && !pending.has(row) && (!policy.requireCurrentAvailable || row.currentAvailable === true)
     && !(row.probeOutcome === "repeated-failure" && isZeroSample(row)));
   const scoredRows = availableScopedRows.filter((row) => {
     const attempts = Math.max(0, number(row.observedAttempts) ?? 0);
@@ -443,12 +448,14 @@ function buildPriorityProfile(
     if (accountId === null || rankedIds.has(accountId) || before === null) return [];
     const warmStart = zeroSampleAccountIds.has(accountId) ? zeroSampleWarmStart : null;
     const desired = warmStart?.priority ?? policy.maximumPriority;
-    const mode = pending.has(row) ? "candy-insufficient-passes" : warmStart?.mode ?? "topk-tail";
+    const mode = pending.has(row) ? "candy-insufficient-passes"
+      : held(row) ? "hot-quality-demotion" : warmStart?.mode ?? "topk-tail";
     if (before !== desired) priorities[String(accountId)] = desired;
     return [{
       ...priorityChange(profile, row, desired, mode),
       ...(profile === "codex" && row.candy ? { candy: row.candy } : {}),
       ...(profile === "codex" && row.fingerprint ? { fingerprint: row.fingerprint } : {}),
+      ...(hotEnabled && row.hotQuality ? {hotQuality: row.hotQuality} : {}),
       ...(promotion.has(row) ? { candyPromotion: promotion.get(row) } : {}),
     }];
   });
@@ -644,6 +651,7 @@ function buildPriorityProfile(
       combinedScore,
       ...(profile === "codex" && row.candy ? { candy: row.candy } : {}),
       ...(profile === "codex" && row.fingerprint ? { fingerprint: row.fingerprint } : {}),
+      ...(hotEnabled && row.hotQuality ? {hotQuality: row.hotQuality} : {}),
       ...(promotion.has(row) ? { candyPromotion: promotion.get(row) } : {}),
       rank,
       rankCount: ranked.length,
@@ -821,6 +829,7 @@ export function buildAccountPriorityPlan(
       codex: {
         eligibleCount: codex.eligibleCount,
         ...(codex.candyMinimumPasses === undefined ? {} : {
+          ...(codex.hotAccountRiskCount === undefined ? {} : {hotAccountRiskCount: codex.hotAccountRiskCount}),
           candyMinimumPasses: codex.candyMinimumPasses, candyPendingCount: codex.candyPendingCount,
         }),
         fixedCount: codex.fixedCount,

@@ -157,8 +157,7 @@ export interface FingerprintScore {
 }
 
 // Each round already contains three independent replies. Never combine models or bank versions.
-export function fingerprintScores(facts: Row[], threshold: number) {
-  const result = new Map<number, FingerprintScore>();
+function* validFingerprints(facts: Row[]) {
   const seen = new Set<string>();
   for (const fact of facts) {
     if (fact.mode !== "codex-candy" || fact.trigger_type !== "automatic") continue;
@@ -180,11 +179,18 @@ export function fingerprintScores(facts: Row[], threshold: number) {
       return false;
     });
     if (duplicateOrMissing) continue;
-    const score = result.get(id) ?? {valid:0, low:0, penalty:0, threshold, confidence:fp.confidence, model:fp.model, bank:fp.bank};
-    if (score.model !== fp.model || score.bank !== fp.bank || score.valid >= CANDY_WINDOW_SIZE) continue;
     for (const key of aliases) seen.add(key);
+    yield {fact, id, model:fp.model, bank:fp.bank, confidence:fp.confidence};
+  }
+}
+
+export function fingerprintScores(facts: Row[], threshold: number) {
+  const result = new Map<number, FingerprintScore>();
+  for (const {id, model, bank, confidence} of validFingerprints(facts)) {
+    const score = result.get(id) ?? {valid:0, low:0, penalty:0, threshold, confidence, model, bank};
+    if (score.model !== model || score.bank !== bank || score.valid >= CANDY_WINDOW_SIZE) continue;
     score.valid++;
-    if (fp.confidence < threshold) score.low++;
+    if (confidence < threshold) score.low++;
     score.penalty = probePenalty(score.low, score.valid);
     result.set(id,score);
   }
@@ -193,4 +199,50 @@ export function fingerprintScores(facts: Row[], threshold: number) {
 
 function probePenalty(failed: number, valid: number) {
   return 60 * failed / Math.max(3, valid);
+}
+
+interface HotQuality {
+  held: boolean;
+  reason: "candy" | "fingerprint";
+  passes: number;
+  required: number;
+  operationId: string;
+  model?: string;
+  bank?: string;
+}
+
+// Replay durable automatic observations, oldest first. Losing traffic is not a recovery signal.
+export function hotQualityStates(facts: Row[], threshold: number, required: number) {
+  const states = new Map<number, HotQuality>();
+  const keys = requestKeys(facts);
+  const seen = new Set<string>();
+  const ordered = facts.filter(fact => {
+    if (fact.mode !== "codex-candy" || fact.trigger_type !== "automatic" ||
+        !fact.selection || typeof fact.operation_id !== "string" || !fact.operation_id) return false;
+    const key = keys.get(fact);
+    if (!key || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  }).reverse();
+  const fingerprints = new Map(Array.from(validFingerprints(ordered), fp => [fp.fact, fp]));
+  for (const fact of ordered) {
+    const id = Number(fact.account_id);
+    const state = states.get(id);
+    if (fact.selection !== "hot" && !state?.held) continue;
+    const fp = fingerprints.get(fact);
+    const wrong = fact.quality_ok === false && fact.cause === "reply" && !fact.reachability_only
+      && (fact.error_marker === "wrong_answer" || protocolReasons.has(String(fact.error_marker)));
+    const operationId = String(fact.operation_id);
+    if (wrong || (fp && fp.confidence < threshold)) {
+      states.set(id, {held:true, reason:wrong ? "candy" : "fingerprint", passes:0, required, operationId});
+    } else if (state?.held && fp && fact.quality_ok === true && !fact.reachability_only && !excludedCause(fact)) {
+      if (state.model !== fp.model || state.bank !== fp.bank) state.passes = 0;
+      state.model = fp.model;
+      state.bank = fp.bank;
+      state.passes++;
+      state.held = state.passes < required;
+      state.operationId = operationId;
+    }
+  }
+  return states;
 }

@@ -66,12 +66,13 @@ export function comparePromotion(plan: ReturnType<typeof candyPlan>, rows: Row[]
       throw new Error("原生账号缺失或状态不完整 " + accountId);
     const priority = numberField(row,"priority");
     const pending = priorityMode === "candy-insufficient-passes";
+    const held = "held" in change && !!change.held;
     const groupsSeen = row.groups_seen ?? [];
     if (!Array.isArray(groupsSeen) || groupsSeen.some(id => !Number.isSafeInteger(id)))
       throw new Error("原生流量分组无效 " + accountId);
     return {accountId, groupsSeen, priority, desiredPriority, priorityMode, passed:candyPromotion?.passed ?? null,
       schedulable:row.schedulable, status:row.status, pending, mismatch:priority !== desiredPriority,
-      tailViolation:pending && (priority !== tail || desiredPriority !== tail),
+      held, tailViolation:(held || pending) && (priority !== tail || desiredPriority !== tail),
       externalUsage:numberField(row,"external_usage"), selfUsage:numberField(row,"self_usage"),
       unknownUsage:numberField(row,"unknown_usage"), errorRows:numberField(row,"error_rows")};
   });
@@ -80,20 +81,20 @@ export function comparePromotion(plan: ReturnType<typeof candyPlan>, rows: Row[]
   const ids = (items: typeof accounts) => items.map(a => a.accountId);
   const missing = selected.filter(id => !accounts.some(a => a.accountId === id));
   const mismatches = ids(accounts.filter(a => a.mismatch));
-  const violations = ids(pending.filter(a => a.tailViolation));
+  const violations = ids(accounts.filter(a => a.tailViolation));
   const sum = (items: typeof accounts) => items.reduce((s,a) => ({
     external:s.external+a.externalUsage, self:s.self+a.selfUsage,
     unknown:s.unknown+a.unknownUsage, errorRows:s.errorRows+a.errorRows,
   }), {external:0,self:0,unknown:0,errorRows:0});
   const focus = accounts.filter(a => selected.includes(a.accountId));
   return {ok: !missing.length && !violations.length, required:plan.required, tail,
-    total:accounts.length, groupsSeen, pending:pending.length, violations, mismatches, missing,
+    total:accounts.length, groupsSeen, pending:pending.length, held:ids(accounts.filter(a => a.held)), violations, mismatches, missing,
     matched:accounts.length-mismatches.length, usage:sum(accounts), pendingUsage:sum(pending),
     outsidePlan:native.get(null) ?? null,
     pendingHits:ids(pending.filter(a => a.externalUsage || a.selfUsage || a.unknownUsage || a.errorRows)),
     ...(selected.length ? {batch:{total:focus.length,usage:sum(focus),
       stopped:ids(focus.filter(a => !a.schedulable || a.status !== "active")),
-      promoted:ids(focus.filter(a => a.schedulable && a.status === "active" && !a.pending &&
+      promoted:ids(focus.filter(a => a.schedulable && a.status === "active" && !a.pending && !a.held &&
         a.priorityMode !== "fixed" && a.priority < tail))}} : {}),
     accounts:selected.length ? focus : accounts};
 }
