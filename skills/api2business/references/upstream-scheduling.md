@@ -1181,8 +1181,10 @@ bun skills/api2business/scripts/api2business-cli.ts upstream-scheduling-v2 revie
   - 查询异常必须写入 failed plan，并保留有界 `scoreError`；不能只返回通用失败。
   - `priority history` 的 `automation_blocked_reasons`、`score_query_duration_ms`、
     `score_snapshot_age_seconds`、`score_error` 和 `recovery_action` 是首轮排查字段。
-  - 人类输出在每轮摘要下显示 `query`、`snapshotAge`、`reason` 和 `recovery`；
-    Web 调整记录表同步展示这些列，`score_error` 放在阻断原因提示中。
+  - CLI 每轮显示 `query`、`snapshotAgeNow`、`reason` 和 `recovery`。缺失耗时显示为 `-`。
+    `snapshotAgeNow` 对应 `score_snapshot_age_seconds`，从快照生成算到本次查看。
+    判断执行时快照有多旧，用当轮 `started_at` 与 `score_snapshot_at` 比较。
+    Web 调整记录表的阻断原因提示保留 `score_error`。
 - 性能验收通过正式只读 broker 固定同一截止时间，逐字段比较全部账号结果。
   - 同时检查实际查询耗时与 `EXPLAIN (ANALYZE, BUFFERS)` 的索引和扫描行数。
   - 不以减少样本、改变评分语义或仅放宽预算替代查询优化。
@@ -1252,9 +1254,9 @@ bun skills/api2business/scripts/api2business-cli.ts upstream-scheduling-v2 revie
   同时查看 24 小时 coverage 和账号快照，不能把短窗口缺失当作账号永久无样本。
 - 新鲜度告警遇到单作用域 CLI 进程或传输失败时，先区分工具失败与缓存陈旧；只读缓存兜底
   可以避免把健康作用域误报为未知，但不能把旧缓存伪装成本轮刷新成功。
-- 轮次摘要使用 `priority history --scope <configured-scope>`；取值来自 owning YAML 的已配置 scope。
+- 轮次摘要使用 `priority history --scope <configured-scope> --over-api <absolute-http(s)-URL>`。
   - 人类输出有界，并披露 `omitted` 与 `displayOmitted`。
-  - 每轮第二行显示 `query`、`snapshotAge`、`reason` 和 `recovery`；失败轮次不得只显示状态。
+  - 失败轮次保留原因与恢复建议。字段口径见[评分查询性能与自动调度](#评分查询性能与自动调度)。
   - 单账号前后值仍使用 `--account`。
 
 ### 失败或误判模式

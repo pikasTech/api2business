@@ -603,3 +603,10 @@ test("batch review arguments and web telemetry reject irrelevant, duplicate or u
   expect(()=>parseArgs([...config,"observability","web-performance","--profile","cpu","--summary"])).toThrow("cpu");
   expect(parseArgs([...config,"observability","web-performance","--summary"])).toMatchObject({summary:true});
 });
+
+test("missing history timings are distinct from measured zero", () => {
+  expect(priorityHistoryDiagnostics({score_snapshot_age_seconds:null,score_query_duration_ms:null}))
+    .toMatchObject({query:"-",snapshotAge:"-"});
+  expect(priorityHistoryDiagnostics({score_snapshot_age_seconds:0,score_query_duration_ms:0}))
+    .toMatchObject({query:"0.00s",snapshotAge:"0s"});
+});

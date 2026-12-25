@@ -1,3 +1,4 @@
+import {failureInfo} from "./probe-failure";
 import { generateChallenges, loadDetector, type Analysis, type Output } from "lmfpd-sdk";
 import { fileURLToPath } from "node:url";
 import { candyCachePrefix } from "./probe-tool";
@@ -50,8 +51,10 @@ export async function runFingerprint(model: string, send: Send, parallelism: 1 |
     ({ model, reason, confidence, bank, prediction, requests, parallelism, completedAt:new Date().toISOString(), cachePrefixFingerprint, cacheMode:"full", stream:true, completed: samples.length, durationMs: Date.now() - started });
   const status = budget?.candyStatus;
   if (status === 401 || status === 403 || status === 429 || status === 502 || status === 503) return finish(`skipped_candy_http_${status}`);
+  let stage = "challenges";
   try {
     const challenges = generateChallenges(3);
+    stage = "requests";
     for (let i = 0; i < challenges.length;) {
       // Finish the first streamed challenge before sharing its cache with the rest.
       const width = i === 0 ? 1 : parallelism;
@@ -83,11 +86,13 @@ export async function runFingerprint(model: string, send: Send, parallelism: 1 |
       const failed = batch.find(item => item.status === "rejected");
       if (failed) return finish(failureReason(failed.reason));
     }
+    stage = "analysis";
     const {bank, analysis} = await score(samples);
     const confidence = targetConfidence(analysis, model);
     return finish(confidence !== null ? "scored" : analysis.decision === "scored"
       ? "uncalibrated_target" : analysis.decision, confidence, bank, analysis.prediction);
-  } catch {
+  } catch (error) {
+    console.warn("fingerprint",stage,samples.length,failureInfo(error));
     return finish("detector");
   }
 }

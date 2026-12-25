@@ -1,3 +1,4 @@
+import {failureInfo} from "./probe-failure";
 import {Database} from "bun:sqlite";
 import {readFileSync,mkdirSync} from "node:fs";
 import type {AppConfig} from "./config";
@@ -21,12 +22,6 @@ type Entry={
 
 export function pelicanPath(config:AppConfig){
   return resolve(config.rootDirectory,dirname(config.sub2api.idleProbe.isolation.secretFile),"pelican.sqlite");
-}
-
-function failureInfo(error:unknown){
-  const code=error instanceof Error && "code" in error ? error.code : null;
-  return {type:error instanceof Error?error.name:"unknown",
-    code:typeof code==="string" && /^(SQLITE_[A-Z_]+|E[A-Z]+)$/.test(code)?code:undefined};
 }
 
 function bindingFailure(entry:Entry,error:unknown){
@@ -144,8 +139,8 @@ export function gallery(path:string,cfg:PelicanConfig,bind:()=>Promise<Send>) {
         attempt.status="ready";
       } catch (e) {
         attempt.status=e instanceof ToolProbeError?e.message:e instanceof Error&&e.name==="TimeoutError"?"timeout":headers?"drawing_error":"transport";
+        console.warn("pelican",slot,"attempt",i+1,attempt.status,failureInfo(e));
       }
-      if(attempt.status!=="ready") console.warn("pelican",slot,"attempt",i+1,attempt.status);
       attempt.durationMs=Date.now()-attempt.startedAt;
       const delay=retryDelay(attempt.status,delays[i],headers);
       if(delay===undefined || Date.now()+delay>=hourEnd){

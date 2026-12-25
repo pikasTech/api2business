@@ -9,7 +9,9 @@ description: >-
 
 - 本技能遵循 Skill(cli-spec)。
 
-HWLAB 智商测试缺图或缺指纹，先用 `pelican inspect --json`。
+HWLAB 智商测试已有图但画质变差，或怀疑调度降档慢，直接按
+[画质与调度归因](../../docs/specs/runtime-control.md#画质与调度归因)执行 `pelican audit`。
+缺图或缺指纹时用 `pelican inspect --json`。
 按[鹈鹕画廊](../../docs/specs/runtime-control.md#鹈鹕画廊)判断是否需要补采。
 
 ## 当前 Sub2API 架构

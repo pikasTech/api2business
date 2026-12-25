@@ -1,3 +1,4 @@
+import {MONITOR_EMAIL, galleryKeyName} from "./probe-identity";
 import { randomBytes } from "node:crypto";
 import { chmodSync, mkdirSync, renameSync, writeFileSync, existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
@@ -49,8 +50,6 @@ interface ProbeKeyFile {
   records: Record<string, ProbeKeyRecord>;
 }
 
-const MONITOR_EMAIL = "monitor-user@sub2api.platform-infra.local";
-const galleryKeyName = "api2business-probe-pelican";
 const MONITOR_USERNAME = "monitor-user";
 
 function monitorWallet(user: Row | undefined, userId: number) {

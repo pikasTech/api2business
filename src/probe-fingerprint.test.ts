@@ -178,3 +178,17 @@ test("each stream has its own timeout capped by the enclosing round",async()=>{
   expect(result.reason).toBe("round_timeout");
   expect(result.requests.map(r=>r.reason)).toEqual(["ok","round_timeout","round_timeout"]);
 });
+
+test("detector failure retains stage and safe code but no sample or exception detail", async () => {
+  const warnings:unknown[] = [];
+  const warn = console.warn;
+  console.warn = (...args) => { warnings.push(args); };
+  try {
+    const result = await runFingerprint(model, async()=>reply("private answer"), 1, async()=>{
+      throw Object.assign(new Error("private body"),{code:"ENOENT",name:"private name"});
+    });
+    expect(result).toMatchObject({reason:"detector",completed:3,confidence:null});
+    expect(warnings).toEqual([["fingerprint","analysis",3,{type:"unknown",code:"ENOENT"}]]);
+    expect(JSON.stringify([warnings,result])).not.toContain("private");
+  } finally { console.warn = warn; }
+});

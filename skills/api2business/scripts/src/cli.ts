@@ -299,6 +299,11 @@ export function parseArgs(args: string[]): Parsed {
     command.push(item);
   }
   const action = command.join(" ");
+  if (action === "pelican audit") {
+    const allowed = new Set(["--config", "--over-api", "--id", "--json"]);
+    for (const arg of args) if (arg.startsWith("--") && !allowed.delete(arg))
+      throw new Error("pelican audit 参数无效或重复 " + arg + "，请查看 pelican audit --help");
+  }
   if (action === "upstreams group-sync") {
     const allowed = new Set(["--config","--source-group","--target-group","--mode","--platform","--over-api","--confirm","--json"]);
     const seen = new Set<string>();
@@ -538,6 +543,7 @@ function help(): Record<string, unknown> {
       "bugteam public-recovery import --account-id <原OAuth账号ID> --file <已下载JSON> --plan-type <type> --confirm（保留原账号并创建复活副本，固定按 ¥0.01 记账）",
       "bugteam public-recovery status|logs|continue|retry --id <job-id> [--stage health|reclaim|status|download|import-submit|import-status|verify] [--card-code-stdin] [--confirm]",
       "bugteam purchase-import options|create --quantity N [--priority 1 --capacity 16 --rate-multiplier 1000 --groups 2,3 --proxy-id 0] [--confirm] --over-api <absolute-http(s)-URL>|status --id <job-id> --over-api <absolute-http(s)-URL>",
+      "pelican audit [--id <slot-or-zoned-ISO,...>] --over-api <absolute-http(s)-URL> [--json]",
       "pelican inspect [--id <slot>] | pelican collect [--confirm] | pelican fingerprint --id <slot> [--confirm]",
       "config pelican --file <yaml> [--confirm]",
       "native start|stop|status|logs [--component all|api|worker|web] [--tail N] [--no-build for start]",
@@ -722,6 +728,7 @@ export function selectPriorityHistory(value: Record<string, unknown>, scope: str
 }
 
 function compactAge(value: unknown): string {
+  if (value == null || value === "") return "-";
   const seconds = typeof value === "number" ? value : Number(value);
   if (!Number.isFinite(seconds) || seconds < 0) return "-";
   if (seconds < 60) return `${Math.round(seconds)}s`;
@@ -739,7 +746,7 @@ function compactText(value: unknown, maximum = 96): string {
 export function priorityHistoryDiagnostics(row: Record<string, unknown>): Record<string, string> {
   const duration = typeof row.score_query_duration_ms === "number"
     ? row.score_query_duration_ms
-    : Number(row.score_query_duration_ms);
+    : Number(row.score_query_duration_ms ?? NaN);
   const query = Number.isFinite(duration) && duration >= 0 ? `${(duration / 1000).toFixed(2)}s` : "-";
   const blocked = Array.isArray(row.automation_blocked_reasons)
     ? row.automation_blocked_reasons.map(String).join(",")
@@ -788,7 +795,7 @@ function emitPriorityHistory(value: Record<string, unknown>, json: boolean, scop
       String(row.write_mode ?? "-").padEnd(20),
       String(row.created_by ?? "-"),
     ].join("  "));
-    console.log(`  query=${diagnostics.query} snapshotAge=${diagnostics.snapshotAge} reason=${diagnostics.reason} recovery=${diagnostics.recovery}`);
+    console.log(`  query=${diagnostics.query} snapshotAgeNow=${diagnostics.snapshotAge} reason=${diagnostics.reason} recovery=${diagnostics.recovery}`);
   }
   if (displayOmitted > 0) console.log(`displayOmitted=${displayOmitted}; use --json for the full matching records`);
 }
@@ -1049,6 +1056,10 @@ async function remote(parsed: Parsed, config: ReturnType<typeof loadConfig>, tar
   if (parsed.command.join(" ") === "web screenshot") return runWebScreenshot(parsed,config,target);
   if (parsed.command.join(" ") === "web review") return runWebReview(parsed,config,target);
   const client = new AdminHttpClient(config, target);
+  if (parsed.command.join(" ") === "pelican audit") {
+    const {auditPelican} = await import("./pelican-audit");
+    return auditPelican(client, config, parsed.id);
+  }
   if (parsed.command[0] === "observability") {
     if (["report", "consumption-stalls", "costs", "web-performance"].includes(parsed.command[1] ?? "")) {
       assertObservabilityWindowPair(parsed.start, parsed.end);
@@ -1926,6 +1937,7 @@ export async function runCli(args: string[]): Promise<void> {
       return emit(action === "logs" && !parsed.json ? boundedNativeLogs(result) : result, parsed.json);
     }
     const nativeReadCommand = (
+      summaryCommand === "pelican audit" ||
       parsed.command[0] === "web" ||
       parsed.command[0] === "gateway" ||
       parsed.command.join(' ') === 'accounts idle-probe verify' ||
@@ -1968,7 +1980,11 @@ export async function runCli(args: string[]): Promise<void> {
     const routedResult = target.mode === "http" ? bindRuntimeCommands(result, target.baseUrl) : result;
     const output: Record<string, unknown> = { target: targetId, canonicalUrl: target.mode === "http" ? target.baseUrl : null, transport: target.mode === "embedded" ? "local-dispatcher" : "http", ...routedResult as Record<string, unknown> };
     if (output.ok === false) process.exitCode = 1;
-    if (!parsed.json && summaryCommand === "web review") printReview(result as Awaited<ReturnType<typeof runWebReview>>);
+    if (!parsed.json && summaryCommand === "pelican audit") {
+      const {printAudit} = await import("./pelican-audit");
+      printAudit(result as Parameters<typeof printAudit>[0],String(output.canonicalUrl));
+    }
+    else if (!parsed.json && summaryCommand === "web review") printReview(result as Awaited<ReturnType<typeof runWebReview>>);
     else if (!parsed.json && summaryCommand === "observability web-performance" && !parsed.profile) printWebPerformance(result as ReturnType<typeof webPerformanceSummary>);
     else if (parsed.json && ["observability patrol","observability followup"].includes(summaryCommand)) console.log(parsed.brief?formatPatrolBrief(output):JSON.stringify(output));
     else if (parsed.command.join(" ") === "scores rank") emitScoreRanking(output, parsed.json, parsed.summary);
