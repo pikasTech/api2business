@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, statSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { testDirectory } from "./test-directory";
 import type { AppConfig } from "./config";
 import { ProbeIsolationService } from "./probe-isolation";
 import { MATH_PROBE_SYSTEM_PROMPT, PROBE_CACHE_HISTORY, PROBE_CACHE_PREFIX_FINGERPRINT } from "./probe-math";
@@ -138,7 +138,7 @@ class FakeClient {
 }
 
 function fixture() {
-  const rootDirectory = mkdtempSync(join(tmpdir(), "api2business-probe-isolation-"));
+  const rootDirectory = testDirectory();
   const state: FakeState = {
     groups: [],
     users: [],

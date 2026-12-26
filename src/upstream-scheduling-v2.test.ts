@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { testDirectory } from "./test-directory";
 import { loadConfig } from "./config";
 import { schedulingDashboard } from "./scheduling-dashboard";
 import { UpstreamSchedulingV2Error, UpstreamSchedulingV2Service } from "./upstream-scheduling-v2";
@@ -26,7 +26,7 @@ function fixture(usageRows: unknown[] = [{
       modelSyncAutomation: false,
     },
   };
-  config.operations.ledgerYamlPath = join(mkdtempSync(join(tmpdir(), "api2business-v2-")), "ledger.yaml");
+  config.operations.ledgerYamlPath = join(testDirectory(), "ledger.yaml");
   writeFileSync(config.operations.ledgerYamlPath, "profit:\n  upstreamBalanceCnyPerApiUsd: 1\n", { mode: 0o600 });
   const row = {
     accountId: 101,

@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, statSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { testDirectory } from "./test-directory";
 import { AccountImportService, archiveAccountImportContent, importFailure, isTimeoutError, recoveredImportOutput } from "./account-import-service";
 import type { AccountImportPreflightPlan } from "./account-import-preflight";
 import type { AppConfig } from "./config";
@@ -57,7 +57,7 @@ test("redacts upstream user identifiers from database errors", () => {
 });
 
 test("archives submitted JSON in the local state directory with owner-only permissions", () => {
-  const directory = join(mkdtempSync(join(tmpdir(), "api2business-import-archive-")), "account-imports");
+  const directory = join(testDirectory(), "account-imports");
   const content = JSON.stringify({ accounts: [], proxies: [] });
   const fileName = archiveAccountImportContent(directory, "job-fixture", content);
   const path = join(directory, fileName);

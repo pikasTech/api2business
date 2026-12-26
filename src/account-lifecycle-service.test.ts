@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { testDirectory } from "./test-directory";
 import { AccountLifecycleService, accountLifecycleCandidateQuery, lifecycleRetirementReason, readLifecycleAcquisitionCosts } from "./account-lifecycle-service";
 import type { AppConfig } from "./config";
 import type { Sub2ApiReadClient } from "./sub2api-read-executor";
@@ -79,7 +79,7 @@ test("failed settlement resumes only the persisted remaining account IDs", async
 });
 
 test("includes YAML acquisition entries so manually recorded OAuth accounts enter lifecycle detection", () => {
-  const root = mkdtempSync(join(tmpdir(), "api2business-lifecycle-yaml-"));
+  const root = testDirectory();
   const ledger = join(root, "pool.yaml");
   writeFileSync(ledger, [
     "profit:",
