@@ -44,13 +44,18 @@ test("V2 account table renders quota cache coverage", async () => {
 });
 
 test("retired scheduling commands are absent from the CLI", async () => {
-  const cli = await read("../skills/api2business/scripts/src/cli.ts");
-  expect(cli).toContain("upstream-scheduling-v2 scopes|plan");
-  expect(cli).toContain("upstream-scheduling-v2 snapshot");
-  expect(cli).toContain("priority history --over-api");
-  expect(cli).not.toContain("priority " + "automation");
-  expect(cli).not.toContain("priority" + "-plan");
-  expect(cli).not.toContain("manual-create");
+  const entry = new URL("../skills/api2business/scripts/api2business-cli.ts", import.meta.url);
+  const result = Bun.spawnSync([process.execPath, "--no-env-file", Bun.fileURLToPath(entry), "--help", "--json"]);
+  expect(result.exitCode).toBe(0);
+  const commands = JSON.parse(result.stdout.toString()).commands.join("\n");
+  expect(commands).toContain("upstream-scheduling-v2 scopes|plan");
+  expect(commands).toContain("upstream-scheduling-v2 snapshot");
+  expect(commands).toContain("priority history --over-api");
+  for (const cli of [commands, await read("../skills/api2business/scripts/src/cli.ts")]) {
+    expect(cli).not.toContain("priority " + "automation");
+    expect(cli).not.toContain("priority" + "-plan");
+    expect(cli).not.toContain("manual-create");
+  }
 });
 
 test("shared navigation remains horizontally scrollable", async () => {

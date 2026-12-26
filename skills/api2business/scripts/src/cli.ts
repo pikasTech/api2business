@@ -1,28 +1,23 @@
+import { cliHelp } from "./cli-help";
+export { isRootHelpRequest } from "./cli-help";
 import {configurePelican} from "./configure-pelican";
 import { configureWebProfiles } from './configure-web-profiles';
 import { samplePoolQuality } from "./sample-workflow";
 import {formatPatrolBrief} from "./patrol-brief";
-import {syncGroups} from "./upstream-group-sync";
 import {summarizeWorkflowStatus, upstreamStatus} from "./workflow-status-summary";
 export {summarizeWorkflowStatus};
 import { addSchedulingScope } from "./configure-scope";
-import { followup, summarizeFollowup } from "./patrol-followup";
 import { collectPatrol } from "./patrol";
-import { verifyObservationWindow } from "./observability-fixture";
 import { readMargin } from "./usage-margin";
-import { observabilityHelp, configureObservability, compactObservation, checkObservability } from "./observability";
+import { configureObservability, compactObservation, checkObservability } from "./observability";
 import { configureEconomics } from "./configure-economics";
 import { configureIdleProbes } from './configure-idle-probes';
 import { configureRetirements } from "./configure-retirements";
 import { configureRankingInternalUsers } from './configure-ranking-internal-users';
-import { runWebScreenshot } from "./web-screenshot";
-import { printReview, runWebReview } from "./web-review";
 import { printWebPerformance, webPerformanceSummary } from "./web-performance-summary";
-import { historicalBalanceHelp, nativeHelp, operationHelp, priorityHistoryHelp, upstreamsUsageHelp } from "./operation-help";
 import { measureQuotaMonitor } from './quota-monitor-measure';
 import { sampleQuotaMonitor } from './quota-monitor-sample';
 import { readSnapshotAwaitingBackgroundRefresh } from "./snapshot-read";
-import { reviewScheduling } from "./scheduling-review";
 import { summarizeUpstreamSchedulingSnapshot, verifyScheduling } from "./upstream-scheduling-snapshot-summary";
 import { summarizeScoreRanking } from "./score-ranking-summary";
 import { randomUUID } from "node:crypto";
@@ -40,16 +35,12 @@ import { emitAccountEconomics, emitAccountImportEconomics } from "./account-econ
 import { emitOAuthEconomics } from "./oauth-economics-output";
 import { emitDailyProfit } from "./daily-profit-output";
 import { parseAccountIdSelector } from "../../../../src/account-batch-economics";
-import { runBoundedProcess } from "../../../../src/bounded-process";
-import { readSecret } from "../../../../src/secrets";
-import { runAccountProbeL0, verifyRetirement } from "./account-probe-l0";
-import { readProbeReview } from "./probe-review";
 import { upstreamCreate } from "./upstream-create";
 import { printProbeVerification, verifyIdleProbes } from "./verify-idle-probes";
 import { balanceNumber } from "../../../../static/balance-format.js";
 import { BugTeamClient } from "./bugteam-client";
 import { PublicRecoveryClient } from "./public-recovery-client";
-import { PublicRecoveryJobManager, type RecoveryStage } from "./public-recovery-job";
+import type { RecoveryStage } from "./public-recovery-job";
 import { readRechargeWalletSnapshot, validateRechargeIdempotencyKey, verifyRechargeWorkflow } from "./upstream-recharge";
 
 type Row = Record<string, unknown>;
@@ -445,125 +436,6 @@ export function parseArgs(args: string[]): Parsed {
   };
 }
 
-function help(): Record<string, unknown> {
-  return {
-    ok: true,
-    usage: "bun skills/api2business/scripts/api2business-cli.ts --config config/api2business.example.yaml [--over-api <absolute-http(s)-URL>] <command>",
-    commands: [
-      "config validate | config web-profiles [--confirm] | config economics --file <json> [--confirm] | config add-scope --scope <name> --file <YAML> [--confirm] | config idle-probes --file <scope-policy.json> [--confirm] | config ranking-internal-users --file <identities.json> [--confirm]",
-      "backend check",
-      "scores get|refresh|rank [--calls N] [--account <id-or-name>] [--group <id-or-exact-name>]|aggregate-smoke",
-      "scores pool-quality-refresh [--wait --scope <configured-scope>] --over-api <absolute-http(s)-URL>",
-      "scores pool-quality [--scope <configured-scope>] [--platform <same scope>] --over-api <absolute-http(s)-URL> (default codex)",
-      "upstream-scheduling-v2 review --since ISO [--summary] [--scope codex] [--accounts ids] [--rounds N] --over-api <absolute-http(s)-URL>",
-      "upstream-scheduling-v2 verify --since ISO [--scope name,...] [--rounds N] --over-api <absolute-http(s)-URL>",
-      "upstream-scheduling-v2 scopes|plan [--scope <configured-scope>] --over-api <absolute-http(s)-URL> (read-only; Codex phase first)",
-      "upstream-scheduling-v2 snapshot [--scope <configured-scope>] [--refresh|--cache-only] [--summary] --over-api <absolute-http(s)-URL> (read-only read-model query; default cache with background refresh)",
-      "upstream-scheduling-v2 priority-run --scope <configured-scope> [--confirm] --over-api <absolute-http(s)-URL> (manual priority adjustment)",
-      "upstream-scheduling-v2 model-sync plan|run|history [--scope <configured-scope>] [--accounts id,...] [--confirm] --over-api <absolute-http(s)-URL>",
-      "reads status --over-api <absolute-http(s)-URL>",
-      "reads runtime --group <positive-id> --platform openai|anthropic|grok|deepseek|opencode_go|command_code|gemini --over-api <absolute-http(s)-URL> (read-only live availability/concurrency/native version)",
-      "observability patrol|followup|report|web-performance|margin|costs|probe-costs|get|check|configure --help",
-      "errors aggregate [--start ISO --end ISO] [--limit N] [--top N] [--account <id-or-name>] [--group <id-or-exact-name>] [--model <exact-id>]",
-      "errors diagnose [--start ISO --end ISO] [--request-id <request-id>] [--model <exact-id>] [--limit N] [--top N] [--account <id-or-name>] [--group <id-or-exact-name>]",
-      "errors cooldowns [--since <ISO>] [--until <ISO>] [--limit N] [--account <id-or-name>] [--model <exact-id>]",
-      "errors inspect --request-id <request-id>",
-      "errors commit-stage --request-id <request-id>",
-      "errors list [--limit N] [--start ISO --end ISO]",
-      "errors external-cutoff-match [--limit N]",
-      "errors get --request-id <request-id>",
-      "reads query --file <broker-read-request.json> --over-api <absolute-http(s)-URL> (read-only broker)",
-      "users impact --start <ISO> --end <ISO> [--affected-only]",
-      "users balance-liability [--over-api <absolute-http(s)-URL>]",
-      "profit daily-facts --day YYYY-MM-DD [--over-api <absolute-http(s)-URL>]",
-      "profit daily [--day YYYY-MM-DD] [--over-api <absolute-http(s)-URL>] (default: today in configured timezone)",
-      "lottery status|draw|reset",
-      "records list|delete",
-      "credit test",
-      "api smoke --over-api <absolute-http(s)-URL>",
-      "web screenshot --help (单页、连拍、局部截图)",
-      "web review --help (全站首屏、指定页面、同窗遥测和失败续采)",
-      "workflow status --id <workflow-id> --over-api <absolute-http(s)-URL>",
-      "priority history --over-api <absolute-http(s)-URL> [--scope <configured-scope>] [--account <positive-id>]",
-      "accounts import --file <json|ndjson|zip> --unit-cost-cny <CNY> [--plan-type k12|plus|team|free] [--priority 1 --capacity 3 --rate-multiplier 1000 --groups 2,3 --proxy-id 0] [--confirm] --over-api <absolute-http(s)-URL>",
-      "accounts status --id <job-id> --over-api <absolute-http(s)-URL>",
-      "accounts inspect --accounts <id-or-range,...> [--over-api <absolute-http(s)-URL>]",
-      "config subscription-retirements --file <policy.json> [--confirm]",
-      "gateway service-policy [--confirm] --over-api <absolute-http(s)-URL>",
-      "gateway verify-retirement --account-id <id> --model <exact-id> --over-api <absolute-http(s)-URL>",
-      "accounts models disable-luna --accounts <id-or-range,...> [--confirm] --over-api <absolute-http(s)-URL>",
-      "accounts delete --accounts <id-or-range,...> [--confirm] --over-api <absolute-http(s)-URL>",
-      "accounts economics --accounts <id-or-range,...> --cost-cny <amount> (--day YYYY-MM-DD | --start <ISO> --end <ISO>) [--over-api <absolute-http(s)-URL>]",
-      "accounts import-economics --day YYYY-MM-DD [--external-costs-json <json>] [--over-api <absolute-http(s)-URL>]",
-      "accounts oauth-economics [--profile codex|grok] [--over-api <absolute-http(s)-URL>]",
-      "accounts oauth-runtime [--profile codex|grok] [--over-api <absolute-http(s)-URL>]",
-      "accounts oauth-runtime-sample --over-api <absolute-http(s)-URL>",
-      "accounts idle-probe plan [--accounts <id-or-range,...>] [--scope <configured-scope>] --over-api <absolute-http(s)-URL>",
-      "accounts idle-probe review --scope <scope> [--window-minutes N | --since ISO [--until ISO]] [--summary] --over-api <absolute-http(s)-URL>",
-      "accounts idle-probe verify --scope <scope,...> --since <ISO> --over-api <absolute-http(s)-URL>",
-      "accounts idle-probe history [--scope <configured-scope>] [--page N] --over-api <absolute-http(s)-URL>",
-      "accounts idle-probe coverage [--scope <configured-scope>] [--window-minutes N] --over-api <absolute-http(s)-URL>",
-      "accounts idle-probe reconcile [--accounts <id-or-range,...>] [--scope <configured-scope>] [--confirm] --over-api <absolute-http(s)-URL>",
-      "accounts idle-probe run [--accounts <id-or-range,...>] [--scope <configured-scope>] [--rounds 1..10] [--confirm] --over-api <absolute-http(s)-URL>",
-      "accounts math-probe --scope codex|claude|grok|deepseek|opencode|commandcode|gemini --accounts <id-or-range,...> [--model <id>] [--json] (L0 direct CLI; no service required)",
-      "accounts tool-probe --scope <configured-scope> --accounts <ids> [--model <id>] [--mode exec|submit_sum|submit_product|codex-custom|codex-candy|function] [--json] (L0 independent single-tool probe)",
-      "accounts combo-probe --scope <configured-scope> --accounts <ids> [--model <id>] [--mode mixed|functions] [--json] (L0 direct CLI)",
-      "accounts lifecycle detect --day YYYY-MM-DD --plan-type k12|plus [--model <id>] [--confirm] --over-api <absolute-http(s)-URL>",
-      "accounts lifecycle retire plan [--day YYYY-MM-DD] [--scope pool|day] [--plan-type k12|plus|team|free|all] [--selection dead|all] [--unit-cost-cny CNY] --over-api <absolute-http(s)-URL>",
-      "accounts lifecycle retire status --id <plan-id> --over-api <absolute-http(s)-URL>",
-      "accounts lifecycle retire confirm --id <plan-id> --confirm --over-api <absolute-http(s)-URL>",
-      "upstreams list [--page N --search <text>] --over-api <absolute-http(s)-URL>",
-      "upstreams capacity --scope <configured-scope> [--capacity <owning-YAML-value>] [--confirm] --over-api <absolute-http(s)-URL>",
-      "upstreams usage [--accounts <id-or-range,...>] --over-api <absolute-http(s)-URL>",
-      "upstreams models sync --accounts <id-or-range,...> [--confirm] --over-api <absolute-http(s)-URL>",
-      "upstreams model-alias --id <account-id> --model <alias> --upstream-model <upstream-model> [--confirm] --over-api <absolute-http(s)-URL>",
-      "upstreams usage-cache [--accounts <id-or-range,...>] --over-api <absolute-http(s)-URL>",
-      "upstreams quota-summary --over-api <absolute-http(s)-URL>",
-      "upstreams quota-monitor flow [--days 1..30] [--include-records]|snapshot|sample [--confirm]|measure [--mode source|snapshot --rounds N] --over-api <absolute-http(s)-URL>",
-      "upstreams recharge-candidates [--json] --over-api <absolute-http(s)-URL>",
-      "upstreams benchmark [--id <account-id> --model <id> --confirm] --over-api <absolute-http(s)-URL>",
-      "upstreams benchmark-status --id <benchmark-run-id> --over-api <absolute-http(s)-URL>",
-      "upstreams benchmark-history --id <account-id> [--limit 20] --over-api <absolute-http(s)-URL>",
-      "upstreams usage-cache restore --id <account-id> --base-url <https-url> --remaining-usd <USD> --since <original-observed-ISO-time> --confirm --over-api <absolute-http(s)-URL>",
-      "upstreams template [--accounts <id-or-range,...>] [--confirm] --over-api <absolute-http(s)-URL>",
-      "upstreams initialize --accounts <id-or-range,...> [--confirm] --over-api <absolute-http(s)-URL> (模板、探活及 Codex 强制 Responses)",
-      "upstreams isolation --accounts <id-or-range,...> [--confirm] --over-api <absolute-http(s)-URL>",
-      "upstreams create --platform openai|grok|anthropic|deepseek|gemini --base-url <https-url> --suffix <name> --groups <id,id,...> [--pool-mode true|false] [--rate <temporary CNY/API_USD>] [--priority N --capacity N --recharge-cny CNY] --api-key-stdin [--confirm] --over-api <absolute-http(s)-URL>",
-      "upstreams group-sync --source-group <ID-or-name> --target-group <ID-or-name> --mode add|remove [--platform <platform>] [--confirm] --over-api <absolute-http(s)-URL>",
-      "upstreams update --id <account-id> [--base-url <https-url>] [--suffix <name>] [--rate <CNY/API_USD>] [--groups <id,id,...>] [--template-only] [--confirm] --over-api <absolute-http(s)-URL>",
-      "upstreams recharge --base-url <https-url> --recharge-cny <CNY> [--idempotency-key <key>] [--confirm] --over-api <absolute-http(s)-URL>",
-      "upstreams recharge-status --id <workflow-id> --over-api <absolute-http(s)-URL>",
-      "upstreams recover --accounts <id-or-range,...> [--confirm] --over-api <absolute-http(s)-URL>",
-      "upstreams pause --accounts <id-or-range,...> [--confirm] --over-api <absolute-http(s)-URL>",
-      "upstreams status --id <workflow-id> [--summary --json] --over-api <absolute-http(s)-URL>",
-      "payments alipay-revenue (--day YYYY-MM-DD | --period YYYY-MM) [--over-api <absolute-http(s)-URL>]",
-      "cash ledger [--period YYYY-MM --page N] --over-api <absolute-http(s)-URL>",
-      "cash add --day YYYY-MM-DD --direction income|expense --category <name> --amount-cny <CNY> --description <text> --confirm --over-api <absolute-http(s)-URL>",
-      "bugteam login|balance|inventory --product <id> --quantity N|shelves --product <id>|cost-monitor get [--include-records]|sample|pickup order-create|order-status|download|push|take|recoveries list|recoveries claim|redeem",
-      "bugteam public-recovery health|status|reclaim|download --base-url <https-origin> --card-code-stdin [--mode 401] [--confirm] [--output <path>]",
-      "bugteam public-recovery start --account-id <Sub2API账号ID> --base-url <https-origin> --output <path> --plan-type <type> --confirm（仅创建作业并冻结原账号配置；新账号固定按 ¥0.01 记账）",
-      "bugteam public-recovery import --account-id <原OAuth账号ID> --file <已下载JSON> --plan-type <type> --confirm（保留原账号并创建复活副本，固定按 ¥0.01 记账）",
-      "bugteam public-recovery status|logs|continue|retry --id <job-id> [--stage health|reclaim|status|download|import-submit|import-status|verify] [--card-code-stdin] [--confirm]",
-      "bugteam purchase-import options|create --quantity N [--priority 1 --capacity 16 --rate-multiplier 1000 --groups 2,3 --proxy-id 0] [--confirm] --over-api <absolute-http(s)-URL>|status --id <job-id> --over-api <absolute-http(s)-URL>",
-      "pelican audit [--id <slot-or-zoned-ISO,...>] --over-api <absolute-http(s)-URL> [--json]",
-      "pelican inspect [--id <slot>] | pelican collect [--confirm] | pelican fingerprint --id <slot> [--confirm]",
-      "config pelican --file <yaml> [--confirm]",
-      "native start|stop|status|logs [--component all|api|worker|web] [--tail N] [--no-build for start]",
-    ],
-    output: "k8s-style text by default; add --json for machine output",
-  };
-}
-
-export function isRootHelpRequest(args: string[]): boolean {
-  for (let index = 0; index < args.length; index += 1) {
-    const item = args[index];
-    if (item === "--help" || item === "-h" || item === "--json") continue;
-    if (item === "--config" || args[index - 1] === "--config") continue;
-    if (!item?.startsWith("-")) return false;
-  }
-  return true;
-}
-
 async function bugTeamCommand(parsed: Parsed, config: ReturnType<typeof loadConfig>): Promise<Record<string, unknown>> {
   if (parsed.command[0] === "bugteam" && parsed.command[1] === "public-recovery") {
     const action = parsed.command[2];
@@ -587,6 +459,7 @@ async function bugTeamCommand(parsed: Parsed, config: ReturnType<typeof loadConf
     const target = Object.values(config.runtime.cliTargets).find((candidate) => candidate.mode === "http"
       && new URL(candidate.baseUrl).href.replace(/\/$/u, "") === new URL(parsed.overApiUrl!).href.replace(/\/$/u, ""));
     if (!target || target.mode !== "http") throw new Error("--over-api URL 必须匹配 owning YAML 的 HTTP target");
+    const { PublicRecoveryJobManager } = await import("./public-recovery-job");
     const manager = new PublicRecoveryJobManager(config, target);
     if (action === "start") {
       if (parsed.accountId === null || !parsed.baseUrl || !parsed.output || !parsed.planType) {
@@ -1055,8 +928,14 @@ export function summarizeLifecycleResponse(value: Record<string, unknown>): Reco
 }
 
 async function remote(parsed: Parsed, config: ReturnType<typeof loadConfig>, target: HttpCliTarget): Promise<unknown> {
-  if (parsed.command.join(" ") === "web screenshot") return runWebScreenshot(parsed,config,target);
-  if (parsed.command.join(" ") === "web review") return runWebReview(parsed,config,target);
+  if (parsed.command.join(" ") === "web screenshot") {
+    const { runWebScreenshot } = await import("./web-screenshot");
+    return runWebScreenshot(parsed,config,target);
+  }
+  if (parsed.command.join(" ") === "web review") {
+    const { runWebReview } = await import("./web-review");
+    return runWebReview(parsed,config,target);
+  }
   const client = new AdminHttpClient(config, target);
   if (parsed.command.join(" ") === "pelican audit") {
     const {auditPelican} = await import("./pelican-audit");
@@ -1070,11 +949,15 @@ async function remote(parsed: Parsed, config: ReturnType<typeof loadConfig>, tar
       const report = await client.webPerformance(parsed.start, parsed.end, parsed.profile === "cpu");
       return !parsed.profile && (!parsed.json || parsed.summary) ? webPerformanceSummary(report) : report;
     }
-    if (parsed.command[1] === "verify") return await verifyObservationWindow(client, config);
+    if (parsed.command[1] === "verify") {
+      const { verifyObservationWindow } = await import("./observability-fixture");
+      return await verifyObservationWindow(client, config);
+    }
     if (parsed.command[1] === "followup") {
       if (parsed.start || parsed.end) throw new Error("followup 仅使用 --id 的报告窗口");
       if(parsed.only && parsed.summary) throw new Error("--only 已限定来源，无需 --summary");
       const scopes=(parsed.scope??"").split(",").map(s=>s.trim()).filter(Boolean);
+      const { followup, summarizeFollowup } = await import("./patrol-followup");
       const result=await followup(client,config,parsed.id??"",scopes,summarizeUsageCache,{
         only:parsed.only,resume:parsed.resume,summary:parsed.summary,
         workflowId:parsed.workflowId,
@@ -1292,6 +1175,7 @@ async function remote(parsed: Parsed, config: ReturnType<typeof loadConfig>, tar
     return await upstreamCreate(client, config, parsed, readSecretLine);
   }
   if (group === "upstreams" && action === "group-sync") {
+    const { syncGroups } = await import("./upstream-group-sync");
     return syncGroups(client, parsed, {
       url:target.baseUrl, prefix:config.sub2api.idleProbe.isolation.groupNamePrefix, timeoutMs:config.monitor.cli.timeoutMs,
       progress:line => process.stderr.write(line+"\n"),
@@ -1470,7 +1354,10 @@ async function remote(parsed: Parsed, config: ReturnType<typeof loadConfig>, tar
   if (group === "accounts" && action === "idle-probe") {
     const verb = parsed.command[2];
     const accountIds = parsed.accounts ? parseAccountIdSelector(parsed.accounts) : [];
-    if (verb === "review") return readProbeReview(client,parsed,config.operations.upstreamSchedulingV2?.scopes.codex);
+    if (verb === "review") {
+      const { readProbeReview } = await import("./probe-review");
+      return readProbeReview(client,parsed,config.operations.upstreamSchedulingV2?.scopes.codex);
+    }
     if (verb === 'verify') return verifyIdleProbes(client, config, parsed.scope, parsed.since);
     if (verb === "plan") return await client.idleProbePlan(accountIds, parsed.scope);
     if (verb === "history") return await client.idleProbeHistory(parsed.page ?? 1, parsed.scope);
@@ -1579,6 +1466,7 @@ async function remote(parsed: Parsed, config: ReturnType<typeof loadConfig>, tar
   if (group === "gateway" && action === "service-policy") return await client.gatewayServicePolicy(parsed.confirm);
   if (group === "gateway" && action === "verify-retirement") {
     if (!parsed.accountId || !parsed.model) throw new Error("gateway verify-retirement requires --account-id and --model");
+    const { verifyRetirement } = await import("./account-probe-l0");
     return verifyRetirement(config,parsed.accountId,parsed.model,await client.gatewayServicePolicy(false));
   }
   if (group === "accounts" && action === "inspect") {
@@ -1597,8 +1485,11 @@ async function remote(parsed: Parsed, config: ReturnType<typeof loadConfig>, tar
   }
   if (group === "backend" && action === "check") return await client.backendCheck();
   if (group === "upstream-scheduling-v2") {
-    if (action === "review") return reviewScheduling(client, config, parsed.scope, parsed.since,
-      parsed.rounds ?? 2, parsed.accounts ? parseAccountIdSelector(parsed.accounts) : [], parsed.summary);
+    if (action === "review") {
+      const { reviewScheduling } = await import("./scheduling-review");
+      return reviewScheduling(client, config, parsed.scope, parsed.since,
+        parsed.rounds ?? 2, parsed.accounts ? parseAccountIdSelector(parsed.accounts) : [], parsed.summary);
+    }
     if (action === "verify") return verifyScheduling(client, parsed.scope, parsed.since, parsed.rounds ?? 2);
     if (action === "scopes") return await client.upstreamSchedulingV2Scopes();
     if (action === "snapshot") {
@@ -1813,33 +1704,9 @@ export async function runCli(args: string[]): Promise<void> {
   const wantsJson = args.includes("--json");
   const wantsHelp = args.includes("--help") || args.includes("-h");
   try {
-    const selectedOperationHelp = wantsHelp ? operationHelp(args) : null;
-    if (selectedOperationHelp) return emit(selectedOperationHelp, wantsJson);
-    if (wantsHelp && args.some((item, index) => item === "priority" && args[index + 1] === "history")) return emit(priorityHistoryHelp(), wantsJson);
-    if (wantsHelp && args.some((item, index) => item === "upstreams" && args[index + 1] === "capacity")) {
-      return emit({ ok: true, command: "upstreams capacity",
-        usage: "bun skills/api2business/scripts/api2business-cli.ts --config <owning-YAML> upstreams capacity --scope <configured-scope> [--capacity <owning-YAML-value>] [--confirm] --over-api <absolute-http(s)-URL> [--json]",
-        behavior: "默认预览；--confirm 读取该作用域全部分组成员，批量写入 owning YAML 的 accountCapacity，并逐账号回读。",
-        boundary: "该命令只设置每个账号的原生 concurrency，不创建分组级全局并发门，也不修改其他作用域。",
-      }, wantsJson);
+    if (wantsHelp || !args.length) {
+      return emit(await cliHelp(args), wantsJson);
     }
-    if (wantsHelp && args.includes("native")) return emit(nativeHelp(args[args.indexOf("native") + 1]), wantsJson);
-    if (wantsHelp && args.some((item, index) => item === "upstreams" && args[index + 1] === "usage")) return emit(upstreamsUsageHelp(), wantsJson);
-    if (wantsHelp && args.some((item, index) => item === "upstreams" && args[index + 1] === "usage-cache" && args[index + 2] === "restore")) return emit(historicalBalanceHelp(), wantsJson);
-    if (wantsHelp && args.includes("gateway")) return emit({ ok: true,
-      commands: ["gateway service-policy [--confirm] --over-api <absolute-http(s)-URL> [--json]"],
-      behavior: "默认预览原生准入和订阅退役名单。--confirm 提交异步作业，再用 workflow status 查询终态。--json 展开分组。",
-    }, wantsJson);
-    if (wantsHelp && args.includes("observability")) return emit(observabilityHelp,wantsJson);
-    if (wantsHelp && isRootHelpRequest(args)) return emit(help(), wantsJson);
-    if (wantsHelp) {
-      const requested = args.filter((item) => item !== "--help" && item !== "-h").join(" ");
-      emit({ ok: false, error: "operation_help_not_found", command: requested,
-        next: "run the root --help command to choose a supported operation; operation help never falls back to the full command table" }, wantsJson);
-      process.exitCode = 1;
-      return;
-    }
-    if (args.length === 0) return emit(help(), wantsJson);
     const defaultConfigPath = existsSync("config/api2business.yaml") ? "config/api2business.yaml" : null;
     const parsed = parseArgs(normalizeCliArgs(args, defaultConfigPath));
     if (parsed.command.join(" ") === "accounts idle-probe history" && parsed.limit !== null)
@@ -1911,6 +1778,7 @@ export async function runCli(args: string[]): Promise<void> {
       automaticCreditEnabled: config.lottery.automaticCredit.enabled, valuesPrinted: false,
     }, parsed.json);
     if (["accounts math-probe", "accounts tool-probe", "accounts combo-probe"].includes(parsed.command.join(" "))) {
+      const { runAccountProbeL0 } = await import("./account-probe-l0");
       const result = await runAccountProbeL0(parsed, config);
       if (!result.ok) process.exitCode = 1;
       return emit(result, parsed.json);
@@ -1986,7 +1854,10 @@ export async function runCli(args: string[]): Promise<void> {
       const {printAudit} = await import("./pelican-audit");
       printAudit(result as Parameters<typeof printAudit>[0],String(output.canonicalUrl));
     }
-    else if (!parsed.json && summaryCommand === "web review") printReview(result as Awaited<ReturnType<typeof runWebReview>>);
+    else if (!parsed.json && summaryCommand === "web review") {
+      const { printReview } = await import("./web-review");
+      printReview(result as Parameters<typeof printReview>[0]);
+    }
     else if (!parsed.json && summaryCommand === "observability web-performance" && !parsed.profile) printWebPerformance(result as ReturnType<typeof webPerformanceSummary>);
     else if (parsed.json && ["observability patrol","observability followup"].includes(summaryCommand)) console.log(parsed.brief?formatPatrolBrief(output):JSON.stringify(output));
     else if (parsed.command.join(" ") === "scores rank") emitScoreRanking(output, parsed.json, parsed.summary);
