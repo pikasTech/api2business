@@ -1,3 +1,4 @@
+import { latestWalletSamples } from "./latest-wallet-samples";
 import { readPriorityHistory } from "./priority-history";
 import { modelSyncRounds, readModelSyncPage } from "./model-sync-history";
 import { observationErrorKind, observationSchema, persistSample } from "./observation-write";
@@ -183,6 +184,9 @@ export class OperationsStore {
       CREATE INDEX IF NOT EXISTS api2business_upstream_quota_samples_success_wallet_time_idx
         ON api2business_upstream_quota_samples(wallet_key, sampled_at DESC)
         WHERE probe_ok=true AND remaining_usd IS NOT NULL;
+      CREATE INDEX IF NOT EXISTS api2business_quota_cny_only_idx
+        ON api2business_upstream_quota_samples(wallet_key, sampled_at DESC)
+        WHERE probe_ok=true AND remaining_cny IS NOT NULL AND remaining_usd IS NULL;
       CREATE INDEX IF NOT EXISTS api2business_upstream_quota_samples_time_idx
         ON api2business_upstream_quota_samples(sampled_at);
       CREATE TABLE IF NOT EXISTS api2business_oauth_runtime_samples (
@@ -860,14 +864,7 @@ export class OperationsStore {
   }
 
   async getLatestSuccessfulUpstreamQuotaSamples() {
-    return await this.readQuery(() => this.sql`
-      SELECT DISTINCT ON (wallet_key)
-        sampled_at, wallet_key, account_id, remaining_usd, cny_per_usd,
-        remaining_cny, source_queried_at, account_cost_inputs, probe_ok
-      FROM api2business_upstream_quota_samples
-      WHERE probe_ok=true AND remaining_cny IS NOT NULL
-      ORDER BY wallet_key, sampled_at DESC
-    `);
+    return await this.readQuery(() => latestWalletSamples(this.sql));
   }
 
   async addOAuthRuntimeSamples(samples: import("./oauth-runtime-monitor").OAuthRuntimeSample[]) {
