@@ -48,7 +48,7 @@ test("成功钱包投影保留probe_ok，低余额候选可以消费真实store�
   let queryText = "";
   const store = new OperationsStore("postgres://fixture", () => sqlClient(async (sql) => {
     queryText = sql;
-    const projection = sql.slice(0, sql.indexOf("FROM api2business_upstream_quota_samples"));
+    const projection = sql.slice(sql.lastIndexOf("SELECT "), sql.lastIndexOf("FROM "));
     return [{
       wallet_key: "https://low.example", account_id: 21,
       sampled_at: "2026-10-07T00:00:00Z", remaining_cny: 4,
