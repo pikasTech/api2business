@@ -118,3 +118,30 @@ isolated("priority history keeps the latest plans and recovery only fails interr
     expect(applied.status).toBe("applied");
   } finally { await store.close(); }
 });
+
+isolated("probe history counts only its scope and keeps stable pages across repeated migrations", async () => {
+  const store = storeForTest(true);
+  const sql = store["sql"];
+  const scope = crypto.randomUUID();
+  try {
+    await store.migrate();
+    await sql`INSERT INTO api2business_idle_probe_rounds
+      (id, operation_id, scope, trigger_type, started_at, completed_at, status, planned_count,
+       ready_count, attempted_count, succeeded_count, failed_count, unready_count, duration_ms)
+      SELECT gen_random_uuid(), gen_random_uuid()::text,
+        CASE WHEN n=4 THEN ${scope + "-other"}::text ELSE ${scope}::text END,
+        'automatic', now(), now(), 'succeeded', 1, 1, 1, 1, 0, 0, 1
+      FROM generate_series(1,4) n`;
+    await store.migrate();
+    const indexes = await sql`SELECT indexname FROM pg_indexes
+      WHERE tablename='api2business_idle_probe_rounds' AND indexname IN
+        ('api2business_idle_probe_rounds_scope_idx','api2business_idle_probe_rounds_scope_started_at_idx')`;
+    expect(indexes).toHaveLength(2);
+    const expected = await sql<{operation_id: string}[]>`SELECT operation_id FROM api2business_idle_probe_rounds
+      WHERE scope=${scope} ORDER BY started_at DESC, id DESC`;
+    const pages = [...await store.idleProbeHistoryPage(2, 0, scope), ...await store.idleProbeHistoryPage(2, 2, scope)];
+    expect(pages.map(row => [row.operation_id, row.total_count])).toEqual(
+      Array.from(expected, row => [row.operation_id, 3]));
+    expect(await store.idleProbeHistoryPage(2, 4, scope)).toHaveLength(0);
+  } finally { await store.close(); }
+});

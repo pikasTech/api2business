@@ -336,6 +336,9 @@ export class OperationsStore {
         AND unready_count > 0;
       CREATE INDEX IF NOT EXISTS api2business_idle_probe_rounds_scope_started_at_idx
         ON api2business_idle_probe_rounds(scope, started_at DESC);
+      -- 分页按时间取记录，精确总数使用可合并重复键的单列索引。
+      CREATE INDEX IF NOT EXISTS api2business_idle_probe_rounds_scope_idx
+        ON api2business_idle_probe_rounds(scope);
       CREATE INDEX IF NOT EXISTS api2business_idle_probe_rounds_completed_brin
         ON api2business_idle_probe_rounds USING brin(completed_at);
       CREATE TABLE IF NOT EXISTS api2business_upstream_benchmark_runs (
