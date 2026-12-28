@@ -46,6 +46,29 @@ test.skipIf(!process.env.TEST_OPERATIONS_POOL)("only answers completed in the sc
       expect(partial[1]).toMatchObject({setup_keys:["setup","client:c"],request_id:null,client_request_id:null,
         http_status:null,reachability_only:true,error_marker:"timeout"});
       expect(candyPasses(candyScores(partial).get(accountId) ?? null)).toBe(2);
+      const at = iso(from + 6000);
+      const fingerprint = { version: 1, parts: ["one", "二"] };
+      await store.addIdleProbeRound({
+        operationId: crypto.randomUUID(), scope: "codex", triggerType: "automatic",
+        startedAt: iso(from + 5000), completedAt: at, durationMs: 1000, status: "succeeded",
+        plannedCount: 2, readyCount: 2, attemptedCount: 2, succeededCount: 2, failedCount: 0, unreadyCount: 0, errorSummary: null,
+        requestEvidence: ["tie-a", "tie-b"].map(requestId => ({
+          accountId, requestId, completedAt: at, qualityOk: true, mode: "codex-candy",
+          fingerprint, groupId: 51, ttftMs: 6.25, httpStatus: 200, model: "fixture",
+        })),
+      });
+      const [newest, ...latest] = await read(3);
+      expect(newest?.request_id).toBe("last");
+      expect(latest.map(row => row.request_id).sort()).toEqual(["tie-a", "tie-b"]);
+      for (const row of latest) {
+        expect(row).toMatchObject({
+          account_id: accountId, group_id: 51, http_status: 200, model: "fixture", fingerprint,
+          setup_keys: [], ttft_ms: 6.25, quality_ok: true, trigger_type: "automatic",
+          client_request_id: null, reachability_only: false, error_marker: null, selection: null,
+        });
+        expect(Date.parse(String(row.completed_at))).toBe(Date.parse(at));
+        expect(Object.keys(row)).toHaveLength(17);
+      }
     } finally { await store.close(); }
   }
 }, 30000);

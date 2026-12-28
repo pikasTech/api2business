@@ -1102,27 +1102,27 @@ export class OperationsStore {
   async recentIdleProbeFacts(start: string, end: string, maximumPerAccount = 2000) {
     return await this.readQuery(() => this.sql`
       WITH projected AS (
-        SELECT jsonb_build_object(
-          'account_id', NULLIF(evidence->>'accountId', '')::bigint,
-          'http_status', CASE WHEN evidence->>'httpStatus' ~ '^[1-5][0-9]{2}$' THEN (evidence->>'httpStatus')::int END,
-          'group_id', CASE WHEN evidence->>'groupId' ~ '^[0-9]{1,16}$' THEN (evidence->>'groupId')::bigint END,
-          'request_id', NULLIF(evidence->>'requestId', ''),
-          'client_request_id', CASE WHEN evidence->>'requestKind' = 'single-tool' AND NULLIF(evidence->>'clientRequestId','') IS NOT NULL
-            THEN 'client:' || (evidence->>'clientRequestId') ELSE NULLIF(evidence->>'clientRequestId', '') END,
-          'setup_keys', CASE WHEN evidence->>'requestKind' = 'single-tool' AND jsonb_array_length(evidence->'requests') = 2
-            THEN jsonb_build_array(evidence#>>'{requests,0,requestId}', 'client:' || (evidence#>>'{requests,0,clientRequestId}')) ELSE '[]'::jsonb END,
-          'completed_at', NULLIF(evidence->>'completedAt', '')::timestamptz,
-          'mode', evidence->>'mode', 'trigger_type', r.trigger_type,
-          'selection', evidence->>'selection', 'operation_id', r.operation_id,
-          'model', evidence->>'model', 'fingerprint', evidence->'fingerprint',
-          'quality_ok', COALESCE((evidence->>'qualityOk')::boolean, false),
-          'ttft_ms', NULLIF(evidence->>'ttftMs', '')::numeric,
-          'reachability_only', COALESCE(evidence->>'requestKind' = 'single-tool', false)
-            AND evidence->>'ordinaryLogRecorded' IS DISTINCT FROM 'true',
-          'error_marker', NULLIF(evidence->>'errorMarker', '')
-        ) AS fact,
-        NULLIF(evidence->>'accountId', '')::bigint AS account_id,
-        NULLIF(evidence->>'completedAt', '')::timestamptz AS answered_at
+        SELECT
+          NULLIF(evidence->>'accountId', '')::bigint AS account_id,
+          CASE WHEN evidence->>'httpStatus' ~ '^[1-5][0-9]{2}$' THEN (evidence->>'httpStatus')::int END AS http_status,
+          CASE WHEN evidence->>'groupId' ~ '^[0-9]{1,16}$' THEN (evidence->>'groupId')::bigint END AS group_id,
+          NULLIF(evidence->>'requestId', '') AS request_id,
+          CASE WHEN evidence->>'requestKind' = 'single-tool' AND NULLIF(evidence->>'clientRequestId','') IS NOT NULL
+            THEN 'client:' || (evidence->>'clientRequestId') ELSE NULLIF(evidence->>'clientRequestId', '') END AS client_request_id,
+          CASE WHEN evidence->>'requestKind' = 'single-tool' AND jsonb_array_length(evidence->'requests') = 2
+            THEN jsonb_build_array(evidence#>>'{requests,0,requestId}', 'client:' || (evidence#>>'{requests,0,clientRequestId}')) ELSE '[]'::jsonb END AS setup_keys,
+          NULLIF(evidence->>'completedAt', '')::timestamptz AS completed_at,
+          evidence->>'mode' AS mode,
+          r.trigger_type AS trigger_type,
+          evidence->>'selection' AS selection,
+          r.operation_id AS operation_id,
+          evidence->>'model' AS model,
+          evidence->'fingerprint' AS fingerprint,
+          COALESCE((evidence->>'qualityOk')::boolean, false) AS quality_ok,
+          NULLIF(evidence->>'ttftMs', '')::numeric AS ttft_ms,
+          COALESCE(evidence->>'requestKind' = 'single-tool', false)
+            AND evidence->>'ordinaryLogRecorded' IS DISTINCT FROM 'true' AS reachability_only,
+          NULLIF(evidence->>'errorMarker', '') AS error_marker
         FROM api2business_idle_probe_rounds r,
           LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(r.request_evidence)='string'
             THEN (r.request_evidence #>> '{}')::jsonb ELSE r.request_evidence END) AS p(evidence)
@@ -1136,13 +1136,18 @@ export class OperationsStore {
         -- 保留投影边界，避免 PostgreSQL 在窗口排序时携带整份请求证据。
         OFFSET 0
       ), ranked AS (
-        SELECT fact, ROW_NUMBER() OVER (PARTITION BY account_id ORDER BY answered_at DESC) AS account_rank
+        SELECT projected AS fact, ROW_NUMBER() OVER (PARTITION BY account_id ORDER BY completed_at DESC) AS account_rank
         FROM projected
       )
-      SELECT fact
-      FROM ranked
-      WHERE account_rank <= ${Math.max(1, Math.floor(maximumPerAccount))}
-      ORDER BY fact->>'completed_at' DESC
+      SELECT to_jsonb(fact) AS fact
+      FROM (
+        SELECT fact
+        FROM ranked
+        WHERE account_rank <= ${Math.max(1, Math.floor(maximumPerAccount))}
+        -- 延用完成时间的 JSON 文本顺序，排完序再为每条事实写入字段名。
+        ORDER BY to_jsonb((fact).completed_at) #>> '{}' DESC
+        OFFSET 0
+      ) AS ordered
     `).then((rows: Array<Record<string, unknown>>) => rows.map((row) => row.fact as Record<string, unknown>));
   }
 
