@@ -28,7 +28,9 @@ export const marginSql = `${pricedUsage(true,true,true)}, totals AS (
 ), mixes AS (
   SELECT account_id,user_id,jsonb_agg(to_jsonb(cache)-'user_id'-'account_id') AS cache_mix
   FROM cache GROUP BY account_id,user_id
-), sales AS (
+), sales AS MATERIALIZED (
+  -- The planner can estimate one API key and rescan the entire 24h
+  -- aggregation for every account. Compute the small sales result once.
   SELECT t.*,u.username,u.email,u.role,u.status,m.cache_mix
   FROM totals t JOIN users u ON u.id=t.user_id
   LEFT JOIN mixes m ON m.account_id=t.account_id AND m.user_id=t.user_id AND NOT t.recent
