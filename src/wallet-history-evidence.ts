@@ -30,6 +30,9 @@ export function matchedHistory(
         expected+=c.expected ?? 0;
       }
     }
+    // Equal request counts can still hide a difference in billed tokens.
+    // A sibling's traffic alone cannot support that attribution.
+    if (e.requestDifference===0 && own===0) continue;
     const debit=points[start].balance-points[end].balance;
     if (valid && requests===e.requests && Math.abs(debit-e.debit)<1e-9 &&
         Math.abs(expected-e.expected)<1e-9 && (beforeImport ? own===0 : own+e.requestDifference>=0)) {

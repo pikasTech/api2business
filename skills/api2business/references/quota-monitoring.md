@@ -286,6 +286,7 @@ bun skills/api2business/scripts/api2business-cli.ts upstreams quota-monitor reco
 每项包括采样段 `from/at`、账号创建时刻 `accountCreatedAt`、本地请求数 `requests`、
 实扣 `debit`、历史调整前应扣 `expected`，以及上游减本地的有符号差值
 `requestDifference/tokenDifference/amountUsd`。时间均为 UTC 毫秒时间。
+双方请求数相同时，按[历史核查](../../../docs/specs/operational-observability.md#上游钱包对账)提供输入、输出和总量差。
 当日用量还须提供 `inputDifference/outputDifference`，
 仅在请求、输入、输出和总量差异均吻合时调整当日应扣。
 同一钱包的核查区间不得重叠。核对 `review.historyAdjustment` 与 `review.history`，
