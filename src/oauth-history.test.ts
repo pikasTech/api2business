@@ -6,7 +6,7 @@ import type { Sub2ApiReadRequest, Sub2ApiReadClient } from "./sub2api-read-execu
 
 const request: Sub2ApiReadRequest = {
   key:"grok", kind:"accounts.oauth-economics", cacheMode:"bypass-cache", priority:"automatic",
-  ...oauthEconomicsQuery("grok"), parameters:["","","","grok","","free","0.02"],
+  ...oauthEconomicsQuery, parameters:["","","","grok","","free","0.02"],
 };
 
 function fixture(read: (r: Sub2ApiReadRequest) => Promise<unknown[]>) {

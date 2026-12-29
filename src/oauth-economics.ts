@@ -381,7 +381,7 @@ export async function collectOAuthPoolEconomics(
   const request: Sub2ApiReadRequest = {
     key: JSON.stringify(["accounts.oauth-economics", profile, input.costs, input.refunds, excludedAccountIds, syntheticUnitCostCny]),
     kind: "accounts.oauth-economics",
-    ...oauthEconomicsQuery(profile),
+    ...oauthEconomicsQuery,
     parameters: [
       accountIds.join(","), costValues.join(","), excludedAccountIds.join(","),
       profile === "grok" ? "grok" : "openai", profile === "grok" ? "" : "oauth",

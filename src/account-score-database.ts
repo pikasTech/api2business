@@ -166,6 +166,16 @@ WITH bounded_probe_facts AS MATERIALIZED (
     )
   GROUP BY a.id
 ),
+-- Join the three one-row-per-account maps before expanding calls. Keep the
+-- account traversal order stable even if the planner chooses a hash join.
+scoring_inputs AS MATERIALIZED (
+  SELECT a.account_id, a.platform, probe.ttft_by_request, failed.failed_requests, setup.keys AS setup_keys
+  FROM target_accounts a
+  LEFT JOIN probe_ttft_by_account probe ON probe.account_id = a.account_id
+  LEFT JOIN failed_requests_by_account failed ON failed.account_id = a.account_id
+  LEFT JOIN setup_by_account setup ON setup.account_id = a.account_id
+  ORDER BY a.account_id
+),
 account_stats AS (
   SELECT
     a.account_id,
@@ -219,7 +229,7 @@ account_stats AS (
     COALESCE(SUM(e.sample_weight), 0)::numeric AS effective_sample_weight,
     MAX(e.created_at) AS latest_sample_at,
     COUNT(e.id)::int AS selected_calls
-  FROM target_accounts a
+  FROM scoring_inputs a
   LEFT JOIN LATERAL (
     SELECT ranked.*,
       GREATEST($8::numeric, 1 - FLOOR((ranked.recent_rank - 1)::numeric / $6::numeric) * $7::numeric) AS sample_weight
@@ -242,7 +252,7 @@ account_stats AS (
           u.request_id,
           u.created_at,
           u.stream,
-          COALESCE((probe.ttft_by_request->>u.request_id)::bigint, u.first_token_ms::bigint) AS first_token_ms,
+          COALESCE((a.ttft_by_request->>u.request_id)::bigint, u.first_token_ms::bigint) AS first_token_ms,
           u.input_tokens::bigint,
           u.output_tokens::bigint,
           u.actual_cost::numeric,
@@ -251,8 +261,11 @@ account_stats AS (
           NULL::boolean AS business_limited,
           false AS scoreable
         FROM (
-          SELECT u.* FROM usage_logs u
-          WHERE u.account_id = a.account_id
+          -- Merge the ordered account index with probe rows. The shared
+          -- LIMIT below still counts only eligible calls from both sources.
+          (SELECT u.* FROM usage_logs u
+           WHERE u.account_id = a.account_id
+           ORDER BY u.created_at DESC)
           UNION ALL
           SELECT u.* FROM groups probe_group
           JOIN usage_logs u ON u.group_id = probe_group.id
@@ -264,17 +277,12 @@ account_stats AS (
               CONCAT('api2business-probe-', a.platform, '-', a.account_id::text)
             )
         ) u
-        LEFT JOIN probe_ttft_by_account probe
-          ON probe.account_id = a.account_id
-        LEFT JOIN failed_requests_by_account failed
-          ON failed.account_id = a.account_id
-        LEFT JOIN setup_by_account setup ON setup.account_id = a.account_id
         WHERE u.created_at >= NOW() - ($5::int * INTERVAL '1 hour')
           AND LOWER(CONCAT_WS(' ', u.requested_model, u.model, u.upstream_model)) NOT LIKE '%luna%'
           AND NOT ${audioRequestSql("u", false)}
-          AND NOT COALESCE(failed.failed_requests ? u.request_id, false)
-          AND NOT COALESCE(setup.keys ? u.request_id, false)
-          AND NOT COALESCE(setup.keys ? u.upstream_request_id, false)
+          AND NOT COALESCE(a.failed_requests ? u.request_id, false)
+          AND NOT COALESCE(a.setup_keys ? u.request_id, false)
+          AND NOT COALESCE(a.setup_keys ? u.upstream_request_id, false)
         ORDER BY u.created_at DESC
         LIMIT $1
       )
@@ -325,11 +333,10 @@ account_stats AS (
               CONCAT('api2business-probe-', a.platform, '-', a.account_id::text)
             )
         ) o
-        LEFT JOIN setup_by_account setup ON setup.account_id = a.account_id
         -- A rejected probe must not re-enter the reliability window through the raw error branch.
         WHERE o.id NOT IN (SELECT error_id FROM excluded_probe_errors)
-          AND NOT COALESCE(setup.keys ? o.request_id, false)
-          AND NOT COALESCE(setup.keys ? ('client:' || NULLIF(o.client_request_id, '')), false)
+          AND NOT COALESCE(a.setup_keys ? o.request_id, false)
+          AND NOT COALESCE(a.setup_keys ? ('client:' || NULLIF(o.client_request_id, '')), false)
           AND LOWER(COALESCE(o.error_type, '')) <> 'failover_event'
           AND o.created_at >= NOW() - ($5::int * INTERVAL '1 hour')
           AND LOWER(CONCAT_WS(' ', o.requested_model, o.model, o.upstream_model)) NOT LIKE '%luna%'
@@ -377,20 +384,12 @@ account_stats AS (
     ) ranked
   ) e ON true
   LEFT JOIN LATERAL (
-    SELECT EXISTS (
-      SELECT 1
-      FROM ops_system_logs system_log
-      WHERE system_log.account_id = a.account_id
-        AND system_log.request_id = e.request_id
-        AND system_log.message LIKE '%upstream_failover_switching'
-    ) AS triggered,
-    EXISTS (
-      SELECT 1
-      FROM ops_system_logs system_log
-      WHERE system_log.account_id = a.account_id
-        AND system_log.request_id = e.request_id
-        AND system_log.message LIKE '%failover_aborted_client_disconnected'
-    ) AS aborted
+    SELECT COALESCE(BOOL_OR(system_log.message LIKE '%upstream_failover_switching'), false) AS triggered,
+           COALESCE(BOOL_OR(system_log.message LIKE '%failover_aborted_client_disconnected'), false) AS aborted
+    FROM ops_system_logs system_log
+    WHERE system_log.account_id = a.account_id
+      AND system_log.request_id = e.request_id
+      AND e.request_id IS NOT NULL AND (e.kind = 'usage' OR e.scoreable)
   ) f ON true
   GROUP BY a.account_id
 )
