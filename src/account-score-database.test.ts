@@ -42,14 +42,18 @@ test("database aggregate uses bounded account indexes and current state is displ
   expect(recentAccountAggregateQuery).toContain("SELECT account_id, client_request_id, completed_at, quality_ok, ttft_ms");
   expect(recentAccountAggregateQuery).toContain("probe_ttft_by_account AS MATERIALIZED");
   expect(recentAccountAggregateQuery).toContain("jsonb_object_agg(request_key, ttft_ms::bigint) AS ttft_by_request");
-  expect(recentAccountAggregateQuery).toContain("LEFT JOIN probe_ttft_by_account probe");
-  expect(recentAccountAggregateQuery).toContain("(probe.ttft_by_request->>u.request_id)::bigint");
+  const inputs = recentAccountAggregateQuery.split("scoring_inputs AS MATERIALIZED (")[1]!.split("account_stats AS (")[0]!;
+  expect(inputs).toContain("LEFT JOIN probe_ttft_by_account probe");
+  expect(inputs).toContain("LEFT JOIN failed_requests_by_account failed");
+  expect(inputs).toContain("LEFT JOIN setup_by_account setup");
+  expect(recentAccountAggregateQuery).toMatch(/WHERE u\.account_id = a\.account_id\s+ORDER BY u\.created_at DESC\)\s+UNION ALL/u);
+  expect(recentAccountAggregateQuery.match(/FROM ops_system_logs/gu)).toHaveLength(1);
+  expect(recentAccountAggregateQuery).toContain("(a.ttft_by_request->>u.request_id)::bigint");
   expect(recentAccountAggregateQuery).toContain("failed_requests_by_account AS MATERIALIZED");
-  expect(recentAccountAggregateQuery).toContain("LEFT JOIN failed_requests_by_account failed");
-  expect(recentAccountAggregateQuery).toContain("NOT COALESCE(failed.failed_requests ? u.request_id, false)");
+  expect(recentAccountAggregateQuery).toContain("NOT COALESCE(a.failed_requests ? u.request_id, false)");
   expect(recentAccountAggregateQuery).not.toContain("probe.request_id = u.request_id OR probe.client_request_id = u.request_id");
   expect(recentAccountAggregateQuery).not.toContain("failed.request_id = u.request_id OR failed.client_request_id = u.request_id");
-  expect(recentAccountAggregateQuery.indexOf("NOT COALESCE(failed.failed_requests ? u.request_id, false)"))
+  expect(recentAccountAggregateQuery.indexOf("NOT COALESCE(a.failed_requests ? u.request_id, false)"))
     .toBeLessThan(recentAccountAggregateQuery.indexOf("UNION ALL\n      (\n        SELECT\n          'error'::text"));
   expect(recentAccountAggregateQuery).toContain("AND ($10::text IS NULL OR a.platform = $10::text)");
   expect(recentAccountAggregateQuery).toContain("scoped_g.id = ANY(string_to_array($11::text, ',')::bigint[])");
@@ -421,6 +425,6 @@ test("wrong candy answers are not diluted by a thousand ordinary successes", () 
 });
 
 test("setup and fingerprint exclusions include native upstream and client aliases",()=>{
-  expect(recentAccountAggregateQuery).toContain("setup.keys ? u.upstream_request_id");
-  expect(recentAccountAggregateQuery).toContain("setup.keys ? ('client:' || NULLIF(o.client_request_id, ''))");
+  expect(recentAccountAggregateQuery).toContain("a.setup_keys ? u.upstream_request_id");
+  expect(recentAccountAggregateQuery).toContain("a.setup_keys ? ('client:' || NULLIF(o.client_request_id, ''))");
 });
