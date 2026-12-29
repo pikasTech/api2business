@@ -9,6 +9,7 @@ import { readApiKeyCutoffEvents, readApiKeyCutoffHistory, recordApiKeyCutoffEven
 import {
   failedUpstreamUsageResult,
   queryUpstreamUsageConcurrently,
+  queryProviderDays,
   type UpstreamUsageResult,
   type UpstreamUsageTarget,
 } from "./upstream-usage";
@@ -1191,10 +1192,10 @@ export class UpstreamManagementService {
     return { ok: true, windowHours: 24, rows, ...(!ids.length ? { accounts: [...directory.values()].reverse() } : {}), databaseQueries: query.cached ? 0 : 1, queueDurationMs: query.queueDurationMs, queryDurationMs: query.queryDurationMs };
   }
 
-  async usage(accountIds: number[]): Promise<Record<string, unknown>> {
+  private async usageTargets(accountIds: number[], history = false) {
     const settings = this.config.operations.upstreamManagement;
     const query = await this.reads.query<Row>({
-      key: `upstream-usage-targets:${accountIds.length ? accountIds.join(",") : "all"}`,
+      key: `upstream-usage-targets:${history ? "daily:" : ""}${accountIds.length ? accountIds.join(",") : "all"}`,
       kind: "upstream-usage-targets",
       priority: "manual",
       cacheMode: "bypass-cache",
@@ -1212,6 +1213,7 @@ export class UpstreamManagementService {
           usage.account_id,
           COALESCE(SUM(${upstreamCostBasisSql("usage")}), 0)::numeric AS account_api_amount_usd_total
         FROM usage_logs usage
+        ${history ? "WHERE false" : ""}
         GROUP BY usage.account_id
       ),
       targets AS (
@@ -1272,6 +1274,24 @@ export class UpstreamManagementService {
       }
     });
     const targets = prepared.flatMap((item) => item.target ? [item.target] : []);
+    return {query,prepared,targets};
+  }
+
+  async providerHistory(accountIds:number[], days:number) {
+    if (!accountIds.length) return [];
+    const {targets} = await this.usageTargets(accountIds,true);
+    const {usageConcurrency,usageTimeoutMs} = this.config.operations.upstreamManagement;
+    const pending = targets.values();
+    const results = new Map<number,Awaited<ReturnType<typeof queryProviderDays>>>();
+    await Promise.all(Array.from({length:Math.min(targets.length,usageConcurrency)}, async () => {
+      for (const t of pending) results.set(t.id,await queryProviderDays(t,days,usageTimeoutMs));
+    }));
+    return accountIds.map(accountId=>results.get(accountId) ?? {accountId,status:null,items:[]});
+  }
+
+  async usage(accountIds: number[]): Promise<Record<string, unknown>> {
+    const settings = this.config.operations.upstreamManagement;
+    const {query,prepared,targets} = await this.usageTargets(accountIds);
     const queried = await queryUpstreamUsageConcurrently(targets, {
       concurrency: settings.usageConcurrency,
       timeoutMs: settings.usageTimeoutMs,

@@ -1,3 +1,4 @@
+import {parseWalletReviews,type WalletReview} from "./wallet-review";
 import {parsePelican,type PelicanConfig} from "./pelican-config";
 import { parseSubscriptionRetirements, type GatewayServicePolicy } from "./gateway-service-policy";
 import { CANDY_WINDOW_SIZE } from "./probe-outcomes";
@@ -64,6 +65,7 @@ export interface UpstreamManagementConfig {
   quotaSampleTimeoutSeconds: number;
   quotaMonitor: {
     excludedWalletKeys: string[];
+    walletReviews: WalletReview[];
   };
   rechargeCandidates: {
     lowBalanceCny: number;
@@ -1460,7 +1462,7 @@ export function loadConfig(path: string): AppConfig {
         usageDays: integerValue(upstreamManagement, "usageDays", "operations.upstreamManagement", 1, 90),
         quotaSampleIntervalSeconds,
         quotaSampleTimeoutSeconds,
-        quotaMonitor: { excludedWalletKeys: [...new Set(excludedQuotaWalletKeys)] },
+        quotaMonitor: { excludedWalletKeys: [...new Set(excludedQuotaWalletKeys)], walletReviews: parseWalletReviews(quotaMonitor.walletReviews) },
         rechargeCandidates: (() => {
           const value = object(upstreamManagement.rechargeCandidates, "operations.upstreamManagement.rechargeCandidates");
           return {

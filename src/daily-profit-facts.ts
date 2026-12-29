@@ -1,3 +1,4 @@
+import { wechatRevenueSql } from "./wechat-revenue";
 import { DateTime } from "luxon";
 import type { AppConfig } from "./config";
 import type { Sub2ApiReadClient, Sub2ApiReadPriority } from "./sub2api-read-executor";
@@ -98,6 +99,12 @@ refund_warnings AS (
   WHERE action = 'REFUND_ROLLBACK_FAILED'
     AND created_at >= (SELECT start_at FROM bounds)
 ),
+wechat AS (
+  SELECT COUNT(*)::int AS adjustments,
+    COALESCE(SUM(GREATEST(amount,0)),0)::numeric AS credited,
+    COALESCE(SUM(LEAST(amount,0)),0)::numeric AS reversed
+  FROM (${wechatRevenueSql("$1::timestamptz","$2::timestamptz")}) adjustments
+),
 alipay AS (
   SELECT
     COUNT(*)::int AS completed_orders,
@@ -112,11 +119,12 @@ alipay AS (
     AND COALESCE(o.paid_at, o.completed_at, o.created_at) >= b.start_at
     AND COALESCE(o.paid_at, o.completed_at, o.created_at) < b.end_at
 )
-SELECT liability.*, event_counts.*, refund_warnings.*, alipay.*
+SELECT liability.*, event_counts.*, refund_warnings.*, alipay.*, wechat.*
 FROM liability
 CROSS JOIN event_counts
 CROSS JOIN refund_warnings
 CROSS JOIN alipay
+CROSS JOIN wechat
 `;
 
 function number(value: unknown): number {
@@ -168,6 +176,9 @@ export async function collectDailyProfitFacts(
   const openingRedeemable = decimal(row.opening_redeemable_balance);
   const closingRedeemable = decimal(row.closing_redeemable_balance);
   const rollbackFailedEvents = integer(row.rollback_failed_events);
+  const unit = config.ranking?.balanceUnitCny;
+  const adjustments = integer(row.adjustments);
+  const credited = number(row.credited), reversed = number(row.reversed);
   const accountImportCosts = summarizeAccountImportCosts(config.operations.accountImportLedgerPath, { day });
   return {
     ok: true,
@@ -179,6 +190,10 @@ export async function collectDailyProfitFacts(
     alipay: {
       completedOrders: integer(row.completed_orders),
       revenueCny: Math.round(number(row.revenue_cny) * 100) / 100,
+    },
+    wechat: {
+      adjustments, credited, reversed, balanceUnitCny:unit ?? null,
+      revenueCny: unit ? decimal((credited+reversed)*unit) : adjustments ? null : 0,
     },
     accountImportCosts,
     liability: {

@@ -1,3 +1,4 @@
+import { priceFields, priceDeltaSql, priceColumns, type WalletReview } from "./wallet-review";
 import { createHash } from "node:crypto";
 import type { Sub2ApiReadClient } from "./sub2api-read-executor";
 import { providerActualCostUsd, reconciliationBasisSql } from "./upstream-cost-sql";
@@ -52,7 +53,7 @@ function differences(key: NonNullable<ReturnType<typeof dailyKey>>, local: Local
 
 // Independent corroboration only. The rolling balance estimate uses historical
 // rates, whereas this view uses the rate observed at each key's own cutoff.
-export async function compareDailyUsage(cache: Row[], reads: Pick<Sub2ApiReadClient, "query">, end: string) {
+export async function compareDailyUsage(cache: Row[], reads: Pick<Sub2ApiReadClient, "query">, end: string, rules = new Map<number,WalletReview>()) {
   const endMs = Date.parse(end);
   const start = new Date(endMs + 8 * 3600000).toISOString().slice(0, 10) + "T00:00:00+08:00";
   const startMs = Date.parse(start);
@@ -62,19 +63,19 @@ export async function compareDailyUsage(cache: Row[], reads: Pick<Sub2ApiReadCli
     if (key) keys.set(key.accountId, key);
   }
   if (!keys.size) return [];
-  const payload = JSON.stringify([...keys.values()].map(k => ({ id: k.accountId, cutoff: k.at })));
+  const payload = JSON.stringify([...keys.values()].map(k => ({ id: k.accountId, cutoff: k.at, ...priceFields(rules.get(k.accountId)) })));
   const result = await reads.query<Row>({
     key: "wallet-today:" + createHash("sha256").update(payload).digest("hex"),
     kind: "wallet-today", priority: "manual", cacheMode: "bypass-cache",
     sql: `SELECT k.id, usage.*
-      FROM jsonb_to_recordset($1::text::jsonb) AS k(id bigint, cutoff timestamptz)
+      FROM jsonb_to_recordset($1::text::jsonb) AS k(id bigint, cutoff timestamptz${rules.size ? priceColumns : ""})
       CROSS JOIN LATERAL (
         SELECT count(*)::int AS requests,
           CASE WHEN count(u.input_tokens) = count(*) THEN sum(u.input_tokens) END AS inputs,
           CASE WHEN count(u.output_tokens) = count(*) THEN sum(u.output_tokens) END AS outputs,
           CASE WHEN count(u.cache_read_tokens) = count(*) AND count(u.cache_creation_tokens) = count(*)
             THEN sum(u.cache_read_tokens) + sum(u.cache_creation_tokens) END AS cached,
-          ${reconciliationBasisSql}
+          ${reconciliationBasisSql}${rules.size ? priceDeltaSql : ""}
         FROM usage_logs u
         WHERE u.account_id = k.id AND u.created_at >= $2::timestamptz AND u.created_at < k.cutoff
       ) usage`,
@@ -91,6 +92,8 @@ export async function compareDailyUsage(cache: Row[], reads: Pick<Sub2ApiReadCli
     const expected = !requests ? 0 : basis === null ? null : providerActualCostUsd(basis, key.rate);
     const upstreamAtCurrentRate = key.upstreamBasis === null ? null : providerActualCostUsd(key.upstreamBasis, key.rate);
     return {
+      ...(row.price_delta != null && key.rate && expected !== null
+        ? {priceAdjustment:Number(row.price_delta)*key.rate} : {}),
       ...key, start, requests, inputTokens, outputTokens, cacheTokens, tokens, basis, expected,
       basisImpact: difference(upstreamAtCurrentRate, expected),
       rateResidual: difference(key.upstreamCost, upstreamAtCurrentRate),

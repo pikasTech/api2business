@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /><meta name="theme-color" content="#111412" /><link rel="icon" href="/api2business-icon.svg" type="image/svg+xml" /><link rel="stylesheet" href="/styles.css?v=ranking-self-v1" /><script src="/quota-monitor.js?v=quota-monitor-v24" type="module"></script><title>额度监控 | Api2Business</title></head>
+<html lang="zh-CN"><head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /><meta name="theme-color" content="#111412" /><link rel="icon" href="/api2business-icon.svg" type="image/svg+xml" /><link rel="stylesheet" href="/styles.css?v=ranking-self-v1" /><script src="/quota-monitor.js?v=quota-monitor-v25" type="module"></script><title>额度监控 | Api2Business</title></head>
 <body data-page="quota-monitor"><div data-shell></div><main class="workspace">
   <header class="page-head"><div><p class="eyebrow">QUOTA MONITOR / ACCOUNT LEVEL</p><h1>额度监控</h1><p id="quota-monitor-state" class="section-state">正在读取已有额度缓存…</p></div><div class="page-actions quota-monitor-actions"><label class="quota-refresh-interval">自动刷新<select id="quota-monitor-refresh-interval"><option value="30" selected>30 秒</option><option value="60">60 秒</option><option value="300">5 分钟</option></select></label><button id="quota-monitor-sample" class="query-command" type="button">手动强制采样</button><button id="quota-monitor-refresh" class="query-command" type="button">刷新缓存视图</button></div></header>
   <details id="reconciliation">
@@ -12,21 +12,22 @@
           <button type="button" data-days="7" aria-pressed="false">近 7 天</button>
         </div>
         <label>范围 <select id="reconcile-filter">
-          <option value="positive">实扣高于应扣</option><option value="all">全部钱包</option>
+          <option value="positive">剩余正差额</option><option value="all">全部钱包</option>
           <option value="idle">无用量时下降</option><option value="unpriced">计价不全</option>
           <option value="missing">数据不足</option><option value="repeated">同钱包相同统计</option>
-          <option value="history">历史倍率复核</option>
+          <option value="adjusted">计价已调整</option><option value="history">历史倍率复核</option>
         </select></label>
         <input id="reconcile-search" type="search" aria-label="在当前范围搜索钱包或账号" placeholder="钱包或账号 ID" />
         <button id="reconcile-refresh" class="query-command" type="button">重新对账</button>
       </div>
       <div class="reconcile-status">
         <p role="status" id="reconcile-state"></p>
+        <button data-reconcile-filter="adjusted" type="button" aria-controls="reconcile-results" hidden></button>
         <button data-reconcile-filter="repeated" type="button" aria-controls="reconcile-results" hidden></button>
         <button data-reconcile-filter="history" type="button" aria-controls="reconcile-results" hidden></button>
       </div>
       <div id="reconcile-results"></div>
-      <p class="reconcile-note">金额按上游美元额度显示。余额上涨按净增记充值，同期消费可能让实扣偏低。定价、共享消费和入账延迟都可能产生差额，不能据此认定密钥泄露。点击钱包查看明细。</p>
+      <p class="reconcile-note">金额按上游美元额度显示。按核查后剩余差额排序。余额上涨记充值，充值段消费单列。计价和到账估算仅用于对账，不改账本。点击钱包查看调整依据。</p>
     </div>
   </details>
   <section id="quota-group-cards" class="quota-group-cards" aria-label="额度分组剩余比例">

@@ -157,9 +157,9 @@ export class AdminHttpClient {
       body: JSON.stringify({ accountIds, ...(scope ? { scope } : {}) }),
     });
   }
-  ranking(days?: 7 | 30): Promise<Record<string, unknown>> {
+  ranking(days?: 7 | 30, details=false): Promise<Record<string, unknown>> {
     if (!days) return this.request("/api/ranking");
-    return this.request(`/api/ranking?days=${days}&excludeInternal=true`,
+    return this.request(`/api/ranking?days=${days}&excludeInternal=true${details ? "&details=true" : ""}`,
       {headers:{"x-api2business-refresh":"1"}}, 120000);
   }
   lottery(): Promise<Record<string, unknown>> { return this.request("/api/lottery"); }
@@ -259,8 +259,8 @@ export class AdminHttpClient {
   quotaMonitorUsage(accountIds: number[]): Promise<Record<string, unknown>> {
     return this.request(`/api/upstreams/quota-monitor-usage?accountIds=${accountIds.join(",")}`, {}, 60000);
   }
-  walletReconciliation(days: number, details: boolean): Promise<Record<string, unknown>> {
-    return this.request(`/api/upstreams/wallet-reconciliation?days=${days}&details=${details}`, {}, 60000);
+  walletReconciliation(days: number, details: boolean, accounts: number[] = []): Promise<Record<string, unknown>> {
+    return this.request(`/api/upstreams/wallet-reconciliation?days=${days}&details=${details}${accounts.length ? "&accountIds="+accounts.join(",") : ""}`, {}, 60000);
   }
   walletFlow(days: number, details: boolean): Promise<Record<string, unknown>> {
     return this.request(`/api/upstreams/wallet-flow?days=${days}&details=${details}`);

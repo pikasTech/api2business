@@ -1,3 +1,4 @@
+import { providerDays } from "./wallet-provider-days";
 import { normalizeUpstreamWallet } from "./upstream-valuation";
 
 export interface UpstreamUsageTarget {
@@ -649,6 +650,17 @@ function parseNewApiLogs(payload: unknown): {
     }
   }
   return { input, output, records, billingMultiplier };
+}
+
+// On-demand accounting read. No billing probe, fallback provider, or cache write.
+export async function queryProviderDays(target: UpstreamUsageTarget, days:number, timeoutMs:number) {
+  try {
+    const {status,payload} = await requestJson(target, "/v1/usage?days="+days+"&timezone=Asia%2FShanghai",timeoutMs);
+    const items = status === 200 ? providerDays(payload) : [];
+    return {accountId:target.id,status,items};
+  } catch {
+    return {accountId:target.id,status:null,items:[]};
+  }
 }
 
 export async function queryUpstreamUsage(

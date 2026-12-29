@@ -53,7 +53,10 @@ test.skipIf(!process.env.TEST_OPERATIONS_POOL)("PostgreSQL: today matches eligib
         balance numeric, deleted_at timestamptz) ON COMMIT DROP`;
       await tx`CREATE TEMP TABLE api_keys(id bigint, name text) ON COMMIT DROP`;
       await tx`CREATE TEMP TABLE groups(id bigint, name text) ON COMMIT DROP`;
+      await tx`CREATE TEMP TABLE redeem_codes(used_by bigint,status text,type text,used_at timestamptz,
+        code text,value numeric) ON COMMIT DROP`;
       await tx`CREATE TEMP TABLE payment_orders(user_id bigint, status text, pay_amount numeric, paid_at timestamptz,
+        provider_key text,payment_type text,recharge_code text,
         completed_at timestamptz, created_at timestamptz) ON COMMIT DROP`;
       await tx`CREATE TEMP TABLE usage_logs(id bigint, user_id bigint, request_id text, account_id bigint,
         input_tokens bigint, output_tokens bigint, actual_cost numeric, rate_multiplier numeric,

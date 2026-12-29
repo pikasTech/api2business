@@ -17,7 +17,7 @@ type MarginSnapshot = {
 
 export async function readMargin(client: Pick<AdminHttpClient,"ranking">, days: number, includeRecords: boolean) {
   if (days !== 7 && days !== 30) throw Error("observability margin --days 仅支持 7 或 30");
-  const response = await client.ranking(days) as MarginSnapshot;
+  const response = await client.ranking(days,includeRecords) as MarginSnapshot;
   if (!response.ok) throw Error(response.error || "用量毛利查询失败");
   const rank = response.ranking;
   if (!rank?.economics || rank.trend?.points?.length !== days || !rank.queryCompletedAt) {
@@ -28,11 +28,12 @@ export async function readMargin(client: Pick<AdminHttpClient,"ranking">, days: 
   return {
     ok: !error, error, queryCompletedAt:rank.queryCompletedAt, timezone:rank.trend.timezone,
     startDate:rank.startDate, endDate:rank.endDate, trendDays:days,
+    priceAdjustmentCny:e.priceAdjustmentCny,
     revenueCny:e.revenueCny, costCny:e.costCny, profitCny:e.profitCny, margin:e.margin,
     records:e.records, missingRecords:e.missingRecords, estimatedCostCny:e.estimatedCostCny,
     walletRateRecords:e.walletRateRecords ?? null, walletRateCostCny:e.walletRateCostCny ?? null,
     todaySelfCostCny:rank.trend.points.at(-1)?.selfCostCny,
     todaySelfMissingRecords:rank.trend.points.at(-1)?.selfMissingRecords,
-    ...(includeRecords ? {points:rank.trend.points} : {}),
+    ...(includeRecords ? {points:rank.trend.points,routes:rank.trend.routes} : {}),
   };
 }

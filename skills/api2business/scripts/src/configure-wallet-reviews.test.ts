@@ -1,0 +1,26 @@
+import { expect, test } from "bun:test";
+import {readFileSync,writeFileSync} from "node:fs";
+import {join} from "node:path";
+import {withTestConfig} from "../../../../src/config-test-fixture";
+import {loadConfig} from "../../../../src/config";
+import {configureWalletReviews} from "./configure-wallet-reviews";
+
+test("review configuration previews, preserves unrelated YAML and supports clearing",()=>{
+  withTestConfig((path,dir)=>{
+    const original=readFileSync("config/api2business.example.yaml","utf8");
+    const file=join(dir,"review.json");
+    const rules=[{accountId:1,wallet:"https://a.example",models:["m"],since:"2026-01-01T00:00:00.000Z",
+      price:{input:2,output:3,cacheRead:1},extras:[]}];
+    writeFileSync(file,JSON.stringify(rules));
+    for(const text of [original,original.replace("      walletReviews: []\n","")]){
+      writeFileSync(path,text);
+      expect(configureWalletReviews(path,file,false).applied).toBe(false);
+      expect(readFileSync(path,"utf8")).toBe(text);
+      expect(configureWalletReviews(path,file,true).applied).toBe(true);
+      expect(loadConfig(path).operations.upstreamManagement.quotaMonitor.walletReviews).toEqual(rules);
+      expect(configureWalletReviews(path,file,true).changed).toBe(false);
+    }
+    writeFileSync(file,"[]");
+    expect(configureWalletReviews(path,file,true).accounts).toBe(0);
+  });
+});

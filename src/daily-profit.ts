@@ -19,6 +19,7 @@ export interface DailyProfitLedgerInput {
   yamlIncomeCny: number;
   yamlCostCny: number;
   procurementRefundCny: number;
+  procurement?: ReturnType<typeof import("./daily-wallet-costs").dailyWalletCosts>;
   upstreamRechargeCny: number;
   upstreamCapitalCny?: number;
   upstreamBalanceCnyPerApiUsd?: number;
@@ -33,11 +34,12 @@ export interface DailyProfitLedgerInput {
 
 export function buildDailyProfitReport(facts: Row, ledger: DailyProfitLedgerInput): Row {
   const alipay = facts.alipay as Row | undefined;
+  const wechat = facts.wechat as Row | undefined;
   const imports = facts.accountImportCosts as Row | undefined;
   const liability = facts.liability as Row | undefined;
   const alipayRevenueCny = money(number(alipay?.revenueCny));
   const accountImportCny = money(number(imports?.totalCostCny));
-  const totalRevenueCny = money(alipayRevenueCny + ledger.manualIncomeCny + ledger.yamlIncomeCny);
+  const totalRevenueCny = money(alipayRevenueCny + number(wechat?.revenueCny) + ledger.manualIncomeCny + ledger.yamlIncomeCny);
   const grossDirectCostCny = money(accountImportCny + ledger.upstreamRechargeCny
     + ledger.manualExpenseCny + ledger.yamlCostCny);
   const cashDirectCostCny = money(grossDirectCostCny - ledger.procurementRefundCny);
@@ -60,10 +62,12 @@ export function buildDailyProfitReport(facts: Row, ledger: DailyProfitLedgerInpu
     asOf: facts.asOf,
     revenue: {
       alipayCny: alipayRevenueCny,
+      ...(wechat ? {wechatCny:wechat.revenueCny==null ? null : money(number(wechat.revenueCny))} : {}),
       manualCny: money(ledger.manualIncomeCny),
       yamlCny: money(ledger.yamlIncomeCny),
       totalCny: totalRevenueCny,
     },
+    wechat,
     directCosts: {
       accountImportCny,
       upstreamRechargeCny: money(ledger.upstreamRechargeCny),
@@ -75,6 +79,7 @@ export function buildDailyProfitReport(facts: Row, ledger: DailyProfitLedgerInpu
       grossCny: grossDirectCostCny,
       totalCny: totalDirectCostCny,
     },
+    procurement: ledger.procurement,
     cashGrossProfitCny,
     operatingGrossProfitCny,
     capitalAdjusted: {
@@ -85,7 +90,7 @@ export function buildDailyProfitReport(facts: Row, ledger: DailyProfitLedgerInpu
         capitalizedWalletCount: 0,
         missingWallets: [],
       },
-      treatment: "remaining_upstream_balance_is_capital",
+      treatment: ledger.procurement ? "wallet_capital_change" : "remaining_upstream_balance_is_capital",
     },
     deferredCost: {
       openingRedeemableBalanceUsd: number((liability?.opening as Row | undefined)?.redeemableBalanceUsd),
@@ -100,7 +105,7 @@ export function buildDailyProfitReport(facts: Row, ledger: DailyProfitLedgerInpu
     databaseQueries: facts.databaseQueries,
     queueDurationMs: facts.queueDurationMs,
     queryDurationMs: facts.queryDurationMs,
-    warnings: ledger.warnings ?? [],
+    warnings: [...(ledger.warnings ?? []),...(wechat?.revenueCny===null ? ["微信充值缺少余额折算价，收入未计入"] : [])],
     valuesPrinted: false,
   };
 }

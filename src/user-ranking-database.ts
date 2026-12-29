@@ -1,46 +1,62 @@
+import { wechatRevenueSql } from "./wechat-revenue";
 import type { Sub2ApiReadClient, Sub2ApiReadPriority } from "./sub2api-read-executor";
 
-import { observedRateEventsSql } from "./observability-sql";
+import { priceColumns, requestPriceDeltaSql } from "./wallet-review";
+import { rateEventsSql } from "./observability-sql";
 
 type Row = Record<string, unknown>;
 
-const rateIntervals = `
-WITH ${observedRateEventsSql}, intervals AS MATERIALIZED (
-  SELECT account_id, at, rate_cny, wallet_rate_cny,
+function rateIntervals(review:boolean) {
+  return `
+WITH ${rateEventsSql(review)}, intervals AS MATERIALIZED (
+  SELECT account_id,at,rate_cny,wallet_rate_cny,${review ? "p.*," : ""}
     LEAD(at) OVER (PARTITION BY account_id ORDER BY at,rate_cny) AS next_at
   FROM rate_events
+  ${review ? `LEFT JOIN LATERAL jsonb_to_record(review) AS p(${priceColumns.slice(2)}) ON true` : ""}
 )`;
+}
 
-function pricedRows(start: string, end: string) {
-  return `SELECT l.created_at,l.user_id,l.request_id,l.id,l.input_tokens,l.output_tokens,l.actual_cost,
-    r.rate_cny IS NULL AND r.wallet_rate_cny>0 AS wallet_only,
-    CASE WHEN r.rate_cny=0 THEN 0
-      WHEN l.actual_cost>=0 AND l.rate_multiplier>0
-      AND COALESCE(r.rate_cny,l.rate_multiplier*r.wallet_rate_cny)>0
-      THEN l.actual_cost / NULLIF(l.rate_multiplier,0)*COALESCE(r.rate_cny,l.rate_multiplier*r.wallet_rate_cny)
+function pricedRows(start: string, end: string, review:boolean, details:boolean) {
+  return `SELECT u.created_at,u.user_id,u.request_id,u.id,u.input_tokens,u.output_tokens,u.actual_cost,
+    ${details ? "u.account_id,u.model,u.rate_multiplier," : ""}
+    k.rate_cny IS NULL AND k.wallet_rate_cny>0 AS wallet_only,
+    ${review ? `CASE WHEN u.actual_cost>=0 AND u.rate_multiplier>0 THEN (${requestPriceDeltaSql})*k.rate_cny END` : "0::float8"} AS review_delta,
+    CASE WHEN k.rate_cny=0 THEN 0
+      WHEN u.actual_cost>=0 AND u.rate_multiplier>0
+      AND COALESCE(k.rate_cny,u.rate_multiplier*k.wallet_rate_cny)>0
+      THEN u.actual_cost / NULLIF(u.rate_multiplier,0)*COALESCE(k.rate_cny,u.rate_multiplier*k.wallet_rate_cny)
     END AS cost_cny
-  FROM usage_logs l
-  LEFT JOIN intervals r ON r.account_id=l.account_id AND l.created_at>=r.at
-    AND (r.next_at IS NULL OR l.created_at<r.next_at)
-  LEFT JOIN api_keys k ON k.id=l.api_key_id
-  LEFT JOIN groups g ON g.id=l.group_id
-  WHERE l.created_at >= ${start} AND l.created_at < ${end}
-    AND l.user_id IS NOT NULL
-    AND (l.api_key_id IS NULL OR l.api_key_id NOT IN (SELECT value::bigint FROM jsonb_array_elements_text($5::text::jsonb)))
-    AND LOWER(COALESCE(k.name,'')) NOT LIKE 'api2business-probe-%'
+  FROM usage_logs u
+  LEFT JOIN intervals k ON k.account_id=u.account_id AND u.created_at>=k.at
+    AND (k.next_at IS NULL OR u.created_at<k.next_at)
+  LEFT JOIN api_keys a ON a.id=u.api_key_id
+  LEFT JOIN groups g ON g.id=u.group_id
+  WHERE u.created_at >= ${start} AND u.created_at < ${end}
+    AND u.user_id IS NOT NULL
+    AND (u.api_key_id IS NULL OR u.api_key_id NOT IN (SELECT value::bigint FROM jsonb_array_elements_text($5::text::jsonb)))
+    AND LOWER(COALESCE(a.name,'')) NOT LIKE 'api2business-probe-%'
     AND LOWER(COALESCE(g.name,'')) NOT LIKE 'api2business-probe-%'`;
 }
 
-export const pricedUsageSql = `${rateIntervals}, priced AS (
-  ${pricedRows("$1::timestamptz", "$2::timestamptz")}
-)`;
+export function pricedUsage(review:boolean,details:boolean) {
+  return `${rateIntervals(review)}, priced AS (
+    ${pricedRows("$1::timestamptz", "$2::timestamptz",review,details)}
+  )`;
+}
+export const pricedUsageSql = pricedUsage(false,false);
+
+// Keep exact DISTINCT request counts in the per-user row. Detail rows are
+// aggregated separately within the same snapshot only on explicit request.
+export const detailSelect = "GROUPING(l.account_id)=0 AS is_detail,l.account_id,l.model,l.rate_multiplier,";
+export const detailGroup = ", GROUPING SETS ((),(l.account_id,l.model,l.rate_multiplier))";
 
 export const usageAggregatesSql = `
     COUNT(*)::int AS usage_records,
     COUNT(*) FILTER (WHERE l.actual_cost IS NULL)::int AS missing_billed,
     COUNT(l.cost_cny)::int AS matched_records,
     SUM(l.actual_cost) FILTER (WHERE l.cost_cny IS NOT NULL) AS matched_billed,
-    SUM(l.cost_cny) AS known_cost,
+    SUM(l.cost_cny) + COALESCE(SUM(l.review_delta),0) AS known_cost,
+    COALESCE(SUM(l.review_delta),0) AS review_delta,
     COUNT(l.cost_cny) FILTER (WHERE l.wallet_only)::int AS wallet_rate_records,
     SUM(l.cost_cny) FILTER (WHERE l.wallet_only) AS wallet_rate_cost,
     COALESCE(SUM(l.actual_cost), 0)::numeric AS actual_cost,
@@ -51,21 +67,21 @@ export const usageAggregatesSql = `
 // With a one-day leaderboard the daily series already contains every metric
 // needed today. Keep admin costs in the daily series only. Multi-day rankings
 // still require a single DISTINCT request count across all of their dates.
-function rankingSql(byDay: boolean) {
+function rankingSql(byDay: boolean,review=false,details=false) {
   // Bound each DISTINCT sort and index scan to one local day. A 23- or
   // 25-hour day is still one bucket; the rate intervals are shared.
-  const source = byDay ? `${rateIntervals}, days AS (
+  const source = byDay ? `${rateIntervals(review)}, days AS (
     SELECT ($1::timestamptz AT TIME ZONE $6)::date + i AS local_day
     FROM generate_series(0, (($2::timestamptz - interval '1 microsecond') AT TIME ZONE $6)::date
       - ($1::timestamptz AT TIME ZONE $6)::date) AS calendar(i)
   ), usage AS (
     SELECT d.local_day, totals.*
     FROM days d CROSS JOIN LATERAL (
-      SELECT l.user_id, ${usageAggregatesSql}
-      FROM (${pricedRows("d.local_day::timestamp AT TIME ZONE $6", "(d.local_day+1)::timestamp AT TIME ZONE $6")}) l
-      GROUP BY l.user_id
+      SELECT l.user_id, ${details ? detailSelect : ""} ${usageAggregatesSql}
+      FROM (${pricedRows("d.local_day::timestamp AT TIME ZONE $6", "(d.local_day+1)::timestamp AT TIME ZONE $6",review,details)}) l
+      GROUP BY l.user_id${details ? detailGroup : ""}
     ) totals
-  )` : `${pricedUsageSql}, usage AS (
+  )` : `${pricedUsage(review,false)}, usage AS (
     SELECT l.user_id, ${usageAggregatesSql}
     FROM priced l GROUP BY l.user_id
   )`;
@@ -78,6 +94,10 @@ function rankingSql(byDay: boolean) {
     AND COALESCE(o.paid_at, o.completed_at, o.created_at) >= $4::timestamptz
     AND COALESCE(o.paid_at, o.completed_at, o.created_at) < $2::timestamptz
   GROUP BY o.user_id
+), wechat AS (
+  SELECT user_id,SUM(amount) AS units
+  FROM (${wechatRevenueSql("$4::timestamptz","$2::timestamptz")}) adjustments
+  GROUP BY user_id
 )
 SELECT
   ${byDay ? "to_char(usage.local_day,'YYYY-MM-DD') AS date," : ""}
@@ -87,13 +107,17 @@ SELECT
   u.role,
   u.status,
   ${byDay ? "CASE WHEN usage.local_day=($4::timestamptz AT TIME ZONE $6)::date THEN u.balance END AS balance" : "u.balance"},
-  usage.actual_cost,
+  ${details ? "usage.is_detail,usage.account_id,usage.model,usage.rate_multiplier," : ""}
+  usage.review_delta,usage.actual_cost,
   usage.usage_records, usage.missing_billed, usage.matched_records, usage.matched_billed, usage.known_cost,
   usage.requests,
   usage.wallet_rate_records, usage.wallet_rate_cost, usage.tokens,
+  COALESCE(wechat.units,0) AS wechat_units,
   COALESCE(recharges.recharge_cny, 0)::numeric AS recharge_cny
 FROM usage
 JOIN users u ON u.id = usage.user_id
+LEFT JOIN wechat ON wechat.user_id=u.id
+  ${byDay ? "AND usage.local_day=($4::timestamptz AT TIME ZONE $6)::date" : ""}
 LEFT JOIN recharges ON recharges.user_id = u.id
   ${byDay ? "AND usage.local_day=($4::timestamptz AT TIME ZONE $6)::date" : ""}
 WHERE u.deleted_at IS NULL
@@ -105,7 +129,7 @@ ORDER BY usage.actual_cost DESC, u.id
 }
 
 export const userRankingQuery = rankingSql(false);
-const dailyUsageQuery = rankingSql(true);
+
 
 // Keep the five shared placeholders in one place, including the empty rate
 // series used by callers that only need usage and billed amounts.
@@ -123,14 +147,15 @@ export async function collectUserRanking(
   priority: Sub2ApiReadPriority = "manual",
   rates: Row[] = [],
   relayIds: number[] = [],
-  trendTimezone?: string,
+  trendTimezone?: string, details=false,
 ) {
+  const review = rates.some(r=>r.review);
   const parameters = userRankingParameters(startUtc, endUtc, todayStartUtc, rates, relayIds);
   if (trendTimezone) parameters.push(trendTimezone);
   return await reads.query<Row>({
-    key: JSON.stringify(["users.daily-ranking", startUtc, endUtc, todayStartUtc, trendTimezone]),
+    key: JSON.stringify(["users.daily-ranking", startUtc, endUtc, todayStartUtc, trendTimezone,review,details]),
     kind: "users.daily-ranking",
-    sql: trendTimezone ? dailyUsageQuery : userRankingQuery,
+    sql: rankingSql(!!trendTimezone,review,!!trendTimezone && details),
     parameters,
     ...(trendTimezone ? { setupStatements: ["SET LOCAL jit = off", "SET LOCAL random_page_cost = 1"] } : {}),
     priority,

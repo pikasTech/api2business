@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { SQL } from "bun";
-import { readWalletUsage, summarizeWallets } from "./wallet-reconciliation";
+import { readWalletUsage, summarizeWallets, walletTotals } from "./wallet-reconciliation";
 import { compareRateHistory } from "./wallet-rate-history";
 import { compareDailyUsage } from "./wallet-usage-comparison";
 import type { Sub2ApiReadClient, Sub2ApiReadRequest } from "./sub2api-read-executor";
@@ -28,7 +28,7 @@ test("shared wallet de-rates historic prices, keeps debt and counts net rises on
   const reads = fake([charge(1,1,10),charge(1,2,5),charge(2,2,10),charge(3,1,5)]);
   const [w] = await reconcileWallets(rows,[],[{wallet,at:tick(2),amountCny:500}],reads,true);
   expect(w).toMatchObject({wallet,samples:4,opening:5,closing:-1,rechargeCount:1,rechargeUsd:10,debit:16,requests:4,
-    rechargeExpected:2,expected:5,difference:11,maxGapMinutes:20,accountIds:[1,2]});
+    rechargeExpected:2,expected:3,difference:13,review:{rawDifference:11,rechargeExcluded:2},maxGapMinutes:20,accountIds:[1,2]});
   expect(w.intervals[1].difference).toBeNull();
   expect(w.ledgerEntries).toHaveLength(1);
   expect(await reconcileWallets(rows,[wallet+"/v1"],[],reads,true)).toEqual([]);
@@ -106,7 +106,7 @@ test("one missing price excludes a whole shared interval but not an unrelated id
   const [w] = await reconcileWallets(rows,[],[],reads,true);
   expect(w).toMatchObject({requests:7, debit:8, expected:null, difference:null, idleDebit:3,idleIntervals:1,
     idleDrops:[{from:tick(0),at:tick(1),amountUsd:3,sampleAccountIds:[1,2]}], rechargeExpected:0.7, rechargeUsd:10,
-    partial:{pricedIntervals:3,totalIntervals:4,expected:1.7,debit:4,difference:2.3},
+    partial:{pricedIntervals:3,totalIntervals:4,expected:1,debit:4,difference:3},
     unpriced:{intervals:1,requests:5,debit:4,reasons:["本地费用或售卖倍率缺失"]}});
   expect(w.recharges[0]).toMatchObject({expected:0.7,requests:1,amountUsd:10});
   expect(w.intervals[2]).toMatchObject({requests:5,expected:null,difference:null});
@@ -176,7 +176,7 @@ test.skipIf(!process.env.TEST_OPERATIONS_POOL)("irregular and interleaved wallet
     const b = results.find(w => w.wallet !== wallet)!;
     expect(a).toMatchObject({requests:3,expected:1.5,debit:3,difference:1.5,maxGapMinutes:30});
     expect(a.intervals.map(i => [i.requests,i.expected])).toEqual([[2,0.3],[1,1.2]]);
-    expect(b).toMatchObject({requests:4,expected:5,rechargeUsd:1,rechargeExpected:4.5,debit:2,difference:-3});
+    expect(b).toMatchObject({requests:4,expected:0.5,rechargeUsd:1,rechargeExpected:4.5,debit:2,difference:1.5,review:{rawDifference:-3}});
     expect(b.intervals.map(i => [i.requests,i.expected])).toEqual([[3,4.5],[1,0.5]]);
   } finally { await db.close(); }
 });
@@ -184,10 +184,10 @@ test.skipIf(!process.env.TEST_OPERATIONS_POOL)("irregular and interleaved wallet
 test("wallet filters preserve original indices and separate full-window totals from partial coverage", async () => {
   const [whole] = await reconcileWallets([sample(0,10),sample(1,8)],[],[],fake([]),false);
   const [part] = await reconcileWallets([sample(0,10),sample(1,7),sample(2,5,0)],[],[],fake([charge(2,1,1)]),false);
-  const report = {end:tick(2),wallets:[whole,{...part,wallet:"https://B.example",accountIds:[1678]}],
+  const report = {end:tick(2),walletTotals:walletTotals([whole,part]),wallets:[whole,{...part,wallet:"https://B.example",accountIds:[1678]}],
     timing:{totalMs:253,queueMs:17},today:null};
-  expect(reconciliationSummary(report)).toContain("全期正差额 1 个，合计 +2.00 美元");
-  expect(reconciliationSummary(report)).toContain("其中 1 个部分时段为正");
+  expect(reconciliationSummary(report)).toContain("正差额 2.00 → 2.00 美元");
+  expect(reconciliationSummary(report)).toContain("部分可比另计 3.00");
   expect(reconciliationSummary(report)).toContain("其中排队 17 毫秒");
   const filtered = reconciliationTable(report,"unpriced",1,"  #1678  ");
   expect(filtered).toContain('data-wallet-index="1" aria-expanded="true"');
