@@ -271,7 +271,7 @@ const browserModules = new Set([
   "app", "navigation", "web-performance", "format", "display-values", "pager",
   "balance-format", "history-chart", "table-sort", "score-visuals", "sample-time",
   "scheduling", "upstream-scheduling-v2", "scheduling-summary", "upstream-quality-assets",
-  "quota-monitor", "quota-availability", "quota-grouping", "upstream-values",
+  "quota-monitor", "wallet-reconciliation", "quota-availability", "quota-grouping", "upstream-values",
   "upstreams", "ranking", "ranking-summary", "operations", "oauth-cost", "account-import",
   "bugteam-cost", "lottery", "login", "observability",
   "cards-operations", "cards-upstreams", "cards-oauth-cost", "cards-lottery", "cards-quota-monitor",
@@ -467,6 +467,11 @@ export function createHandler(
         const accountIds = selector ? normalizeAccountIds(selector.split(",")) : [];
         const usage = await upstreams.quotaMonitorUsage(accountIds, operations.getUpstreamBillingRates(accountIds));
         return json(!accountIds.length && url.searchParams.get("view") === "dashboard" ? quotaDashboard(usage) : usage);
+      }
+      if (request.method === "GET" && url.pathname === "/api/upstreams/wallet-reconciliation") {
+        const days = Number(url.searchParams.get("days") ?? 1);
+        if (![1, 3, 7].includes(days)) return json({ ok: false, error: "days must be 1, 3 or 7" }, 400);
+        return json(await operations.walletReconciliation(days, url.searchParams.get("details") === "true"));
       }
       if (request.method === "GET" && url.pathname === "/api/upstreams/wallet-flow") {
         const days = Number(url.searchParams.get("days") ?? 7);

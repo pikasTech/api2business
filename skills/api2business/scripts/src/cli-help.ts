@@ -84,6 +84,7 @@ function help(): Record<string, unknown> {
       "upstreams model-alias --id <account-id> --model <alias> --upstream-model <upstream-model> [--confirm] --over-api <absolute-http(s)-URL>",
       "upstreams usage-cache [--accounts <id-or-range,...>] --over-api <absolute-http(s)-URL>",
       "upstreams quota-summary --over-api <absolute-http(s)-URL>",
+      "upstreams quota-monitor reconcile [--days 1|3|7] [--include-records] --over-api <absolute-http(s)-URL> --json",
       "upstreams quota-monitor flow [--days 1..30] [--include-records]|snapshot|sample [--confirm]|measure [--mode source|snapshot --rounds N] --over-api <absolute-http(s)-URL>",
       "upstreams recharge-candidates [--json] --over-api <absolute-http(s)-URL>",
       "upstreams benchmark [--id <account-id> --model <id> --confirm] --over-api <absolute-http(s)-URL>",

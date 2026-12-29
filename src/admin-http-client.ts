@@ -259,6 +259,9 @@ export class AdminHttpClient {
   quotaMonitorUsage(accountIds: number[]): Promise<Record<string, unknown>> {
     return this.request(`/api/upstreams/quota-monitor-usage?accountIds=${accountIds.join(",")}`, {}, 60000);
   }
+  walletReconciliation(days: number, details: boolean): Promise<Record<string, unknown>> {
+    return this.request(`/api/upstreams/wallet-reconciliation?days=${days}&details=${details}`, {}, 60000);
+  }
   walletFlow(days: number, details: boolean): Promise<Record<string, unknown>> {
     return this.request(`/api/upstreams/wallet-flow?days=${days}&details=${details}`);
   }

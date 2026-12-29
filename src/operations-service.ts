@@ -45,6 +45,8 @@ import { collectDailyProfitFacts } from "./daily-profit-facts";
 import { buildDailyProfitReport } from "./daily-profit";
 import { BugTeamCostMonitor } from "./bugteam-cost-monitor";
 import { readAccountImportCosts } from "./account-import-cost-ledger";
+import { compareDailyUsage } from "./wallet-usage-comparison";
+import { reconcileWallets } from "./wallet-reconciliation";
 import { walletFlows } from "./wallet-flow";
 import { readUpstreamRechargeCosts } from "./upstream-recharge-ledger";
 import { runBoundedProcess } from "./bounded-process";
@@ -825,6 +827,26 @@ export class OperationsService {
       : [];
     await this.store.setUpstreamUsageCache(results, samples, monitorApiAmountUsdTotal);
     if (samples.length) this.quotaSource.invalidate();
+  }
+
+  async walletReconciliation(days: number, details: boolean) {
+    const end = new Date().toISOString();
+    const start = new Date(Date.parse(end) - days * 86400000).toISOString();
+    const excluded = this.config.operations.upstreamManagement.quotaMonitor?.excludedWalletKeys ?? [];
+    const rows = await this.store.walletReconciliationSamples(start, end);
+    let ledger = null;
+    try {
+      ledger = readUpstreamRechargeCosts(this.config.operations.upstreamRechargeLedgerPath)
+        .map(row => ({ at: row.occurredAt, wallet: configuredWalletKey(row.baseUrl, this.config.sub2api.newApiCredentials),
+          amountCny: row.amountCny }));
+    } catch {
+      // The independent CNY ledger is optional evidence, never a USD credit.
+    }
+    const wallets = await reconcileWallets(records(rows), excluded, ledger ?? [], this.reads, details);
+    const ids = [...new Set(wallets.flatMap(w => w.accountIds))];
+    const today = ids.length ? await this.store.getUpstreamUsageCache(ids)
+      .then(rows => compareDailyUsage(records(rows), this.reads, end)).catch(() => null) : [];
+    return { ok: true, start, end, ledgerAvailable: ledger !== null, wallets, today, mutation: false };
   }
 
   async walletFlow(days: number, details: boolean) {

@@ -911,6 +911,12 @@ export function operationHelp(args: string[]): Record<string, unknown> | null {
   };
   if (idleProbe >= 0) return idleProbeHelp(actionAfter(idleProbe + 1, idleProbeActions));
   const quotaMonitorSample = position("upstreams", "quota-monitor");
+  if (quotaMonitorSample >= 0 && args[quotaMonitorSample + 2] === "reconcile") return {
+    ok:true, command:"upstreams quota-monitor reconcile",
+    usage:`${entry} upstreams quota-monitor reconcile [--days 1|3|7] [--include-records] --over-api <absolute-http(s)-URL> --json`,
+    behavior:"只读钱包实扣下限与 Sub2API 应扣，默认近 24 小时，明细按观测区间列出有变动或请求的记录。",
+    verification:"核对实际覆盖时间、净增、缺失倍率和正差额。正差额不能证明密钥泄露。",
+  };
   if (quotaMonitorSample >= 0 && args[quotaMonitorSample + 2] === "flow") return {
     ok:true, command:"upstreams quota-monitor flow",
     usage:`${entry} upstreams quota-monitor flow [--days 1..30] [--include-records] --over-api <absolute-http(s)-URL> --json`,
