@@ -15,21 +15,33 @@ function groupValues(row: Row, plural: string, singular: string): unknown[] {
 // 分组归并只合并展示字段。分数必须来自 scoreRecentDatabaseRow，
 // 这里再算一次会让快照和实时排名各走一套权重。
 export function mergeAccountScores(rows: Row[]): Row[] {
-  const grouped = new Map<string, Row[]>();
+  const grouped = new Map<string, {
+    representative: Row;
+    ids: Set<unknown>;
+    names: Set<string>;
+    currentlyAvailable: boolean;
+  }>();
   for (const row of rows) {
     if (isOAuthAccount(row)) continue;
     const key = accountKey(row);
-    grouped.set(key, [...(grouped.get(key) ?? []), row]);
+    let account = grouped.get(key);
+    if (!account) {
+      account = { representative: row, ids: new Set(), names: new Set(), currentlyAvailable: true };
+      grouped.set(key, account);
+    }
+    for (const id of groupValues(row, "groupIds", "groupId")) {
+      if (id != null) account.ids.add(id);
+    }
+    for (const value of groupValues(row, "groupNames", "groupName")) {
+      const name = String(value).trim();
+      if (name) account.names.add(name);
+    }
+    account.currentlyAvailable &&= (row.currentAvailable ?? row.currentlyAvailable) === true;
   }
 
-  return [...grouped.values()].map((accountRows): Row => {
-    const representative = accountRows[0]!;
-    const groupIds = [...new Set(accountRows.flatMap((row) => groupValues(row, "groupIds", "groupId"))
-      .filter((value) => value !== null && value !== undefined))];
-    const groupNames = [...new Set(accountRows.flatMap((row) => groupValues(row, "groupNames", "groupName").map(String))
-      .map((value) => value.trim())
-      .filter(Boolean))];
-    const currentlyAvailable = accountRows.every((row) => (row.currentAvailable ?? row.currentlyAvailable) === true);
+  return [...grouped.values()].map(({ representative, ids, names, currentlyAvailable }): Row => {
+    const groupIds = [...ids];
+    const groupNames = [...names];
     return {
       ...representative,
       groupId: groupIds.length === 1 ? groupIds[0] : null,

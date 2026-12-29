@@ -672,6 +672,21 @@ export class OperationsStore {
     return { ...row, pathBreakdown: Array.from(pathBreakdown), httpFailures: Array.from(httpFailures), instances: Array.from(instances) };
   }
 
+  async getScoreStatus(key: string) {
+    // Do not serialize the account list for status polling.
+    const [row] = await this.readQuery(() => this.sql`
+      SELECT schema_version, refresh_started_at, last_error, to_jsonb(summary) AS payload
+      FROM api2business_snapshots
+      CROSS JOIN LATERAL jsonb_to_record(
+        CASE WHEN jsonb_typeof(payload) = 'object' THEN payload END
+      ) AS summary(
+        "cacheVersion" jsonb, status jsonb, "refreshedAt" jsonb, "nextRefreshAt" jsonb
+      )
+      WHERE snapshot_key=${key}
+    `);
+    return row ?? null;
+  }
+
   async getSnapshot(key: string) {
     const [row] = await this.readQuery(() => this.sql`
       SELECT snapshot_key, schema_version, payload, captured_at, refresh_started_at,
@@ -698,7 +713,7 @@ export class OperationsStore {
     await this.persistQuery(() => this.sql`
       INSERT INTO api2business_snapshots
         (snapshot_key, schema_version, payload, captured_at, refresh_started_at, last_error, updated_at)
-      VALUES (${key}, ${schemaVersion}, ${payload}::jsonb, ${capturedAt}, NULL, NULL, now())
+      VALUES (${key}, ${schemaVersion}, ${JSON.stringify(payload)}::text::jsonb, ${capturedAt}, NULL, NULL, now())
       ON CONFLICT (snapshot_key) DO UPDATE SET
         schema_version=EXCLUDED.schema_version,
         payload=EXCLUDED.payload,

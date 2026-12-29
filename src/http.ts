@@ -934,7 +934,7 @@ export function createHandler(
         return json({ ok: true, operationId: operation.operationId, result: await executeWorkerOperation(operation) });
       }
       if (request.method === "GET" && url.pathname === "/api/status") {
-        const scores = await dispatcher.dispatch({ kind: "scores.get" }) as Record<string, unknown>;
+        const scores = await dispatcher.dispatch({ kind: "scores.get", summary: true }) as Record<string, unknown>;
         return json({ ok: true, service: "api2business", scoreStatus: scores.status, refreshedAt: scores.refreshedAt, nextRefreshAt: scores.nextRefreshAt });
       }
       if (request.method === "GET" && url.pathname === "/api/scores") {
