@@ -813,7 +813,21 @@ export class ProbeIsolationService {
   }
 
   get(accountId: number, scope?: ProbeIsolationScope): ProbeIsolationBinding | null {
-    const record = this.readFile().records[String(accountId)];
+    return this.binding(this.readFile().records[String(accountId)], accountId, scope);
+  }
+
+  // Only project public bindings for one synchronous planning pass. Requests
+  // always resolve the current record again after repairs or scheduling jitter.
+  bindingLookup(accountIds: number[], scope?: ProbeIsolationScope) {
+    const bindings = new Map<number, ProbeIsolationBinding | null>();
+    if (accountIds.length) {
+      const { records } = this.readFile();
+      for (const id of accountIds) bindings.set(id, this.binding(records[String(id)], id, scope));
+    }
+    return (id: number) => bindings.get(id) ?? null;
+  }
+
+  private binding(record: ProbeKeyRecord | undefined, accountId: number, scope?: ProbeIsolationScope): ProbeIsolationBinding | null {
     if (!record || !readyRecord(record)) return null;
     if (scope && ((record.platform && record.platform !== scope.platform)
       || (!record.platform && scope.platform !== "openai"))) return null;
@@ -884,9 +898,9 @@ export class ProbeIsolationService {
   }
 
   async automaticToolProbe(accountId: number, model: string, mode: 'codex-custom' | 'codex-candy' | 'submit_sum', scope: ProbeIsolationScope, timeoutMs: number, fingerprintParallelism: 0 | 1 | 2 = 0, roundDeadline = Infinity): Promise<Record<string, unknown>> {
-    const binding = this.get(accountId, scope);
     const stored = this.readFile().records[String(accountId)];
-    if (!binding || !stored || binding.groupId !== stored.groupId) throw new Error('账号缺少就绪的单账号隔离绑定');
+    const binding = this.binding(stored, accountId, scope);
+    if (!binding || !stored) throw new Error('账号缺少就绪的单账号隔离绑定');
     const transport = probeTransport(scope.platform);
     const signal = AbortSignal.timeout(timeoutMs);
     const chat = transport === 'chat_completions';

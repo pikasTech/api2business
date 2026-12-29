@@ -626,9 +626,11 @@ export class IdleAccountProbeService {
       ? { platform: scope.platform, eligibleGroupIds: scope.eligibleGroupIds, bindingGroupIds: [] }
       : undefined;
     const plan = await this.plan(accountIds, "automatic", scopeName);
-    const candidates = (plan.candidates as IdleProbeCandidate[])
+    const planned = plan.candidates as IdleProbeCandidate[];
+    const lookup = this.isolation.bindingLookup(planned.map(item => item.accountId), isolationScope);
+    const candidates = planned
       .filter((candidate) => {
-        const binding = this.isolation!.get(candidate.accountId, isolationScope);
+        const binding = lookup(candidate.accountId);
         return binding === null || !candidate.groupIds.includes(binding.groupId);
       })
       .slice(0, accountIds.length > 0
@@ -738,8 +740,10 @@ export class IdleAccountProbeService {
         }
         const eligibleCandidates = plannedCandidates
           .filter((candidate) => candidate.status === "active" && candidate.schedulable === true);
+        const plannedIds = plannedCandidates.map(item => item.accountId);
+        let lookup = this.isolation.bindingLookup(plannedIds, isolationScope);
         for (const candidate of eligibleCandidates) {
-          const binding = this.isolation!.get(candidate.accountId, isolationScope);
+          const binding = lookup(candidate.accountId);
           if (binding !== null && candidate.groupIds.includes(binding.groupId)) continue;
           if (repairBudget <= 0) {
             const error = "probe isolation repair budget exhausted";
@@ -757,17 +761,19 @@ export class IdleAccountProbeService {
             repairFailures.push({ accountId: candidate.accountId, error: boundedErrorMessage(error) });
             unreadyAccountIds.add(candidate.accountId);
           }
+          // Even a failed repair can have persisted intermediate state.
+          lookup = this.isolation.bindingLookup(plannedIds, isolationScope);
         }
         const candidates = eligibleCandidates.filter((candidate) => {
           if (repairedAccountIds.has(candidate.accountId)) return true;
-          const binding = this.isolation!.get(candidate.accountId, isolationScope);
+          const binding = lookup(candidate.accountId);
           return binding !== null && candidate.groupIds.includes(binding.groupId);
         });
         planned += plannedCandidates.length;
         ready += candidates.length;
         for (const candidate of plannedCandidates) {
           if (repairedAccountIds.has(candidate.accountId)) continue;
-          const binding = this.isolation!.get(candidate.accountId, isolationScope);
+          const binding = lookup(candidate.accountId);
           if (binding === null || !candidate.groupIds.includes(binding.groupId)) {
             unreadyAccountIds.add(candidate.accountId);
           }

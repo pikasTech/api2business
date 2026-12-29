@@ -782,3 +782,15 @@ test("uncommitted credit preserves the verified shortfall and a later check can 
   expect(await service.ensureMonitorBalance()).toMatchObject({balanceUsd:100, replenished:true});
   expect(state.balanceAdds).toHaveLength(1);
 });
+
+test("planning exposes only requested bindings, refreshed after repair and scoped by platform", async () => {
+  const { service } = fixture();
+  const before = service.bindingLookup([42]);
+  await service.ensure(42);
+  expect(before(42)).toBeNull();
+  const lookup = service.bindingLookup([42, 43]);
+  expect(lookup(42)).toEqual({accountId:42, groupId:51, keyCreated:false});
+  expect(lookup(43)).toBeNull();
+  expect(service.bindingLookup([43])(42)).toBeNull();
+  expect(service.bindingLookup([42], {platform:"anthropic", eligibleGroupIds:[], bindingGroupIds:[]})(42)).toBeNull();
+});

@@ -117,7 +117,7 @@ test("idle probe selects only normal schedulable API-key accounts", async () => 
 test("explicit model mappings skip accounts with no probe-model intersection", async () => {
   const probeCalls: number[] = [];
   const isolation = {
-    get: () => { throw new Error("model mismatch must skip before binding lookup"); },
+    bindingLookup: () => () => { throw new Error("model mismatch must skip before binding lookup"); },
     ensure: async () => { throw new Error("model mismatch must not repair bindings"); },
     ensureMonitorBalance: async () => { throw new Error("model mismatch must not check probe balance"); },
     probe: async (accountId: number) => { probeCalls.push(accountId); return { qualityOk: true, ordinaryLogRecorded: true }; },
@@ -200,7 +200,7 @@ test("idle probe prefers the newest Gemini alias present in the account mapping"
 test("idle probe reconciliation repairs a persisted private group removed by a bulk account update", async () => {
   const ensured: number[] = [];
   const isolation = {
-    get: () => ({ accountId: 369, groupId: 51, keyCreated: false }),
+    bindingLookup: () => () => ({ accountId: 369, groupId: 51, keyCreated: false }),
     ensure: async (accountId: number) => {
       ensured.push(accountId);
       return { accountId, groupId: 51, keyCreated: false };
@@ -217,7 +217,7 @@ test("idle probe reconciliation repairs a persisted private group removed by a b
 
 test("idle probe reconciliation skips a persisted binding still present in the database", async () => {
   const isolation = {
-    get: () => ({ accountId: 369, groupId: 51, keyCreated: false }),
+    bindingLookup: () => () => ({ accountId: 369, groupId: 51, keyCreated: false }),
     ensure: async () => { throw new Error("must not reconcile an intact binding"); },
   };
   const service = new IdleAccountProbeService(config, reads([{
@@ -231,7 +231,7 @@ test("idle probe reconciliation skips a persisted binding still present in the d
 test("explicit manual reconciliation is not truncated by the automatic provision limit", async () => {
   const ensured: number[] = [];
   const isolation = {
-    get: () => null,
+    bindingLookup: () => () => null,
     ensure: async (accountId: number) => {
       ensured.push(accountId);
       return { accountId, groupId: accountId + 100, keyCreated: true };
@@ -255,7 +255,7 @@ test("explicit manual reconciliation is not truncated by the automatic provision
 test("explicit manual reconciliation includes an error OpenAI API-key account", async () => {
   const ensured: number[] = [];
   const isolation = {
-    get: () => null,
+    bindingLookup: () => () => null,
     ensure: async (accountId: number) => {
       ensured.push(accountId);
       return { accountId, groupId: 146, keyCreated: true };
@@ -342,7 +342,7 @@ test("idle probe request jitter includes both configured boundaries", () => {
 
 test("idle probe keeps a missing http status as null in model attempts", async () => {
   const isolation = {
-    get: () => ({ accountId: 369, groupId: 51, keyCreated: false }),
+    bindingLookup: () => () => ({ accountId: 369, groupId: 51, keyCreated: false }),
     probe: async () => ({
       classification: "error", answerClassification: "not_assessed", errorMarker: "request-timeout",
       httpStatus: null, ordinaryLogRecorded: false, qualityOk: false,
@@ -367,7 +367,7 @@ test("idle probe skips a concurrent round and uses the full per-account timeout"
   const gate = new Promise<void>((resolve) => { release = resolve; });
   const started = new Promise<void>((resolve) => { markStarted = resolve; });
   const isolation = {
-    get: () => ({ accountId: 369, groupId: 51, keyCreated: false }),
+    bindingLookup: () => () => ({ accountId: 369, groupId: 51, keyCreated: false }),
     probe: async (_accountId: number, _model: string, timeoutMs: number) => {
       calls += 1;
       observedTimeoutMs = timeoutMs;
@@ -408,7 +408,7 @@ test("idle probe keeps concurrent rounds independent across scheduling scopes", 
   let release = () => {};
   const gate = new Promise<void>((resolve) => { release = resolve; });
   const isolation = {
-    get: (accountId: number) => ({ accountId, groupId: 51, keyCreated: false }),
+    bindingLookup: () => (accountId: number) => ({ accountId, groupId: 51, keyCreated: false }),
     probe: async () => {
       calls += 1;
       if (calls === 1) await gate;
@@ -453,7 +453,7 @@ test("idle probe falls back to the next mapped model only for model-scoped failu
   } as unknown as AppConfig;
   const attempts: string[] = [];
   const isolation = {
-    get: () => ({ accountId: 369, groupId: 51, keyCreated: false }),
+    bindingLookup: () => () => ({ accountId: 369, groupId: 51, keyCreated: false }),
     probe: async (_accountId: number, model: string) => {
       attempts.push(model);
       return model === "gpt-6.1-sol"
@@ -495,7 +495,7 @@ test("idle probe does not burn alternate models on rate limits or upstream failu
   } as unknown as AppConfig;
   const attempts: string[] = [];
   const isolation = {
-    get: () => ({ accountId: 369, groupId: 51, keyCreated: false }),
+    bindingLookup: () => () => ({ accountId: 369, groupId: 51, keyCreated: false }),
     probe: async (_accountId: number, model: string) => {
       attempts.push(model);
       return { classification: "rate-limited", answerClassification: "not_assessed", httpStatus: 429,
@@ -535,7 +535,7 @@ test("UltraFast selects gpt-6.2-sol when an account does not map gpt-6.3-astra",
   const ultraConfig = loadConfig("config/api2business.example.yaml");
   const attempts: string[] = [];
   const isolation = {
-    get: () => ({ accountId: 1660, groupId: 737, keyCreated: false }),
+    bindingLookup: () => () => ({ accountId: 1660, groupId: 737, keyCreated: false }),
     probe: async (_accountId: number, model: string) => {
       attempts.push(model);
       return { classification: "alive", ordinaryLogRecorded: true, qualityOk: true, httpStatus: 200 };
@@ -563,7 +563,7 @@ test("UltraFast falls back from gpt-6.3-astra to gpt-6.2-sol on a model-scoped 4
   const ultraConfig = loadConfig("config/api2business.example.yaml");
   const attempts: string[] = [];
   const isolation = {
-    get: () => ({ accountId: 1661, groupId: 738, keyCreated: false }),
+    bindingLookup: () => () => ({ accountId: 1661, groupId: 738, keyCreated: false }),
     probe: async (_accountId: number, model: string) => {
       attempts.push(model);
       return model === "gpt-6.3-astra"
@@ -596,7 +596,7 @@ test("idle probe reconciles the monitor wallet before a round", async () => {
       balanceChecks += 1;
       return { userId: 61, balanceUsd: 100, targetBalanceUsd: 100, replenished: balanceChecks === 1, observedAt: new Date().toISOString() };
     },
-    get: () => ({ accountId: 369, groupId: 51, keyCreated: false }),
+    bindingLookup: () => () => ({ accountId: 369, groupId: 51, keyCreated: false }),
     probe: async () => ({ classification: "alive", ordinaryLogRecorded: true, qualityOk: true }),
   };
   const service = new IdleAccountProbeService(config, reads([{
@@ -613,7 +613,7 @@ test("idle probe reconciles the monitor wallet before a round", async () => {
 
 test("idle probe does not claim an ordinary log when the gateway never responds", async () => {
   const isolation = {
-    get: () => ({ accountId: 369, groupId: 51, keyCreated: false }),
+    bindingLookup: () => () => ({ accountId: 369, groupId: 51, keyCreated: false }),
     probe: async () => ({ classification: "error", ordinaryLogRecorded: false, errorMarker: "request-timeout" }),
   };
   const runtime = { recoverAccounts: async () => {} };
@@ -635,7 +635,7 @@ test("idle probe repairs a removed private group binding before probing", async 
   let probes = 0;
   let ensures = 0;
   const isolation = {
-    get: () => ({ accountId: 369, groupId: 51, keyCreated: false }),
+    bindingLookup: () => () => ({ accountId: 369, groupId: 51, keyCreated: false }),
     ensure: async (accountId: number) => {
       ensures += 1;
       return { accountId, groupId: 51, keyCreated: false };
@@ -666,7 +666,7 @@ test("idle probe repairs a removed private group binding before probing", async 
 
 test("idle probe exposes a binding repair failure instead of only marking it unready", async () => {
   const isolation = {
-    get: () => ({ accountId: 369, groupId: 51, keyCreated: false }),
+    bindingLookup: () => () => ({ accountId: 369, groupId: 51, keyCreated: false }),
     ensure: async () => { throw new Error("探活隔离账号绑定阶段失败：write timeout sk-secret-value"); },
     probe: async () => ({ classification: "alive", ordinaryLogRecorded: true, qualityOk: true }),
   };
@@ -688,7 +688,7 @@ test("idle probe exposes a binding repair failure instead of only marking it unr
 test("idle probe reports exhausted binding repair budget for every remaining account", async () => {
   const ensured: number[] = [];
   const isolation = {
-    get: () => ({ accountId: 369, groupId: 51, keyCreated: false }),
+    bindingLookup: () => () => ({ accountId: 369, groupId: 51, keyCreated: false }),
     ensure: async (accountId: number) => {
       ensured.push(accountId);
       return { accountId, groupId: 51, keyCreated: false };
@@ -714,7 +714,7 @@ test("idle probe skips blocked accounts even when an explicit plan is stale", as
   let probes = 0;
   const runtime = {};
   const isolation = {
-    get: () => ({ accountId: 369, groupId: 51, keyCreated: false }),
+    bindingLookup: () => () => ({ accountId: 369, groupId: 51, keyCreated: false }),
     probe: async () => { probes += 1; return { classification: "alive", ordinaryLogRecorded: true, qualityOk: true }; },
   };
   const service = new IdleAccountProbeService(config, reads([{
@@ -743,7 +743,7 @@ test("idle probe sends every ready planned request concurrently", async () => {
   }));
   const runtime = { recoverAccounts: async () => {} };
   const isolation = {
-    get: (accountId: number) => ({ accountId, groupId: accountId + 100, keyCreated: false }),
+    bindingLookup: () => (accountId: number) => ({ accountId, groupId: accountId + 100, keyCreated: false }),
     probe: async () => {
       active += 1;
       peak = Math.max(peak, active);
@@ -795,7 +795,7 @@ test("scope idleProbeCacheMode overrides cache heuristics for plan and run", asy
   }];
   const modes: string[] = [];
   const isolation = {
-    get: (accountId: number) => ({ accountId, groupId: 101, keyCreated: false }),
+    bindingLookup: () => (accountId: number) => ({ accountId, groupId: 101, keyCreated: false }),
     probe: async (_accountId: number, _model: string, _timeout: number, _reasoning: string, mode: string) => {
       modes.push(mode);
       return { classification: "alive", ordinaryLogRecorded: true, qualityOk: true, cacheMode: mode };
@@ -812,7 +812,7 @@ test('scoped single-tool failure does not invoke math or retry another model', a
   const codex = {platform:'openai',enabled:true,eligibleGroupIds:[51],features:{idleProbe:true},idleProbeModels:['test1','test2'],idleProbeMode:'codex-custom'};
   const testConfig = {...config, operations:{upstreamSchedulingV2:{enabled:true,scopes:{codex}}}} as unknown as AppConfig;
   const attempts: string[] = [];
-  const isolation = {get:()=>({accountId:307,groupId:51}), automaticToolProbe:async (_accountId:number, model:string, mode:string)=>{
+  const isolation = {bindingLookup: () => ()=>({accountId:307,groupId:51}), automaticToolProbe:async (_accountId:number, model:string, mode:string)=>{
     attempts.push(`${mode}/${model}`); return {qualityOk:false,ordinaryLogRecorded:true,httpStatus:200,answerClassification:'call_type_mismatch'};
   }};
   const service = new IdleAccountProbeService(testConfig,reads([{account_id:307,account_name:'test',platform:'openai',account_status:'active',schedulable:true,group_ids:[51],model_mapping_keys:['test1','test2']}]),{} as never,isolation as never);
@@ -844,7 +844,7 @@ test("OpenCode Free probes only the scope model using the full prefix", async ()
   const attempts: Array<{ model: string; mode: string }> = [];
   const queryParameters: unknown[][] = [];
   const isolation = {
-    get: (accountId: number) => ({ accountId, groupId: 697, keyCreated: false }),
+    bindingLookup: () => (accountId: number) => ({ accountId, groupId: 697, keyCreated: false }),
     probe: async (_accountId: number, model: string, _timeout: number, _reasoning: string, mode: string) => {
       attempts.push({ model, mode });
       return { classification: "alive", ordinaryLogRecorded: true, qualityOk: true, cacheMode: mode };
@@ -908,7 +908,7 @@ test("compact cache mode is applied only to the planned candidate and stays visi
   ];
   const modes: Array<{ accountId: number; mode: string | undefined }> = [];
   const isolation = {
-    get: (accountId: number) => ({ accountId, groupId: accountId + 100, keyCreated: false }),
+    bindingLookup: () => (accountId: number) => ({ accountId, groupId: accountId + 100, keyCreated: false }),
     probe: async (accountId: number, _model: string, _timeout: number, _reasoning: string, mode: string) => {
       modes.push({ accountId, mode });
       return { classification: "alive", ordinaryLogRecorded: true, qualityOk: true, cacheMode: mode };
@@ -967,7 +967,7 @@ test("automatic fingerprint sampling respects the ready batch and never applies 
     idleProbeModels:["target"],idleProbeMode:"codex-candy",fingerprintBatchSize:1,fingerprintThresholdPercent:95};
   const testConfig = {...config,operations:{upstreamSchedulingV2:{enabled:true,scopes:{codex}}}} as unknown as AppConfig;
   const sampled: number[] = [];
-  const isolation = {get:()=>({groupId:51}),automaticToolProbe:async (id:number,...args:unknown[])=>{
+  const isolation = {bindingLookup: () => ()=>({groupId:51}),automaticToolProbe:async (id:number,...args:unknown[])=>{
     if (args.at(-2) === 2 && Number(args.at(-1)) > Date.now()) sampled.push(id);
     return {qualityOk:false,ordinaryLogRecorded:true,httpStatus:200,answerClassification:"wrong_answer"};
   }};
@@ -990,7 +990,7 @@ test.each([0, -0.5, 1, null])("only a verified exhausted probe wallet skips the 
       throw new ProbeRefillShortfall({userId:61, beforeUsd:balance, balanceUsd:balance,
         targetBalanceUsd:100, replenished:false, observedAt:new Date().toISOString()});
     },
-    get: () => ({accountId:369,groupId:51}),
+    bindingLookup: () => () => ({accountId:369,groupId:51}),
     probe: async () => { calls++; return {classification:"alive", ordinaryLogRecorded:true, qualityOk:true}; },
   };
   const service = new IdleAccountProbeService(config, reads([{
