@@ -879,7 +879,7 @@ export function operationHelp(args: string[]): Record<string, unknown> | null {
   if (position("config","add-scope") >= 0) return {ok:true, command:"config add-scope", usage:"config add-scope --scope <name> --file <YAML> [--confirm]", behavior:"从 YAML 预览新增指定作用域，确认后仅写本地 owning YAML。已存在的不同策略不覆盖。"};
   if (position("config","wallet-reviews") >= 0) return {ok:true,command:"config wallet-reviews",
     usage:"config wallet-reviews --file <reviews.json> [--confirm] [--json]",
-    behavior:"预览完整的钱包计价与单次用量核查清单。--confirm 只替换本地 YAML 的 quotaMonitor.walletReviews，不改账本。",
+    behavior:"预览完整的钱包计价、单次用量和历史差异核查清单。--confirm 只替换本地 YAML 的 quotaMonitor.walletReviews，不改账本。",
     verification:"重载后用 upstreams quota-monitor reconcile 核对原差额、调整项和剩余差额。"};
   if (position("config","economics") >= 0) return {ok:true, command:"config economics",
     usage:"config economics --file <json> [--confirm] [--json]",

@@ -271,9 +271,22 @@ bun skills/api2business/scripts/api2business-cli.ts upstreams quota-monitor reco
 `dailyTotals` 对相同上游统计只计一次，历史倍率完整时采用分段结果。
 
 通过 `config wallet-reviews --file <清单.json> --json` 预览完整清单，
-确认账号和单次区间数量后加 `--confirm` 替换。重载后复查原差额和剩余差额。
-数组每项包括 `wallet`、`accountId`、UTC 毫秒时间 `since`、`models`、`price` 和 `extras`。
+确认账号和全部区间数量后加 `--confirm` 替换。重载后复查原差额和剩余差额。
+数组每项包括 `wallet`、`accountId` 和 `extras`。有计价规则时加 UTC 毫秒时间 `since`、`models` 和 `price`。
 按每百万 Token 设置 `input/output/cacheRead`，
 或设置长输入阈值及倍率 `above/inputMultiplier/outputMultiplier`。
+需要限定已核查范围时，规则的 `until` 为不含的截止时间，
+长输入价格的 `through` 为包含的总输入上限。
+客户零扣费但已核实上游成本时，用 `price: {"unbilled":true}`，同时指定起止时间。
+核对该段内的本地标准成本和上游差额，避免再把相同金额登记为额外用量。
 `extras` 每项含采样段 `from/at`、本地请求数 `requests`、该段实扣 `debit`、
 多出用量 `input/output/cache` 与对应美元额度 `amountUsd`。无单次证据用空数组。
+
+仅有历史差异时可单独提供非空 `history`，无需设置计价规则。
+每项包括采样段 `from/at`、账号创建时刻 `accountCreatedAt`、本地请求数 `requests`、
+实扣 `debit`、历史调整前应扣 `expected`，以及上游减本地的有符号差值
+`requestDifference/tokenDifference/amountUsd`。时间均为 UTC 毫秒时间。
+当日用量还须提供 `inputDifference/outputDifference`，
+仅在请求、输入、输出和总量差异均吻合时调整当日应扣。
+同一钱包的核查区间不得重叠。核对 `review.historyAdjustment` 与 `review.history`，
+保留原始分段。接入前用量需另核授权，反向差额需另核客户计费。
