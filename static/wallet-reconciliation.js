@@ -11,7 +11,7 @@ const label = w => escapeHtml(w.wallet.replace(/^https?:\/\//, ''))
 const range = (first,last) => first && last ? time(first) + ' 至 ' + time(last) : '—'
 const accounts = ids => ids.map(id => '#' + id).join('、') || '—'
 
-function dailyAccount(k, index) {
+function counters(k, name) {
   const values = [
     ['请求', k.requests, k.upstreamRequests, k.requestDifference, count],
     ['输入', k.inputTokens, k.upstreamInputTokens, k.inputDifference, count],
@@ -20,14 +20,40 @@ function dailyAccount(k, index) {
     ['基础费用', k.basis, k.upstreamBasis, k.basisDifference, amount],
     ['扣费', k.expected, k.upstreamCost, k.costDifference, amount],
   ]
-  return `<details class="reconcile-key" ${index === 0 ? 'open' : ''}>
-    <summary>#${k.accountId} · 请求 ${signed(k.requestDifference, count)} · Token ${signed(k.tokenDifference, count)} · 扣费 ${signed(k.costDifference, amount)}</summary>
-    <p>截至 ${time(k.at)} · 当前倍率 ${amount(k.rate)}${k.reportedToday ? '' : ' · 旧缓存未标明统计来源'}</p>
-    <table class="reconcile-counts" aria-label="账号 ${k.accountId} 的今日用量与费用">
+  return `<table class="reconcile-counts" aria-label="${name} 的今日用量与费用">
       <thead><tr><th>项目</th><th>本地</th><th>上游</th><th>上游减本地</th></tr></thead>
       <tbody>${values.map(([name,local,upstream,diff,format]) =>
         `<tr><th scope="row">${name}</th><td>${format(local)}</td><td>${format(upstream)}</td><td>${signed(diff, format)}</td></tr>`).join('')}</tbody>
-    </table>
+    </table>`
+}
+
+function repeatedUsage(k) {
+  const name = '同钱包相同统计 · ' + accounts(k.accountIds)
+  return `<div class="reconcile-joint">
+    <strong>${name}</strong>
+    <p>这些账号收到相同的上游数据。下表用本地合计对照一份上游统计，请勿累加单账号差额。</p>
+    <p>各账号采样时间 ${range(k.firstAt,k.lastAt)}</p>
+    ${counters(k, name)}
+  </div>`
+}
+
+function historicRates(history) {
+  if (!history) return ''
+  const bands = history.bands.map(b => `倍率 ${amount(b.rate)} · ${count(b.requests)} 次 · 应扣 ${amount(b.expected)}`)
+  return `<div class="reconcile-history"><strong>按历史倍率复核</strong>
+    <p>${bands.join('，')}</p>
+    <p>${history.expected == null
+      ? `覆盖 ${count(history.coveredRequests)}/${count(history.requests)} 次。完整区间的请求数或基础费用与当日记录不一致，暂不算全日差额。`
+      : `按分段倍率应扣 ${amount(history.expected)} 美元，上游减应扣 ${signed(history.costDifference, amount)} 美元。`}</p>
+  </div>`
+}
+
+function dailyAccount(k, open, repeated, history) {
+  return `<details class="reconcile-key" ${open ? 'open' : ''}>
+    <summary>#${k.accountId}${repeated ? '（相同统计）' : ''} · 请求 ${signed(k.requestDifference, count)} · Token ${signed(k.tokenDifference, count)} · ${history ? '当前倍率扣费差' : '扣费'} ${signed(k.costDifference, amount)}${history ? ' · 历史倍率差 ' + signed(history.costDifference, amount) : ''}</summary>
+    <p>截至 ${time(k.at)} · 当前倍率 ${amount(k.rate)}${k.reportedToday ? '' : ' · 旧缓存未标明统计来源'}</p>
+    ${historicRates(history)}
+    ${counters(k, '账号 ' + k.accountId)}
     <p>本地总量含缓存读写 ${count(k.cacheTokens)} Token。</p>
     ${k.basisImpact != null && k.rateResidual != null
       ? `<p>按当前倍率折算，基础费用差对应 ${signed(k.basisImpact, amount)} 美元。上游实扣与折算值相差 ${signed(k.rateResidual, amount)} 美元。</p>` : ''}
@@ -36,6 +62,10 @@ function dailyAccount(k, index) {
 
 function evidence(w, report) {
   const keys = report.today?.filter(k => w.accountIds.includes(k.accountId)) ?? []
+  const groups = report.repeatedToday?.filter(g => g.wallet === w.wallet) ?? []
+  const repeatedIds = new Set(groups.flatMap(g => g.accountIds))
+  const history = new Map(report.rateHistory?.map(h => [h.accountId,h]))
+  const firstHistory = keys.findIndex(k => history.has(k.accountId))
   const listed = w.ledgerEntries.map(e => time(e.at) + ' ¥' + amount(e.amountCny))
   const priced = w.partial
   const gap = w.unpriced
@@ -59,12 +89,19 @@ function evidence(w, report) {
     <section>
       <strong>今日账号对照 · 上游减本地</strong>
       <p>本地从北京时间零点算至账号采样时刻。上游时区可能不同。缺失项显示为 —。</p>
-      ${keys.map(dailyAccount).join('') || `<p>${unavailable}</p>`}
+      ${groups.map(repeatedUsage).join('')}
+      ${keys.map((k,i) => dailyAccount(k, !groups.length && i === Math.max(0, firstHistory), repeatedIds.has(k.accountId), history.get(k.accountId))).join('') || `<p>${unavailable}</p>`}
     </section>
   </div>`
 }
 
 const titles = ['钱包', '差额', '实扣下限', '应扣', '充值额 · 次数', '无用量时下降', '有效采样', '覆盖时间（北京）']
+function matchesEvidence(w, report, filter) {
+  if (filter === 'repeated') return report.repeatedToday?.some(g => g.wallet === w.wallet)
+  if (filter === 'history') return report.rateHistory?.some(h => w.accountIds.includes(h.accountId))
+  return true
+}
+
 export function reconciliationTable(report, filter, expanded, search = '') {
   const query = search.trim().toLowerCase()
   const account = query.replace(/^#/, '')
@@ -72,6 +109,7 @@ export function reconciliationTable(report, filter, expanded, search = '') {
     const priced = w.partial ?? w
     if (filter === 'positive' && !(priced.difference > 0)) return []
     if (filter === 'missing' && !w.issues.length) return []
+    if (!matchesEvidence(w,report,filter)) return []
     if (filter === 'idle' && !(w.idleDebit > 0)) return []
     if (filter === 'unpriced' && !w.unpriced) return []
     if (query && !w.wallet.toLowerCase().includes(query) && !w.accountIds.some(id => String(id) === account)) return []
@@ -107,6 +145,7 @@ export function bindReconciliation(requestJson) {
   const state = root.querySelector('#reconcile-state')
   const results = root.querySelector('#reconcile-results')
   const refresh = root.querySelector('#reconcile-refresh')
+  const shortcuts = root.querySelectorAll('[data-reconcile-filter]')
   const periods = root.querySelector('#reconcile-days')
   const filter = root.querySelector('#reconcile-filter')
   const search = root.querySelector('#reconcile-search')
@@ -117,6 +156,7 @@ export function bindReconciliation(requestJson) {
   async function load() {
     const request = current = Symbol()
     refresh.disabled = true
+    for (const button of shortcuts) button.hidden = true
     expanded = report = null
     results.replaceChildren()
     state.textContent = '正在对齐实测余额与用量…'
@@ -124,6 +164,12 @@ export function bindReconciliation(requestJson) {
       const data = await requestJson('/api/upstreams/wallet-reconciliation?days=' + days, { refresh: true }, 60000)
       if (request !== current) return
       report = data
+      for (const button of shortcuts) {
+        const joint = button.dataset.reconcileFilter === 'repeated'
+        const n = (joint ? report.repeatedToday : report.rateHistory)?.length
+        button.hidden = !n
+        button.textContent = joint ? `查看 ${n} 组相同统计` : `查看 ${n} 个历史倍率账号`
+      }
       state.textContent = reconciliationSummary(report)
       render()
     } catch (error) {
@@ -140,6 +186,12 @@ export function bindReconciliation(requestJson) {
     render()
     results.firstElementChild.scrollTop = top
     results.querySelector('[data-wallet-index="' + index + '"]')?.focus({ preventScroll: true })
+  })
+  for (const button of shortcuts) button.addEventListener('click', () => {
+    filter.value = button.dataset.reconcileFilter
+    search.value = ''
+    expanded = report.wallets.findIndex(w => matchesEvidence(w,report,filter.value))
+    render()
   })
   filter.addEventListener('change', () => { expanded = null; render() })
   search.addEventListener('input', () => { expanded = null; render() })

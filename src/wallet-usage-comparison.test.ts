@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { SQL } from "bun";
-import { compareDailyUsage } from "./wallet-usage-comparison";
+import { compareDailyUsage, compareRepeatedUsage } from "./wallet-usage-comparison";
 import type { Sub2ApiReadClient, Sub2ApiReadRequest } from "./sub2api-read-executor";
 
 const end = "2026-12-29T16:07:00.000Z";
@@ -70,4 +70,36 @@ test("current-rate basis and the provider residual explain the cost gap without 
   expect(k).toMatchObject({tokenDifference:0, costDifference:0.25, basisImpact:-1.5, rateResidual:1.75});
   const [noRate] = await compareDailyUsage([{...row,result:{...changed,billingMultiplier:null}}],reads,end);
   expect(noRate).toMatchObject({basisDifference:-3,costDifference:null,basisImpact:null,rateResidual:null});
+});
+
+async function repeatedFixture() {
+  const reads = {query: async () => ({rows:[
+    {id:7,requests:1,inputs:100,outputs:8,cached:40,basis:7,invalid:false},
+    {id:8,requests:1,inputs:10,outputs:12,cached:20,basis:4,invalid:false},
+  ]})} as unknown as Sub2ApiReadClient;
+  return compareDailyUsage([row,{account_id:8,result:{...result,queriedAt:end}}],reads,end);
+}
+
+test("repeated upstream reports compare once with the sum of local accounts and retain each cutoff", async () => {
+  const today = await repeatedFixture();
+  const wallets = [{wallet:"one",accountIds:[8,7]}];
+  const [joint] = compareRepeatedUsage(wallets,today);
+  expect(joint).toMatchObject({wallet:"one",accountIds:[7,8],firstAt:at,lastAt:end,requests:2,tokens:190,
+    inputTokens:110,outputTokens:20,expected:5.5,requestDifference:0,inputDifference:0,outputDifference:0,
+    tokenDifference:0,costDifference:0,basisDifference:0});
+  expect(today.map(k => k.requestDifference)).toEqual([1,1]);
+  const [partial] = compareRepeatedUsage(wallets,[today[0],{...today[1],requests:2,expected:null}]);
+  expect(partial).toMatchObject({requestDifference:-1,expected:null,costDifference:null});
+});
+
+test("matching totals alone, different wallets, ambiguous ownership, legacy or empty reports are not grouped", async () => {
+  const today = await repeatedFixture();
+  const wallets = [{wallet:"one",accountIds:[7,8]}];
+  expect(compareRepeatedUsage([{wallet:"one",accountIds:[7]},{wallet:"two",accountIds:[8]}],today)).toEqual([]);
+  expect(compareRepeatedUsage([...wallets,{wallet:"two",accountIds:[7]}],today)).toEqual([]);
+  for (const patch of [{reportedToday:false},{upstreamCost:null},{upstreamBasis:10},{upstreamInputTokens:109},
+    {upstreamOutputTokens:19},{upstreamTokens:180},{upstreamRequests:3},{start:"2026-12-29T00:00:00+08:00"}]) {
+    expect(compareRepeatedUsage(wallets,[today[0],{...today[1],...patch}])).toEqual([]);
+  }
+  expect(compareRepeatedUsage(wallets,today.map(k => ({...k,upstreamTokens:0,upstreamRequests:0})))).toEqual([]);
 });

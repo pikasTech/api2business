@@ -46,8 +46,9 @@ import { collectDailyProfitFacts } from "./daily-profit-facts";
 import { buildDailyProfitReport } from "./daily-profit";
 import { BugTeamCostMonitor } from "./bugteam-cost-monitor";
 import { readAccountImportCosts } from "./account-import-cost-ledger";
-import { compareDailyUsage } from "./wallet-usage-comparison";
-import { reconcileWallets } from "./wallet-reconciliation";
+import { compareDailyUsage, compareRepeatedUsage } from "./wallet-usage-comparison";
+import { readWalletUsage, summarizeWallets } from "./wallet-reconciliation";
+import { compareRateHistory } from "./wallet-rate-history";
 import { walletFlows } from "./wallet-flow";
 import { readUpstreamRechargeCosts } from "./upstream-recharge-ledger";
 import { runBoundedProcess } from "./bounded-process";
@@ -868,18 +869,21 @@ export class OperationsService {
     } catch {
       // The independent CNY ledger is optional evidence, never a USD credit.
     }
-    const wallets = await reconcileWallets(records(rows), excluded, ledger ?? [], reads, details);
+    const usage = await readWalletUsage(records(rows), excluded, reads);
+    const wallets = summarizeWallets(usage, ledger ?? [], details);
     const reconciled = performance.now();
     const ids = [...new Set(wallets.flatMap(w => w.accountIds))];
     const today = ids.length ? await this.store.getUpstreamUsageCache(ids)
       .then(rows => compareDailyUsage(records(rows), reads, end)).catch(() => null) : [];
+    const rateHistory = today === null ? null : compareRateHistory(usage, today);
+    const repeatedToday = today === null ? null : compareRepeatedUsage(wallets, today);
     const finished = performance.now();
     const timing = {
       samplesMs: Math.round(sampled - started), reconcileMs: Math.round(reconciled - sampled),
       todayMs: Math.round(finished - reconciled), totalMs: Math.round(finished - started),
       queueMs: Math.round(queueMs), queryMs: Math.round(queryMs),
     };
-    return { ok: true, start, end, ledgerAvailable: ledger !== null, wallets, today, timing, mutation: false };
+    return { ok: true, start, end, ledgerAvailable: ledger !== null, wallets, today, repeatedToday, rateHistory, timing, mutation: false };
   }
 
   async walletFlow(days: number, details: boolean) {

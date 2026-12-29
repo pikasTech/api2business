@@ -1,10 +1,16 @@
 import { expect, test } from "bun:test";
 import { SQL } from "bun";
-import { reconcileWallets } from "./wallet-reconciliation";
+import { readWalletUsage, summarizeWallets } from "./wallet-reconciliation";
+import { compareRateHistory } from "./wallet-rate-history";
 import { compareDailyUsage } from "./wallet-usage-comparison";
 import type { Sub2ApiReadClient, Sub2ApiReadRequest } from "./sub2api-read-executor";
 // @ts-expect-error Browser renderer shares the report contract.
 import { reconciliationTable, reconciliationSummary } from "../static/wallet-reconciliation.js";
+
+async function reconcileWallets(rows: Record<string, unknown>[], excluded: string[],
+  ledger: Parameters<typeof summarizeWallets>[1], reads: Sub2ApiReadClient, details: boolean) {
+  return summarizeWallets(await readWalletUsage(rows, excluded, reads), ledger, details);
+}
 
 const wallet = "https://a.example";
 const tick = (i: number) => new Date(Date.UTC(2026, 11, 28, 16, i * 10, 0, 123)).toISOString();
@@ -215,4 +221,53 @@ test("weekly detail exports preserve sub-cent charges and agree with the unround
   expect(w.expected).toBe(0.00000321552);
   expect(w.difference).toBe(0);
   expect(w.intervals.reduce((sum,i) => sum + i.expected!,0)).toBeCloseTo(w.expected!,12);
+});
+
+test("the repeated-report filter shows a single joint comparison followed by the separate source reports", async () => {
+  const [w] = await reconcileWallets([sample(0,2),sample(1,1)],[],[],fake([]),false);
+  const keys = [1,2].map(accountId => ({accountId,at:tick(1),reportedToday:true,requests:1,upstreamRequests:2,
+    requestDifference:1,costDifference:2,tokenDifference:50}));
+  const group = {wallet,accountIds:[1,2],firstAt:tick(0),lastAt:tick(1),requests:2,upstreamRequests:2,requestDifference:0};
+  const html = reconciliationTable({wallets:[w],today:keys,repeatedToday:[group]},"repeated",0);
+  expect(html).toContain("同钱包相同统计 · #1、#2");
+  expect(html).toContain("请求</th><td>2</td><td>2</td><td>0</td>");
+  expect(html).toContain("请勿累加单账号差额");
+  expect(html).toContain("#1（相同统计）");
+  expect(html).toContain("#2（相同统计）");
+  expect(html).not.toContain('class="reconcile-key" open');
+  expect(reconciliationTable({wallets:[w],today:null,repeatedToday:null},"repeated",null)).not.toContain("<table");
+});
+
+test("historic rates reconcile a same-day cost gap from already-read charges, preserving current-rate evidence", async () => {
+  const samples = [sample(0,20), sample(1,17.5,0.25), sample(2,13.1,0.22)];
+  const usage = await readWalletUsage(samples,[],fake([charge(1,1,10),charge(2,1,20)]));
+  const key = {accountId:1,start:tick(0),at:tick(2),requests:2,basis:30,rate:0.22,upstreamCost:6.9};
+  const history = compareRateHistory(usage,[key]);
+  expect(history).toEqual([{accountId:1,requests:2,coveredRequests:2,
+    bands:[{rate:0.25,requests:1,expected:2.5},{rate:0.22,requests:1,expected:4.4}],expected:6.9,costDifference:0}]);
+  const wallets = summarizeWallets(usage,[],false);
+  expect(wallets[0].difference).toBe(0);
+  const html = reconciliationTable({wallets,rateHistory:history,today:[{...key,costDifference:0.3}]},"history",0);
+  expect(html).toContain("当前倍率扣费差 +0.30 · 历史倍率差 0.00");
+  expect(html).toContain("倍率 0.25 · 1 次 · 应扣 2.50");
+  expect(html).toContain("按分段倍率应扣 6.90 美元");
+  expect(compareRateHistory(usage,[{...key,at:tick(1),rate:0.25}])).toEqual([]);
+});
+
+test("incomplete coverage, missing basis and equal counts with changed costs cannot produce an all-day estimate", async () => {
+  const rows = [sample(0,10),sample(1,9,0.2),sample(2,8,0.25),sample(3,7,0.3)];
+  const usage = await readWalletUsage(rows,[],fake([charge(1,1,1),charge(2,1,1),charge(3,1,1)]));
+  const k = {accountId:1,start:tick(0),at:tick(3),requests:3,basis:3,rate:0.1,upstreamCost:0.75};
+  for (const patch of [{basis:3.1},{basis:null},{requests:4},{start:tick(0.5)},{at:tick(2.5)}]) {
+    const [report] = compareRateHistory(usage,[{...k,...patch}]);
+    expect(report.expected).toBeNull();
+    expect(report.costDifference).toBeNull();
+  }
+  const [cut] = compareRateHistory(usage,[{...k,start:tick(0.5),at:tick(2.5)}]);
+  expect(cut.coveredRequests).toBe(1);
+  expect(cut.bands[0].rate).toBe(0.25);
+  const bad = await readWalletUsage(rows,[],fake([charge(1,1,1),{...charge(2,1,1),invalid:true},charge(3,1,1)]));
+  expect(compareRateHistory(bad,[k])[0]).toMatchObject({coveredRequests:2,expected:null,costDifference:null});
+  const crossed = await readWalletUsage([...rows,{...sample(4,4),wallet_key:"other.example"}],[],fake([charge(1,1,1)]));
+  expect(compareRateHistory(crossed,[k])).toEqual([]);
 });
