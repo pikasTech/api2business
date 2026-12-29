@@ -1,3 +1,4 @@
+import { sseLines } from "./probe-sse-lines";
 type Item = Record<string, unknown>;
 
 export class ToolProbeError extends Error {
@@ -57,27 +58,18 @@ export async function readProbeBody(response: Response): Promise<string> {
 }
 
 async function eventData(response: Response, accept: (data: string) => boolean, maxBytes?: number) {
-  // Scan each chunk once. A large event can span thousands of network reads.
-  const fragments: string[] = [];
   const lines: string[] = [];
+  const reader = sseLines(line => {
+    if (!line) {
+      if (lines.length && accept(lines.length === 1 ? lines[0]! : lines.join("\n"))) return true;
+      lines.length = 0;
+    } else if (line.startsWith("data:")) {
+      lines.push(line.slice(5).trimStart());
+    }
+    return false;
+  });
   try {
-    await readChunks(response, chunk => {
-      let start = 0;
-      for (let end = chunk.indexOf("\n"); end !== -1; end = chunk.indexOf("\n",start)) {
-        const part = chunk.slice(start,end);
-        start = end+1;
-        const line = fragments.length ? fragments.join("") + part : part;
-        fragments.length = 0;
-        if (!line || line === "\r") {
-          if (lines.length && accept(lines.length === 1 ? lines[0]! : lines.join("\n"))) return true;
-          lines.length = 0;
-        } else if (line.startsWith("data:")) {
-          lines.push(line.slice(5).trimStart().replace(/\r$/u,""));
-        }
-      }
-      if (start < chunk.length) fragments.push(chunk.slice(start));
-      return false;
-    }, maxBytes);
+    await readChunks(response, reader.push, maxBytes);
   } catch (error) {
     if (error instanceof ToolProbeError) throw error;
     throw new ToolProbeError(error instanceof Error && /Timeout|Abort/u.test(error.name)
