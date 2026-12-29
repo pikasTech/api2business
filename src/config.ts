@@ -1,3 +1,4 @@
+import {parseMarginPolicy,type MarginPolicy} from "./upstream-margin-policy";
 import {parseWalletReviews,type WalletReview} from "./wallet-review";
 import {parsePelican,type PelicanConfig} from "./pelican-config";
 import { parseSubscriptionRetirements, type GatewayServicePolicy } from "./gateway-service-policy";
@@ -66,6 +67,7 @@ export interface UpstreamManagementConfig {
   quotaMonitor: {
     excludedWalletKeys: string[];
     walletReviews: WalletReview[];
+    upstreamMargin?: MarginPolicy;
   };
   rechargeCandidates: {
     lowBalanceCny: number;
@@ -1462,7 +1464,11 @@ export function loadConfig(path: string): AppConfig {
         usageDays: integerValue(upstreamManagement, "usageDays", "operations.upstreamManagement", 1, 90),
         quotaSampleIntervalSeconds,
         quotaSampleTimeoutSeconds,
-        quotaMonitor: { excludedWalletKeys: [...new Set(excludedQuotaWalletKeys)], walletReviews: parseWalletReviews(quotaMonitor.walletReviews) },
+        quotaMonitor: {
+          excludedWalletKeys: [...new Set(excludedQuotaWalletKeys)],
+          walletReviews: parseWalletReviews(quotaMonitor.walletReviews),
+          upstreamMargin: quotaMonitor.upstreamMargin === undefined ? undefined : parseMarginPolicy(quotaMonitor.upstreamMargin),
+        },
         rechargeCandidates: (() => {
           const value = object(upstreamManagement.rechargeCandidates, "operations.upstreamManagement.rechargeCandidates");
           return {

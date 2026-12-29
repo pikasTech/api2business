@@ -20,22 +20,24 @@ export interface WorkerOperationServices {
   upstreams: UpstreamManagementService;
   temporal: TemporalGateway | null;
   purchases: BugTeamPurchaseImportService;
+  margin: import("./upstream-margin-monitor").UpstreamMarginMonitor;
 }
 
 export function createWorkerOperationExecutor(services: WorkerOperationServices) {
-  const sampleUpstreamUsage = async () => {
+  const sampleUpstreamUsage = async (automatic = false) => {
     const result = await services.upstreams.usage([]);
-    if (Array.isArray(result.results)) await services.operations.setUpstreamUsageCache(
+    const samples = Array.isArray(result.results) ? await services.operations.setUpstreamUsageCache(
       result.results as Array<Record<string, unknown>>, Number(result.apiAmountUsdTotal), true,
-    );
-    return { ok: true, sampled: result.targetCount, succeeded: result.succeeded, failed: result.failed };
+    ) : [];
+    const margin = automatic ? await services.margin.sample(samples, services.upstreams) : undefined;
+    return { ok: true, margin, sampled: result.targetCount, succeeded: result.succeeded, failed: result.failed };
   };
 
   return async (operation: OperationRequest): Promise<unknown> => {
     const command = operation.command;
     if (command.kind === "gateway.service-policy.apply") return await services.operations.gatewayServicePolicy(true);
     if (command.kind === "scores.refresh") return command.summary ? services.scores.refreshSummary() : services.scores.refresh();
-    if (command.kind === "upstream.usage.sample") return await sampleUpstreamUsage();
+    if (command.kind === "upstream.usage.sample") return await sampleUpstreamUsage(operation.operationId.includes(":upstream-quota:"));
     if (command.kind === "pool.quality.sample") return await services.operations.samplePoolQuality();
     if (command.kind === "bugteam.cost.sample") return await services.operations.sampleBugTeamCost();
     if (command.kind === "upstream.apikey.cutoff") {

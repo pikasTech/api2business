@@ -1,4 +1,4 @@
-import { configureWalletReviews } from "./configure-wallet-reviews";
+import { configureWalletReviews, configureUpstreamMargin } from "./configure-wallet-reviews";
 import { cliHelp } from "./cli-help";
 export { isRootHelpRequest } from "./cli-help";
 import {configurePelican} from "./configure-pelican";
@@ -972,6 +972,10 @@ async function remote(parsed: Parsed, config: ReturnType<typeof loadConfig>, tar
     }
     if (parsed.command[1] === "report") return compactObservation(await client.observationReport(parsed.start,parsed.end),parsed.includeRecords);
     if (parsed.command[1] === "consumption-stalls") return await client.observationConsumptionStalls(parsed.start,parsed.end);
+    if (parsed.command.join(" ") === "observability upstream-margin") {
+      if (parsed.start || parsed.end || parsed.days) throw Error("upstream-margin 只读最近一次自动核算");
+      return client.observationUpstreamMargin();
+    }
     if (parsed.command.join(" ") === "observability margin") {
       if (parsed.start || parsed.end) throw Error("observability margin 使用 --days 7|30，不接受 --start 或 --end");
       return readMargin(client, parsed.days ?? 7, parsed.includeRecords);
@@ -984,7 +988,7 @@ async function remote(parsed: Parsed, config: ReturnType<typeof loadConfig>, tar
     }
     if (parsed.command[1] === "get" && parsed.id) return compactObservation(await client.observationGet(parsed.id),parsed.includeRecords);
     if (parsed.command[1] === "check") return await checkObservability(client,parsed.rounds ?? 3);
-    throw new Error("observability requires patrol, followup, report, web-performance, consumption-stalls, margin, costs, probe-costs, get --id, check, verify or configure --file");
+    throw new Error("observability requires patrol, followup, report, web-performance, consumption-stalls, upstream-margin, margin, costs, probe-costs, get --id, check, verify or configure --file");
   }
   const [group, action] = parsed.command;
   if (group === "bugteam" && action === "cost-monitor") {
@@ -1748,6 +1752,10 @@ export async function runCli(args: string[]): Promise<void> {
     if (summaryCommand === 'config pelican') {
       if (!parsed.file || parsed.overApiUrl) throw Error('config pelican requires --file and targets local YAML');
       return emit(configurePelican(parsed.configPath,parsed.file,parsed.confirm),parsed.json);
+    }
+    if (summaryCommand === "config upstream-margin") {
+      if (!parsed.file || parsed.overApiUrl) throw Error("config upstream-margin requires local --file");
+      return emit(configureUpstreamMargin(parsed.configPath,parsed.file,parsed.confirm),parsed.json);
     }
     if (summaryCommand === "config wallet-reviews") {
       if (!parsed.file || parsed.overApiUrl) throw Error("config wallet-reviews requires local --file");

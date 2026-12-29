@@ -483,7 +483,11 @@ bun skills/api2business/scripts/api2business-cli.ts upstreams group-sync \
 - 同一规范化 `base_url` 视为同一充值钱包；充值恢复只按该地址选择账号，不因余额读取的
   `walletKey` 别名扩大写入范围。Codex、Claude 与 Grok 的余额可以共享，但账号恢复和
   充值写入仍必须按充值地址与显式账号范围执行。
-- 充值完成后，批量恢复该规范化 URL 下所有状态异常或不可调度的账号，写入 `status=active` 和 `schedulable=true`。
+- 充值完成后，批量恢复该规范化 URL 下状态异常或不可调度的账号，写入 `status=active` 和 `schedulable=true`。
+  [上游亏损停调](../../../docs/specs/operational-observability.md#上游亏损与恢复评估)
+  的账号在自动恢复时跳过，回执列出 `marginHeldAccountIds`。
+  同钱包其他账号照常恢复，锚点为停调账号时仍可记账和核验。
+  临时断流结束也跳过这些账号。人工显式恢复仍可用，后续按实际窗口重新评估。
   按[糖果题提档](#糖果题提档)区分需设置尾档与保留优先级的账号。
   每种写入内容只调用一次 Sub2API 原生 `/admin/accounts/bulk-update`。
   逐批核对回执，排队回读同钱包恢复目标。部分失败保留记账结果和账号原因。

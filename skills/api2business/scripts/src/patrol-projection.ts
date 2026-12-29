@@ -58,6 +58,7 @@ export function reportSummary(r:Row) {
     },
     wallets:pick(wallets,["observedAt","walletCount","unknownWallets","staleWallets","sharedWallets","knownBalanceUsd"]),
     cost:pick(cost,["knownCostCny","coveragePercent","missingRecords","complete"]),
+    upstreamMargin:r.upstreamMargin??null,
     stalls:stalls.summary??null,
     stalledAccounts:signals?[...groups.values()]:null,
   };

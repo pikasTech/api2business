@@ -1,7 +1,8 @@
-import { reviewedRates } from "./wallet-review";
+import { salesRates, type RateEvent } from "./sales-rates";
 import { DateTime } from "luxon";
 import { createHash, randomInt, randomUUID } from "node:crypto";
-import type { AppConfig, IdentityField } from "./config";
+import { userExclusion, internalUser, normalized, identityValues } from "./usage-identity";
+import type { AppConfig } from "./config";
 import { LotteryStore } from "./store";
 import { Sub2ApiClient } from "./sub2api-client";
 import type { DrawRecord, PublicDrawRecord, PublicRankingRow, Sub2ApiUser } from "./types";
@@ -25,18 +26,6 @@ class Mutex {
       release();
     }
   }
-}
-
-function normalized(value: string): string {
-  return value.trim().toLocaleLowerCase("en-US");
-}
-
-function identityValues(user: Pick<Sub2ApiUser,"username" | "email">, fields: IdentityField[]): string[] {
-  return fields.map((field) => {
-    if (field === "username") return normalized(user.username ?? "");
-    if (field === "email") return normalized(user.email ?? "");
-    return normalized((user.email ?? "").split("@", 1)[0] ?? "");
-  }).filter(Boolean);
 }
 
 function maskEmail(email: string): string {
@@ -65,16 +54,8 @@ export class LotteryService {
     private readonly costStore?: Pick<OperationsStore, "observedCostRates">,
   ) {}
 
-  private userExclusion() {
-    const eligibility = this.config.lottery.eligibility;
-    const roles = new Set(eligibility.excludedRoles.map(normalized));
-    const statuses = new Set(eligibility.statuses.map(normalized));
-    const identities = new Set(eligibility.excludedIdentities.map(normalized));
-    return (user: Pick<Sub2ApiUser,"username" | "email" | "role" | "status">) => roles.has(normalized(user.role)) || !statuses.has(normalized(user.status)) || identityValues(user, eligibility.identityFields).some((value) => identities.has(value));
-  }
-
   async eligibleUsers(now = new Date()): Promise<Sub2ApiUser[]> {
-    const excluded = this.userExclusion();
+    const excluded = userExclusion(this.config);
     const cutoff = now.getTime() - this.config.lottery.eligibility.activeWithinHours * 60 * 60 * 1000;
     return (await this.sub2api.listUsers()).filter((user) => {
       if (excluded(user) || !user.last_active_at) return false;
@@ -87,7 +68,7 @@ export class LotteryService {
   // still reads the live candidate list independently at the point of action.
   private async eligibleCount(now = new Date()): Promise<number> {
     if (!this.reads) return (await this.eligibleUsers(now)).length;
-    const excluded = this.userExclusion();
+    const excluded = userExclusion(this.config);
     const cutoff = new Date(now.getTime() - this.config.lottery.eligibility.activeWithinHours * 3600000);
     const interval = [cutoff.toISOString(), now.toISOString()];
     const result = await this.reads.query<Record<string, unknown>>({
@@ -106,10 +87,8 @@ export class LotteryService {
 
   async ranking(now = new Date(), options: Omit<Extract<import("./contracts").AppCommand, {kind:"ranking.get"}>, "kind"> = {}) {
     const excludeInternal = options.excludeInternal !== false;
-    const internal = new Set(this.config.ranking.internalIdentities.map(normalized));
-    const isSelf = (user: Sub2ApiUser) => identityValues(user, ["username", "email", "emailLocalPart"])
-      .some(value => internal.has(value));
-    const ineligible = this.userExclusion();
+    const isSelf = internalUser(this.config);
+    const ineligible = userExclusion(this.config);
     const excluded = (user: Sub2ApiUser) => ineligible(user) || (excludeInternal && isSelf(user));
     const local = DateTime.fromJSDate(now, { zone: this.config.ranking.timezone });
     const startDate = local.minus({ days: this.config.ranking.windowDays - 1 }).toISODate();
@@ -125,7 +104,6 @@ export class LotteryService {
       const reuse = !options.details && options.history?.reviewVersion === reviewVersion;
       const history = reuse && options.trendDays ? closedUsageDays(options.history, local, options.trendDays) : [];
       const trendDays = options.trendDays && options.trendDays - history.length;
-      type RateEvent = Record<string, unknown> & { account_id: string | number; at: string | Date };
       let rates: RateEvent[] = [];
       let failedWindow: {start:string; end:string} | undefined;
       let costError = this.costStore ? null : "成本历史未接入";
@@ -160,18 +138,8 @@ export class LotteryService {
           console.error(JSON.stringify({component:"ranking-costs", failedWindow, errorType, valuesPrinted:false}));
         }
       }
-      // Contract estimates replace every wallet observation for the selected
-      // relay, including gaps, from the earliest day in either query.
-      const prices = this.config.ranking.accountCostCnyPerApiUsd ?? {};
-      if (Object.keys(prices).length) {
-        const span = Math.max(this.config.ranking.windowDays, trendDays ?? 1);
-        const at = local.minus({days: span - 1}).startOf("day").toUTC().toISO()!;
-        rates = rates.filter(row => !Object.hasOwn(prices, String(row.account_id)));
-        for (const [account_id, rate_cny] of Object.entries(prices)) {
-          rates.push({account_id, at, rate_cny, wallet_rate_cny: null});
-        }
-      }
-      if (reviews.length) rates = reviewedRates(rates,reviews);
+      const span = Math.max(this.config.ranking.windowDays, trendDays ?? 1);
+      rates = salesRates(rates, this.config, local.minus({days: span - 1}).startOf("day").toUTC().toISO()!);
       const combine = trendDays !== undefined && this.config.ranking.windowDays === 1;
       const since = combine ? local.minus({days:trendDays-1}).startOf("day").toUTC().toISO()! : start;
       const query = await collectUserRanking(this.reads, since, end, todayStart, "manual", rates,

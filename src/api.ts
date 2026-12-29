@@ -1,4 +1,5 @@
 import {gallery,pelicanPath} from "./pelican";
+import { UpstreamMarginMonitor } from "./upstream-margin-monitor";
 import { OperationalObservability } from "./operational-observability";
 import { createServerContext } from "./bootstrap";
 import { loadConfig, startConfigHotReload } from "./config";
@@ -53,7 +54,8 @@ const upstreamSchedulingV2 = new UpstreamSchedulingV2Service(config, dispatcher,
 const imports = new AccountImportService(config, reads, temporal, null, context.runtime);
 const purchases = new BugTeamPurchaseImportService(config, temporal);
 const lifecycle = new AccountLifecycleService(config, reads, temporal, null, context.runtime);
-const upstreams = new UpstreamManagementService(config, reads, temporal, context.runtime, probeIsolation);
+const margin = new UpstreamMarginMonitor(config, operationsStore, reads);
+const upstreams = new UpstreamManagementService(config, reads, temporal, context.runtime, probeIsolation, margin);
 const workerImports = new AccountImportService(config, reads, null, {
   get: async (id) => imports.workerGet(id),
   patch: async (id, patch) => { imports.applyWorkerPatch(id, patch); },
@@ -71,7 +73,7 @@ const workerLifecycle = new AccountLifecycleService(config, reads, null, {
 }, context.runtime);
 const executeWorkerOperation = createWorkerOperationExecutor({
   dispatcher, scores: context.monitor, operations, imports: workerImports,
-  lifecycle: workerLifecycle, upstreams, temporal, purchases: workerPurchases,
+  lifecycle: workerLifecycle, upstreams, temporal, purchases: workerPurchases, margin,
 });
 const observability = new OperationalObservability(config, operationsStore, reads);
 await observability.start();

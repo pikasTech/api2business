@@ -12,13 +12,16 @@ WITH ${rateEventsSql(review)}, intervals AS MATERIALIZED (
   SELECT account_id,at,rate_cny,wallet_rate_cny,${review ? "p.*," : ""}
     LEAD(at) OVER (PARTITION BY account_id ORDER BY at,rate_cny) AS next_at
   FROM rate_events
-  ${review ? `LEFT JOIN LATERAL jsonb_to_record(review) AS p(${priceColumns.slice(2)}) ON true` : ""}
+  ${review ? `LEFT JOIN LATERAL jsonb_to_record(review) AS p(${priceColumns.slice(2)}, unverified boolean) ON true` : ""}
 )`;
 }
 
-function pricedRows(start: string, end: string, review:boolean, details:boolean) {
+function pricedRows(start: string, end: string, review:boolean, details:boolean, margin=false) {
   return `SELECT u.created_at,u.user_id,u.request_id,u.id,u.input_tokens,u.output_tokens,u.actual_cost,
     ${details ? "u.account_id,u.model,u.rate_multiplier," : ""}
+    ${margin ? `u.group_id,u.cache_read_tokens,u.cache_read_cost,k.rate_cny,
+      (k.unverified OR (k.pread IS NOT NULL AND u.model=ANY(k.models) AND u.created_at>=k.since
+        AND (k.expires IS NULL OR u.created_at<k.expires) AND u.cache_creation_tokens>0)) AS unverified,` : ""}
     k.rate_cny IS NULL AND k.wallet_rate_cny>0 AS wallet_only,
     ${review ? `CASE WHEN u.actual_cost>=0 AND u.rate_multiplier>0 THEN (${requestPriceDeltaSql})*k.rate_cny END` : "0::float8"} AS review_delta,
     CASE WHEN k.rate_cny=0 THEN 0
@@ -38,9 +41,9 @@ function pricedRows(start: string, end: string, review:boolean, details:boolean)
     AND LOWER(COALESCE(g.name,'')) NOT LIKE 'api2business-probe-%'`;
 }
 
-export function pricedUsage(review:boolean,details:boolean) {
+export function pricedUsage(review:boolean,details:boolean,margin=false) {
   return `${rateIntervals(review)}, priced AS (
-    ${pricedRows("$1::timestamptz", "$2::timestamptz",review,details)}
+    ${pricedRows("$1::timestamptz", "$2::timestamptz",review,details,margin)}
   )`;
 }
 export const pricedUsageSql = pricedUsage(false,false);

@@ -397,6 +397,7 @@ export class UpstreamManagementService {
     private readonly temporal: TemporalGateway | null = null,
     private readonly runtime: Sub2ApiRuntimeService | null = null,
     private readonly probeIsolation: ProbeIsolationService | null = null,
+    private readonly margin?: Pick<import("./upstream-margin-monitor").UpstreamMarginMonitor,"heldAccounts">,
   ) {}
 
   private readLedger(): UpstreamRechargeCostEntry[] {
@@ -649,12 +650,14 @@ export class UpstreamManagementService {
     return await this.submitOperation(idempotency, { action: "pause", input: { accountIds: ids } });
   }
 
-  async pause(accountIds: number[]): Promise<Record<string, unknown>> {
+  async pause(accountIds: number[], onlyIfActive = false): Promise<Record<string, unknown>> {
     const ids = [...new Set(accountIds)].sort((left, right) => left - right);
     if (ids.length === 0 || ids.some((id) => !positiveInteger(id))) throw new Error("上游暂停需要至少一个有效账号 ID");
     if (!this.runtime) throw new UpstreamManagementError("Api2Business Sub2API runtime mutation service 不可用", 503, { operation: "pause" });
     const accounts = await Promise.all(ids.map((id) => this.accountQuery(id)));
-    const coverageWarnings = await this.pauseCoverageWarnings(ids);
+    if (onlyIfActive && accounts.some(a => !a || a.status !== "active" || !a.schedulable))
+      return {ok:true,skipped:true,paused:0};
+    const coverageWarnings = await this.pauseCoverageWarnings(ids).catch(() => [{warning:"coverage-unavailable"}]);
     await this.runtime.setSchedulableAccounts(ids, false, this.config.operations.upstreamManagement.mutationTimeoutMs);
     const readback = await Promise.all(ids.map((id) => this.accountQuery(id)));
     const verified = readback.filter((account) => account && account.schedulable === false).length;
@@ -852,7 +855,7 @@ export class UpstreamManagementService {
     const ownedSchedulableState = cutoffEvent?.beforeSchedulable === true;
     if (context.mode === "live") {
       const account = await this.accountQuery(accountId);
-      if (ownedSchedulableState && account?.platform.toLowerCase() === "openai" && account.type.toLowerCase() === "apikey" && account.status === "active" && !account.schedulable) {
+      if (ownedSchedulableState && !(await this.margin?.heldAccounts())?.has(accountId) && account?.platform.toLowerCase() === "openai" && account.type.toLowerCase() === "apikey" && account.status === "active" && !account.schedulable) {
         if (!this.runtime) throw new Error("Api2Business Sub2API runtime mutation service 不可用");
         await this.runtime.setSchedulable(accountId, true, this.config.operations.upstreamManagement.mutationTimeoutMs);
         restoredCount = 1;
@@ -889,7 +892,8 @@ export class UpstreamManagementService {
       sql: "SELECT id FROM accounts WHERE deleted_at IS NULL AND id = ANY(string_to_array($1::text, $2::text)::bigint[]) AND LOWER(platform) = 'openai' AND LOWER(type) = 'apikey' AND COALESCE(schedulable, false) = false",
       parameters: [requested.join(","), ","],
     });
-    const targets = query.rows.map((row) => positiveInteger(row.id)).filter((id): id is number => id !== null);
+    const held = await this.margin?.heldAccounts();
+    const targets = query.rows.map((row) => positiveInteger(row.id)).filter((id): id is number => id !== null && !held?.has(id));
     if (targets.length) await this.runtime.setSchedulableAccounts(targets, true, this.config.operations.upstreamManagement.mutationTimeoutMs);
     recordApiKeyCutoffEvent(this.apiKeyCutoffLedgerPath(), {
       id: `${context.operationId}:restore`, operationId: context.operationId,
@@ -1954,7 +1958,9 @@ export class UpstreamManagementService {
       description: input.description,
     });
     const walletAccounts = await this.walletAccounts(account.baseUrl);
-    const recoveryTargets = walletAccounts.filter((candidate) => candidate.status !== "active" || !candidate.schedulable);
+    const inactive = walletAccounts.filter(candidate => candidate.status !== "active" || !candidate.schedulable);
+    const held = inactive.length ? await this.margin?.heldAccounts() : undefined;
+    const recoveryTargets = inactive.filter(candidate => !held?.has(candidate.id));
     let recovery: Awaited<ReturnType<typeof recoverUpstreams>> = { recoveredAccountIds: [], tailAccountIds: [] };
     let refreshed: UpstreamAccount | null;
     if (recoveryTargets.length && !this.runtime) throw new UpstreamManagementError(
@@ -1965,8 +1971,8 @@ export class UpstreamManagementService {
     if (recoveryTargets.length && this.runtime) {
       try {
         recovery = await recoverUpstreams(this.config, this.runtime, recoveryTargets);
-        const ids = [...new Set([id,...recovery.recoveredAccountIds])];
-        refreshed = (await this.recoveryAccounts(ids, true)).find(candidate => candidate.id === id) ?? null;
+        const verified = await this.recoveryAccounts(recovery.recoveredAccountIds, true);
+        refreshed = verified.find(candidate => candidate.id === id) ?? await this.accountQuery(id);
       } catch (error) {
         throw new UpstreamManagementError(
           `充值已记账，同源账号恢复失败：${error instanceof Error ? error.message : String(error)}`,
@@ -1984,6 +1990,7 @@ export class UpstreamManagementService {
       accounting,
       recovered: recovery.recoveredAccountIds.length > 0,
       ...recovery,
+      marginHeldAccountIds: inactive.filter(a=>held?.has(a.id)).map(a=>a.id),
       walletAccountIds: walletAccounts.map((candidate) => candidate.id),
     };
   }

@@ -20,7 +20,7 @@ const account = (id: number, patch: Row = {}): Row => ({
   status:"active", schedulable:false, priority:125, capacity:16, proxy_id:0, group_ids:[2], ...patch,
 });
 
-function fixture(initial: Row[] = []) {
+function fixture(initial: Row[] = [], held?:Set<number>) {
   const config = loadConfig("config/api2business.example.yaml");
   const dir = mkdtempSync(join(tmpdir(),"entry-test-"));
   folders.push(dir);
@@ -66,7 +66,8 @@ function fixture(initial: Row[] = []) {
     },
   };
   const runtime = new Sub2ApiRuntimeService(native as never);
-  const service = new UpstreamManagementService(config,reads as never,null,runtime);
+  const service = new UpstreamManagementService(config,reads as never,null,runtime,null,
+    held && {heldAccounts:async()=>held});
   return {config,scope,state,writes,queries,readbacks,native,runtime,service};
 }
 
@@ -180,4 +181,24 @@ test("CLI preview reads no secret, follows owning settings and never changes oth
   expect(await preview("openai")).toMatchObject({mutation:false,plan:{priority:1}});
   await service.create(create);
   expect(writes[0]).toEqual({first:true,priority:1,schedulable:true});
+});
+
+test("a loss pause on the recharge anchor survives recharge without blocking siblings or explicit recovery",async()=>{
+  const {service,writes,state}=fixture([account(7),account(8),account(9,{schedulable:true})],new Set([7]));
+  const input={amountCny:50,operationId:"loss-pause-recharge"};
+  expect(await service.recharge(7,input)).toMatchObject({
+    accounting:{mutation:true},marginHeldAccountIds:[7],recoveredAccountIds:[8],account:{id:7,schedulable:false},
+  });
+  expect(await service.recharge(7,input)).toMatchObject({accounting:{mutation:false},recovered:false});
+  expect(writes).toEqual([{ids:[8],status:"active",schedulable:true,priority:312}]);
+  expect(state.get(7)?.schedulable).toBeFalse();
+  expect(await service.recover([7])).toMatchObject({recoveredAccountIds:[7]});
+});
+
+test("automatic pause rechecks schedulability and verifies write despite unavailable model coverage",async()=>{
+  const {service,writes,state}=fixture([account(7),account(8,{schedulable:true})]);
+  expect(await service.pause([7],true)).toMatchObject({skipped:true});
+  expect(writes).toEqual([]);
+  expect(await service.pause([8],true)).toMatchObject({verifiedCount:1,coverageWarnings:[{warning:"coverage-unavailable"}]});
+  expect(state.get(8)?.schedulable).toBeFalse();
 });
