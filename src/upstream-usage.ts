@@ -51,7 +51,10 @@ export interface UpstreamUsageResult {
     previousManualRateCnyPerApiUsd?: number | null;
     syncMessage?: string | null;
   };
-  window: { days: number | null; records: number | null; complete: boolean };
+  window: {
+    days: number | null; records: number | null; complete: boolean;
+    reportedToday?: boolean; reportedTotalTokens?: boolean;
+  };
   queriedAt: string;
   walletBalance?: { observedAt: string; sourceAccountId: number };
   durationMs: number;
@@ -291,7 +294,8 @@ function parseSub2Api(target: UpstreamUsageTarget, payload: unknown, startedAt: 
   const usageRoot = row(root.usage);
   // 额度监控请求 1 天窗口时必须读取供应商返回的 today 汇总；total 是账号累计值，
   // 不能把累计实际扣除冒充 24 小时成本。较旧上游没有 today 时保持空值，交由上层显示无数据。
-  const usage = (days <= 1 ? row(usageRoot?.today) : null) ?? (days > 1 ? sumDailyUsage(root) : null)
+  const today = days <= 1 ? row(usageRoot?.today) : null;
+  const usage = today ?? (days > 1 ? sumDailyUsage(root) : null)
     ?? (days <= 1 ? null : row(usageRoot?.total)) ?? usageRoot ?? root;
   const subscription = row(root.subscription);
   const inputTokens = firstNumber(usage, ["input_tokens", "inputTokens"]);
@@ -333,6 +337,12 @@ function parseSub2Api(target: UpstreamUsageTarget, payload: unknown, startedAt: 
     requestCount,
   };
   result.window.complete = true;
+  if (days === 1) {
+    // The quota UI can still show a provider's flat or derived counters.
+    // Reconciliation needs to know which figures were actually reported.
+    result.window.reportedToday = today !== null;
+    result.window.reportedTotalTokens = explicitTotal !== null;
+  }
   return result;
 }
 

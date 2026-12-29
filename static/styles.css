@@ -1802,25 +1802,58 @@ body[data-page=observability] .slo-pending::before { position: absolute; top: 65
 #reconcile-open { cursor: pointer; color: var(--signal); font-size: 16px; font-weight: 700; padding: 14px 0; }
 #reconcile-open span, .reconcile-note { color: var(--muted); font: 13px/1.6 var(--sans); }
 #reconcile-open span { margin-left: 12px; }
-.reconcile-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
-.reconcile-tools label, #reconcile-state { font-size: 14px; line-height: 1.7; }
-.reconcile-tools select { background: var(--surface); color: var(--paper); border: 1px solid var(--line); border-radius: 4px; padding: 7px; }
+.reconcile-tools, .reconcile-tools label, #reconcile-days { display: flex; align-items: center; gap: 8px; }
+.reconcile-tools { flex-wrap: wrap; gap: 12px; }
+.reconcile-tools label, #reconcile-state { font-size: 14px; line-height: 1.65; }
+.reconcile-tools :is(select,input), #reconcile-days button {
+  background: var(--surface); color: var(--paper); border: 1px solid var(--line); border-radius: 4px;
+  padding: 0 10px; height: 34px; min-width: 0; font: 14px var(--sans);
+}
+#reconcile-search { width: 190px; }
+#reconcile-days { gap: 0; }
+#reconcile-days button { border-radius: 0; margin-left: -1px; white-space: nowrap; }
+#reconcile-days button:first-child { border-radius: 4px 0 0 4px; margin: 0; }
+#reconcile-days button:last-child { border-radius: 0 4px 4px 0; }
+#reconcile-days button[aria-pressed=true] { background: var(--signal); color: var(--ink); font-weight: 650; }
 #reconcile-results .table-wrap { max-height: 58vh; }
-#reconcile-results table { min-width: 1060px; }
+#reconcile-results .data-table { min-width: 1060px; font-variant-numeric: tabular-nums; }
 #reconcile-results :is(th,td):not(:first-child) { text-align: right; }
 #reconcile-results button { background: none; color: var(--signal); border: none; padding: 6px 0; font-weight: 600; }
 .reconcile-positive { color: var(--warning); }
-.reconcile-evidence { white-space: normal; overflow-wrap: anywhere; line-height: 1.6; padding: 8px; }
-.reconcile-evidence p { margin: 6px 0; color: var(--muted); }
+.reconcile-evidence {
+  display: grid; grid-template-columns: minmax(0,1.3fr) minmax(0,1fr); gap: 20px;
+  white-space: normal; overflow-wrap: anywhere; line-height: 1.55; padding: 10px 8px;
+}
+.reconcile-evidence section + section { border-left: 1px solid var(--line); padding-left: 20px; }
+.reconcile-evidence p { margin: 5px 0; color: var(--muted); }
+.reconcile-evidence p + strong { display: block; margin-top: 14px; }
+.reconcile-key { border-top: 1px solid var(--line); padding: 7px 0; }
+.reconcile-key summary { color: var(--signal); cursor: pointer; font-weight: 600; }
+.reconcile-counts { width: 100%; border-collapse: collapse; }
+.reconcile-counts :is(th,td) { position: static; height: auto; padding: 5px 7px; color: var(--paper); white-space: normal; }
+.reconcile-counts tbody th { color: var(--muted); background: transparent; font-weight: 400; }
+.reconcile-counts td:last-child { font-weight: 650; }
 @media (max-width: 800px) {
   #reconcile-open span { display: block; margin: 4px 0 0; }
-  .reconcile-tools { gap: 8px; }
-  .reconcile-tools label { display: grid; font-size: 13px; }
-  .reconcile-tools button { align-self: end; padding-inline: 8px; }
-  #reconcile-results table, #reconcile-results tbody { display: block; min-width: 0; }
-  #reconcile-results thead { display: none; }
-  #reconcile-results tr { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); padding: 10px; gap: 8px; border-bottom: 1px solid var(--line); }
-  #reconcile-results tr td { display: block; height: auto; padding: 0; text-align: left; border: 0; white-space: normal; overflow-wrap: anywhere; }
+  .reconcile-tools { display: grid; gap: 8px; grid-template-columns: minmax(0,1fr) auto; }
+  .reconcile-tools label { grid-column: 1; grid-row: 2; font-size: 13px; }
+  .reconcile-tools label select { flex: 1; }
+  #reconcile-search { width: 100%; grid-column: 2; grid-row: 2; max-width: 140px; }
+  #reconcile-days button { flex: 1; padding-inline: 5px; font-size: 13px; }
+  #reconcile-refresh { justify-self: end; padding-inline: 10px; }
+  #reconcile-state { font-size: 13px; }
+  #reconcile-results .data-table, #reconcile-results .data-table > tbody { display: block; min-width: 0; }
+  #reconcile-results .data-table > thead { display: none; }
+  #reconcile-results .data-table > tbody > tr {
+    display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); padding: 10px; gap: 8px;
+    border-bottom: 1px solid var(--line);
+  }
+  #reconcile-results .data-table > tbody > tr > td {
+    display: block; height: auto; padding: 0; border: 0; white-space: normal; overflow-wrap: anywhere;
+  }
   #reconcile-results td:first-child, #reconcile-results td:last-child { grid-column: 1/-1; }
   #reconcile-results td[data-label]:not(:first-child)::before { content: attr(data-label); display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+  .reconcile-evidence { display: flex; flex-direction: column-reverse; gap: 8px; padding: 0; }
+  .reconcile-evidence section + section { border: 0; border-bottom: 1px solid var(--line); padding: 0; }
+  .reconcile-counts :is(th,td) { padding: 5px 2px; font-size: 12px; }
 }

@@ -91,6 +91,9 @@ bun skills/api2business/scripts/api2business-cli.ts web screenshot \
 - `--click-selector` 在等待前点击已有控件。调度表头要等绑定后点击，
   如 `'#v2-account-table [data-sort-key="balance"][data-sort-bound="1"]'`。
   看图核对排序或翻页已生效。
+  分层展开时可重复传入，按参数顺序等待和点击展示控件。
+  如 `--click-selector '#reconcile-open' --click-selector '#reconcile-results tbody tr:first-child [data-wallet-index]'`
+  依次打开对账面板和首个匹配的钱包。
 - `--full-page` 展开页面，内部滚动容器仍按实际窗口显示。
   `--selector` 在稳定后裁切元素。
   调度表格取景见[上游与调度](upstream-scheduling.md#失败或误判模式)。

@@ -1,23 +1,33 @@
 import { createHash } from "node:crypto";
 import type { Sub2ApiReadClient } from "./sub2api-read-executor";
-import { providerActualCostUsd } from "./upstream-cost-sql";
+import { providerActualCostUsd, reconciliationBasisSql } from "./upstream-cost-sql";
 import { normalizeUpstreamWallet } from "./upstream-valuation";
 
 type Row = Record<string, unknown>;
-type Point = { at: string; balance: number; rates: Map<number, number | null> };
+type Point = { at: string; ms: number; balance: number; rates: Map<number, number | null> };
 type Curve = { wallet: string; points: Point[]; accounts: Set<number>; issues: Set<string> };
 type Ledger = { wallet: string; at: string; amountCny: number };
-type Charge = { accountId: number; requests: number; rate: number | null; expected: number | null };
-const round = (x: number) => Number(x.toFixed(8));
+type Charge = { accountId: number; requests: number; rate: number | null; expected: number | null; missing?: string };
+// Keep enough guard digits in detail exports for a week of intervals to be
+// independently summed. Only round after adding raw charges to wallet totals.
+const round = (x: number) => Number(x.toFixed(12));
+// Preserve small real movements. Rounding each interval before accumulating
+// can both erase a recharge and make the opening/closing identity drift.
+const movement = (x: number) => round(x) || x;
 
 function curvesFromSamples(rows: Row[], excluded: string[]) {
   const ignored = new Set(excluded.map(normalizeUpstreamWallet));
   const curves = new Map<string, Curve>();
+  const names = new Map<unknown, string>();
   const owners = new Map<number, Curve>();
   // Ordered by observation time, then newest write first. Failed samples may
   // have a carried-forward numeric balance, but never start a new interval.
   for (const row of rows) {
-    const wallet = normalizeUpstreamWallet(row.wallet_key);
+    let wallet = names.get(row.wallet_key);
+    if (wallet === undefined) {
+      wallet = normalizeUpstreamWallet(row.wallet_key);
+      names.set(row.wallet_key, wallet);
+    }
     if (!wallet || ignored.has(wallet)) continue;
     let curve = curves.get(wallet);
     if (!curve) {
@@ -43,14 +53,15 @@ function curvesFromSamples(rows: Row[], excluded: string[]) {
       rates.set(id, input.source === "detected" && Number.isFinite(rate) && rate > 0 ? rate : null);
     }
     if (row.probe_ok !== true || row.remaining_usd == null || !Number.isFinite(Number(row.remaining_usd))) continue;
-    const at = new Date(row.at as string | Date).toISOString();
+    const date = row.at instanceof Date ? row.at : new Date(String(row.at));
+    const ms = date.getTime();
     const previous = curve.points.at(-1);
-    if (at === previous?.at) {
+    if (ms === previous?.ms) {
       if (previous.balance !== Number(row.remaining_usd)) curve.issues.add("同一时间余额冲突");
       continue;
     }
     if (!rates.size || !rates.has(Number(row.account_id))) curve.issues.add("采样账号不全");
-    curve.points.push({ at, balance: Number(row.remaining_usd), rates });
+    curve.points.push({ at: date.toISOString(), ms, balance: Number(row.remaining_usd), rates });
   }
   return [...curves.values()];
 }
@@ -58,29 +69,32 @@ function curvesFromSamples(rows: Row[], excluded: string[]) {
 // One bounded broker read. Each wallet sends its sorted timestamps once.
 // width_bucket assigns [first, next) without rounding usage into wall-clock buckets.
 async function readCharges(curves: Curve[], reads: Pick<Sub2ApiReadClient, "query">) {
-  const windows = curves.flatMap(({ points, accounts }, idx) => points.length < 2 || !accounts.size
-    ? [] : [{ idx, ids: [...accounts], ticks: points.map(p => p.at) }]);
+  const windows = [], accounts = [];
+  for (const [idx, curve] of curves.entries()) {
+    if (curve.points.length < 2 || !curve.accounts.size) continue;
+    windows.push({ idx, ticks: curve.points.map(p => p.at) });
+    for (const account_id of curve.accounts) accounts.push({ idx, account_id });
+  }
   const charges = new Map<string, Charge[]>();
   if (!windows.length) return charges;
-  const payload = JSON.stringify(windows);
-  const from = windows.map(w => w.ticks[0]).sort()[0];
-  const until = windows.map(w => w.ticks[w.ticks.length - 1]).sort().at(-1);
+  // Keep the small membership list separate. A lateral aggregate bounds
+  // each (account_id, created_at) scan without duplicating long tick arrays.
+  const parameters = [JSON.stringify(windows), JSON.stringify(accounts)];
   const result = await reads.query<Row>({
-    key: "wallet-reconciliation:" + createHash("sha256").update(payload).digest("hex"),
+    key: "wallet-reconciliation:" + createHash("sha256").update(parameters[0]).update(parameters[1]).digest("hex"),
     kind: "wallet-reconciliation", priority: "manual", cacheMode: "bypass-cache",
-    sql: `WITH windows AS MATERIALIZED (
-      SELECT idx, unnest(ids) AS account_id, ticks
-      FROM jsonb_to_recordset($1::text::jsonb) AS w(idx integer, ids bigint[], ticks timestamptz[])
-    )
-    SELECT w.idx, u.account_id, width_bucket(u.created_at, w.ticks) AS bucket,
-      COUNT(*)::int AS requests,
-      BOOL_OR(u.actual_cost IS NULL OR u.actual_cost < 0 OR u.rate_multiplier IS NULL OR u.rate_multiplier <= 0) AS invalid,
-      SUM(u.actual_cost / NULLIF(u.rate_multiplier, 0)) AS basis
-    FROM usage_logs u JOIN windows w ON u.account_id = w.account_id
-    WHERE u.created_at >= $2::timestamptz AND u.created_at < $3::timestamptz
-      AND u.created_at >= w.ticks[1] AND u.created_at < w.ticks[cardinality(w.ticks)]
-    GROUP BY 1,2,3`,
-    parameters: [payload, from, until],
+    sql: `SELECT w.idx, k.account_id, charges.*
+      FROM jsonb_to_recordset($1::text::jsonb) AS w(idx integer, ticks timestamptz[])
+      JOIN jsonb_to_recordset($2::text::jsonb) AS k(idx integer, account_id bigint) USING (idx)
+      CROSS JOIN LATERAL (
+        SELECT width_bucket(u.created_at, w.ticks) AS bucket,
+          COUNT(*)::int AS requests, ${reconciliationBasisSql}
+        FROM usage_logs u
+        WHERE u.account_id = k.account_id
+          AND u.created_at >= w.ticks[1] AND u.created_at < w.ticks[cardinality(w.ticks)]
+        GROUP BY 1
+      ) charges`,
+    parameters,
   });
   for (const row of result.rows) {
     const idx = Number(row.idx), bucket = Number(row.bucket), accountId = Number(row.account_id);
@@ -88,7 +102,9 @@ async function readCharges(curves: Curve[], reads: Pick<Sub2ApiReadClient, "quer
     const expected = row.invalid || row.basis == null ? null : providerActualCostUsd(Number(row.basis), rate);
     const key = idx + ":" + bucket;
     const list = charges.get(key) ?? [];
-    list.push({ accountId, requests: Number(row.requests), rate, expected });
+    const missing = expected !== null ? undefined
+      : row.invalid || row.basis == null ? "本地费用或售卖倍率缺失" : "采样未取得探测倍率";
+    list.push({ accountId, requests: Number(row.requests), rate, expected, missing });
     charges.set(key, list);
   }
   return charges;
@@ -102,22 +118,27 @@ export async function reconcileWallets(rows: Row[], excluded: string[], ledger: 
     const first = points[0], last = points.at(-1);
     if (points.length < 2) issues.add("有效余额不足两次");
     const ledgerEntries = ledger.filter(e => e.wallet === wallet && first && last
-      && Date.parse(e.at) >= Date.parse(first.at) && Date.parse(e.at) < Date.parse(last.at));
-    let debit = 0, expected = 0, requests = 0, idleDebit = 0, maxGapMs = 0, rechargeExpected = 0;
-    let pricedIntervals = 0, pricedDebit = 0;
+      && Date.parse(e.at) >= first.ms && Date.parse(e.at) < last.ms);
+    let debit = 0, rechargeUsd = 0, expected = 0, requests = 0, idleDebit = 0, maxGapMs = 0, rechargeExpected = 0;
+    const comparable = issues.size === 0;
+    let pricedIntervals = 0, pricedDebit = 0, excludedRequests = 0;
+    let rechargeComplete = true;
+    const idleDrops = [];
+    const missingReasons = new Set<string>();
     const recharges = [];
     const intervals = [];
     const missing = new Set<number>();
     for (let i = 1; i < points.length; i++) {
       const a = points[i-1], b = points[i];
-      maxGapMs = Math.max(maxGapMs, Date.parse(b.at) - Date.parse(a.at));
-      const change = round(b.balance - a.balance);
+      maxGapMs = Math.max(maxGapMs, b.ms - a.ms);
+      const change = b.balance - a.balance;
       const usage = charges.get(idx + ":" + i) ?? [];
       let cost = 0, count = 0, complete = true;
       for (const charge of usage) {
         count += charge.requests;
         if (charge.expected === null) {
           missing.add(charge.accountId);
+          if (charge.missing) missingReasons.add(charge.missing);
           complete = false;
         } else cost += charge.expected;
       }
@@ -126,23 +147,35 @@ export async function reconcileWallets(rows: Row[], excluded: string[], ledger: 
         expected += cost;
         pricedIntervals++;
         pricedDebit += Math.max(-change, 0);
-      }
+      } else excludedRequests += count;
       if (change > 0) {
-        recharges.push({ from: a.at, at: b.at, amountUsd: change });
-        rechargeExpected += cost;
+        rechargeUsd += change;
+        recharges.push({ from: a.at, at: b.at, amountUsd: movement(change), requests: count,
+          expected: comparable && complete ? round(cost) : null });
+        if (complete) rechargeExpected += cost;
+        else rechargeComplete = false;
       } else {
         debit -= change;
-        if (!count) idleDebit -= change;
+        if (!count && change < 0) {
+          idleDebit -= change;
+          idleDrops.push({ from: a.at, at: b.at, amountUsd: movement(-change),
+            sampleAccountIds: [...b.rates.keys()].sort((a,b) => a-b) });
+        }
       }
-      if ((details && (change || count)) || (!details && change < 0)) intervals.push({
-        from: a.at, at: b.at, opening: a.balance, closing: b.balance, change,
+      const difference = complete && change <= 0 ? round(-change - cost) : null;
+      if (details ? change || count : comparable && difference !== null && difference > 0) intervals.push({
+        from: a.at, at: b.at, opening: a.balance, closing: b.balance, change: movement(change),
         requests: count, expected: complete ? round(cost) : null,
-        difference: complete && change <= 0 ? round(-change - cost) : null, usage,
+        difference, usage,
       });
     }
-    const partial = !issues.size && missing.size && pricedIntervals ? {
+    const unpriced = missing.size ? {
+      intervals: points.length - 1 - pricedIntervals, requests: excludedRequests,
+      debit: movement(debit - pricedDebit), reasons: [...missingReasons],
+    } : null;
+    const partial = comparable && missing.size && pricedIntervals ? {
       pricedIntervals, totalIntervals: points.length - 1, expected: round(expected),
-      debit: round(pricedDebit), difference: round(pricedDebit - expected),
+      debit: movement(pricedDebit), difference: round(pricedDebit - expected),
     } : null;
     if (missing.size) issues.add("用量或探测倍率缺失");
     const valid = !issues.size;
@@ -151,12 +184,14 @@ export async function reconcileWallets(rows: Row[], excluded: string[], ledger: 
       firstAt: first?.at ?? null, lastAt: last?.at ?? null, samples: points.length,
       opening: first?.balance ?? null, closing: last?.balance ?? null,
       maxGapMinutes: Math.ceil(maxGapMs / 60000), requests, recharges,
-      rechargeCount: recharges.length, rechargeUsd: round(recharges.reduce((sum, e) => sum + e.amountUsd, 0)),
-      ledgerEntries, partial,
-      expected: valid ? round(expected) : null, rechargeExpected: valid ? round(rechargeExpected) : null,
-      debit: points.length >= 2 ? round(debit) : null, idleDebit: valid ? round(idleDebit) : null,
+      rechargeCount: recharges.length, rechargeUsd: movement(rechargeUsd),
+      ledgerEntries, partial, unpriced,
+      idleIntervals: comparable ? idleDrops.length : null,
+      idleDrops: !comparable ? [] : details ? idleDrops : idleDrops.sort((a,b) => b.amountUsd - a.amountUsd).slice(0,5),
+      expected: valid ? round(expected) : null, rechargeExpected: comparable && rechargeComplete ? round(rechargeExpected) : null,
+      debit: points.length >= 2 ? movement(debit) : null, idleDebit: comparable ? movement(idleDebit) : null,
       difference: valid ? round(debit - expected) : null,
-      intervals: details ? intervals : intervals.filter(i => i.difference !== null && i.difference > 0)
+      intervals: details ? intervals : intervals
         .sort((a,b) => Number(b.difference) - Number(a.difference)).slice(0, 5),
     };
   }).sort((a,b) => (b.difference ?? b.partial?.difference ?? -Infinity)

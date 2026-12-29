@@ -6,13 +6,22 @@
     <summary id="reconcile-open">上游钱包对账 <span>核对 Sub2API 应扣、余额实扣与充值</span></summary>
     <div id="reconcile-view">
       <div class="reconcile-tools">
-        <label>对账周期 <select id="reconcile-days"><option value="1">近 24 小时</option><option value="3">近 3 天</option><option value="7">近 7 天</option></select></label>
-        <label>范围 <select id="reconcile-filter"><option value="positive">实扣高于应扣</option><option value="all">全部钱包</option><option value="missing">数据不足</option></select></label>
+        <div id="reconcile-days" role="group" aria-label="对账周期">
+          <button type="button" data-days="1" aria-pressed="true">近 24 小时</button>
+          <button type="button" data-days="3" aria-pressed="false">近 3 天</button>
+          <button type="button" data-days="7" aria-pressed="false">近 7 天</button>
+        </div>
+        <label>范围 <select id="reconcile-filter">
+          <option value="positive">实扣高于应扣</option><option value="all">全部钱包</option>
+          <option value="idle">无用量时下降</option><option value="unpriced">计价不全</option>
+          <option value="missing">数据不足</option>
+        </select></label>
+        <input id="reconcile-search" type="search" aria-label="在当前范围搜索钱包或账号" placeholder="钱包或账号 ID" />
         <button id="reconcile-refresh" class="query-command" type="button">重新对账</button>
       </div>
       <p role="status" id="reconcile-state"></p>
       <div id="reconcile-results"></div>
-      <p class="reconcile-note">单位为上游美元额度。每次上涨按净增记充值。实扣下限 = 期初 + 充值 − 期末。同期消费会低估实扣。差额还可能来自定价、共享消费或入账延迟，不能据此认定密钥泄露。点击钱包查看明细。</p>
+      <p class="reconcile-note">金额按上游美元额度显示。余额上涨按净增记充值，同期消费可能让实扣偏低。定价、共享消费和入账延迟都可能产生差额，不能据此认定密钥泄露。点击钱包查看明细。</p>
     </div>
   </details>
   <section id="quota-group-cards" class="quota-group-cards" aria-label="额度分组剩余比例">

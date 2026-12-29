@@ -29,6 +29,7 @@ import {
 import type {
   Sub2ApiReadClient,
   Sub2ApiReadPriority,
+  Sub2ApiReadRequest,
 } from "./sub2api-read-executor";
 import type { Sub2ApiRuntimeService } from "./sub2api-runtime-service";
 import { collectUserImpactFromDatabase } from "./user-impact-database";
@@ -264,6 +265,7 @@ export class OperationsService {
   private readonly upstreamBenchmark: UpstreamBenchmarkService;
   private readonly bugTeamCostMonitor: BugTeamCostMonitor;
   private readonly quotaSource: QuotaHistorySource;
+  private readonly reconciliationReads = new Map<string, ReturnType<OperationsService["loadReconciliation"]>>();
   private quotaSummaryCache: { payload: Record<string, unknown>; capturedAt: string } | null = null;
   private quotaSummaryInFlight: Promise<Record<string, unknown>> | null = null;
 
@@ -826,14 +828,38 @@ export class OperationsService {
       )
       : [];
     await this.store.setUpstreamUsageCache(results, samples, monitorApiAmountUsdTotal);
+    this.reconciliationReads.clear();
     if (samples.length) this.quotaSource.invalidate();
   }
 
   async walletReconciliation(days: number, details: boolean) {
+    const key = days + ":" + details;
+    const pending = this.reconciliationReads.get(key);
+    if (pending) return pending;
+    const read = this.loadReconciliation(days, details);
+    this.reconciliationReads.set(key, read);
+    try { return await read; }
+    finally {
+      if (this.reconciliationReads.get(key) === read) this.reconciliationReads.delete(key);
+    }
+  }
+
+  private async loadReconciliation(days: number, details: boolean) {
+    const started = performance.now();
     const end = new Date().toISOString();
     const start = new Date(Date.parse(end) - days * 86400000).toISOString();
     const excluded = this.config.operations.upstreamManagement.quotaMonitor?.excludedWalletKeys ?? [];
     const rows = await this.store.walletReconciliationSamples(start, end);
+    const sampled = performance.now();
+    let queueMs = 0, queryMs = 0;
+    const reads = {
+      query: async <Row extends Record<string, unknown>>(input: Sub2ApiReadRequest) => {
+        const result = await this.reads.query<Row>(input);
+        queueMs += result.queueDurationMs;
+        queryMs += result.queryDurationMs;
+        return result;
+      },
+    };
     let ledger = null;
     try {
       ledger = readUpstreamRechargeCosts(this.config.operations.upstreamRechargeLedgerPath)
@@ -842,11 +868,18 @@ export class OperationsService {
     } catch {
       // The independent CNY ledger is optional evidence, never a USD credit.
     }
-    const wallets = await reconcileWallets(records(rows), excluded, ledger ?? [], this.reads, details);
+    const wallets = await reconcileWallets(records(rows), excluded, ledger ?? [], reads, details);
+    const reconciled = performance.now();
     const ids = [...new Set(wallets.flatMap(w => w.accountIds))];
     const today = ids.length ? await this.store.getUpstreamUsageCache(ids)
-      .then(rows => compareDailyUsage(records(rows), this.reads, end)).catch(() => null) : [];
-    return { ok: true, start, end, ledgerAvailable: ledger !== null, wallets, today, mutation: false };
+      .then(rows => compareDailyUsage(records(rows), reads, end)).catch(() => null) : [];
+    const finished = performance.now();
+    const timing = {
+      samplesMs: Math.round(sampled - started), reconcileMs: Math.round(reconciled - sampled),
+      todayMs: Math.round(finished - reconciled), totalMs: Math.round(finished - started),
+      queueMs: Math.round(queueMs), queryMs: Math.round(queryMs),
+    };
+    return { ok: true, start, end, ledgerAvailable: ledger !== null, wallets, today, timing, mutation: false };
   }
 
   async walletFlow(days: number, details: boolean) {
