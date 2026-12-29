@@ -518,6 +518,9 @@ export class AdminHttpClient {
     if (end) query.set("end",end);
     return this.request(`/api/observability/report?${query}`,{},60000);
   }
+  observationUpstreamMargin(): Promise<Record<string,unknown>> {
+    return this.request("/api/observability/upstream-margin");
+  }
   observationConsumptionStalls(start?: string | null,end?: string | null): Promise<Record<string,unknown>> {
     const query=new URLSearchParams();
     if (start) query.set("start",start);

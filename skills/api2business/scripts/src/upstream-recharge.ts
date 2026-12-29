@@ -116,7 +116,7 @@ function workflowSummary(workflow: Row, workflowId: string): Record<string, unkn
 }
 
 function nextStatusCommand(workflowId: string): string {
-  return `upstreams recharge-status --id ${workflowId} --over-api`;
+  return `upstreams recharge-status --id ${workflowId} --over-api <absolute-http(s)-URL>`;
 }
 
 export function normalizeRechargeWallet(value: string): string {
@@ -221,6 +221,7 @@ export async function verifyRechargeWorkflow(
   const mutation = typeof accounting.mutation === "boolean" ? accounting.mutation : null;
   const workflowBaseUrl = normalizeUpstreamWallet(String(workflowAccount.baseUrl ?? ""));
   const workflowWalletIds = uniqueSortedIds(result.walletAccountIds);
+  const held = uniqueSortedIds(result.marginHeldAccountIds);
   const workflowRechargeCny = finiteNumber(workflowAccount.rechargeCny);
   const workflowRechargeCount = finiteNumber(workflowAccount.rechargeCount);
   const workflowStatus = text(workflowAccount.status, 80);
@@ -268,6 +269,7 @@ export async function verifyRechargeWorkflow(
     };
   }
 
+  const anchorHeld = held.includes(currentAccount.id);
   const checks = [
     { name: "accounting.operationId", ok: operationId === expectedOperationId, expected: expectedOperationId, actual: operationId },
     { name: "accounting.entryId", ok: entryId !== null && entryId.length > 0, expected: "non-empty", actual: entryId },
@@ -280,7 +282,10 @@ export async function verifyRechargeWorkflow(
     { name: "account.status", ok: currentAccount.status === workflowStatus, expected: workflowStatus, actual: currentAccount.status },
     { name: "account.schedulable", ok: currentAccount.schedulable === workflowSchedulable, expected: workflowSchedulable, actual: currentAccount.schedulable },
     { name: "account.status-healthy", ok: currentAccount.status === "active", expected: "active", actual: currentAccount.status },
-    { name: "account.schedulable-healthy", ok: currentAccount.schedulable === true, expected: true, actual: currentAccount.schedulable },
+    { name: "account.schedulable-healthy", ok: currentAccount.schedulable === !anchorHeld, expected: !anchorHeld, actual: currentAccount.schedulable },
+    { name: "wallet.marginHeld", ok: held.every(id=>workflowWalletIds.includes(id) &&
+      snapshot.accounts.some(a=>a.id===id && !a.schedulable)), expected:boundedIds(held), actual:boundedIds(
+        snapshot.accounts.filter(a=>held.includes(a.id) && !a.schedulable).map(a=>a.id)) },
     { name: "wallet.accountIds", ok: sameIds(workflowWalletIds, snapshot.accountIds), expected: boundedIds(workflowWalletIds), actual: boundedIds(snapshot.accountIds) },
   ];
   const verified = checks.every((check) => check.ok);

@@ -1,3 +1,4 @@
+import { marginStatus } from "./upstream-margin-monitor";
 import { channelHealth } from "./observability-channels";
 import { observationPath } from "./observation-path";
 import { observationErrorKind } from "./observation-write";
@@ -186,6 +187,7 @@ export function observerCoverage(instances: Row[], start: string, end: string) {
 }
 
 export class OperationalObservability {
+  async upstreamMargin() { return marginStatus(this.config,this.store,true); }
   readonly instanceId = crypto.randomUUID();
   readonly startedAt = new Date().toISOString();
   private failedWrites = 0;
@@ -391,12 +393,13 @@ export class OperationalObservability {
     await this.flushObservations();
     // The local evidence, observer history and wallet snapshot are
     // independent. All native queries still go through the same broker.
-    const [query, http, sourceCoverage, walletSnapshot, channels] = await Promise.all([
+    const [query, http, sourceCoverage, walletSnapshot, channels, upstreamMargin] = await Promise.all([
       this.reportUsage(window),
       this.store.httpObservationFacts(window.start,window.end),
       this.reportCoverage(window),
       this.reportWallets(window),
       channelHealth(this.reads,window),
+      marginStatus(this.config,this.store).catch(()=>({ok:false,status:"unavailable"})),
     ]);
     const facts=row(query.rows[0]?.facts);
     const {cache, capturedAt, consumptionStalls} = walletSnapshot;
@@ -440,7 +443,7 @@ export class OperationalObservability {
         latencySlo:slo(finite(http.latency_p95_ms),settings.api2businessLatencyP95Ms,"max",coverage.complete) },
       wallets:walletGovernance(facts.accounts ?? [],cache,this.config,capturedAt),
       cost:valueCosts(facts.costAccounts),
-      consumptionStalls,
+      consumptionStalls, upstreamMargin,
     };
     await this.store.completeSnapshot(`observability:${id}`,"observability.v1",payload,capturedAt);
     return payload;

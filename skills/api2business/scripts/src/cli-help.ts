@@ -15,7 +15,7 @@ function help(): Record<string, unknown> {
     ok: true,
     usage: "bun skills/api2business/scripts/api2business-cli.ts --config config/api2business.example.yaml [--over-api <absolute-http(s)-URL>] <command>",
     commands: [
-      "config validate | config wallet-reviews --file <reviews.json> [--confirm] | config web-profiles [--confirm] | config economics --file <json> [--confirm] | config add-scope --scope <name> --file <YAML> [--confirm] | config idle-probes --file <scope-policy.json> [--confirm] | config ranking-internal-users --file <identities.json> [--confirm]",
+      "config validate | config upstream-margin --file <policy.json> [--confirm] | config wallet-reviews --file <reviews.json> [--confirm] | config web-profiles [--confirm] | config economics --file <json> [--confirm] | config add-scope --scope <name> --file <YAML> [--confirm] | config idle-probes --file <scope-policy.json> [--confirm] | config ranking-internal-users --file <identities.json> [--confirm]",
       "backend check",
       "scores get|refresh|rank [--calls N] [--account <id-or-name>] [--group <id-or-exact-name>]|aggregate-smoke",
       "scores pool-quality-refresh [--wait --scope <configured-scope>] --over-api <absolute-http(s)-URL>",

@@ -777,6 +777,12 @@ export function observabilityActionHelp(action: string): Record<string, unknown>
     behavior: "只读两窗消耗停滞读模型；强触发、watch 与 demand-insufficient 分别保留，不修改供给或调度。",
     verification: "核对 summary、alerts、逐账号 classification/reasonCodes、余额新鲜度、两窗真实成本和平台流量降幅。",
   };
+  if (action === "upstream-margin") return {
+    ok:true,command:"observability upstream-margin",
+    usage:`${entry} observability upstream-margin --over-api <absolute-http(s)-URL> [--json]`,
+    behavior:"只读最近一次滚动外客毛利、亏损告警、自动停调和冻结样本复算，不触发调度变更。",
+    verification:"核对 status、window、sampledPolicy、summary、records 和 recovery。"
+  };
   if (action === "margin") return {
     ok: true, command: "observability margin",
     usage: `${entry} observability margin [--days 7|30] --over-api <absolute-http(s)-URL> [--include-records] [--json]`,
@@ -877,6 +883,10 @@ export function operationHelp(args: string[]): Record<string, unknown> | null {
     usage:"gateway verify-retirement --account-id <id> --model <exact-id> --over-api <absolute-http(s)-URL> [--json]",
     behavior:"仅用已绑定的独立测试分组。先确认原生准入收敛，再检查模型目录和两种 HTTP 接口的退役错误。不创建凭据，不发送推理内容。"};
   if (position("config","add-scope") >= 0) return {ok:true, command:"config add-scope", usage:"config add-scope --scope <name> --file <YAML> [--confirm]", behavior:"从 YAML 预览新增指定作用域，确认后仅写本地 owning YAML。已存在的不同策略不覆盖。"};
+  if (position("config","upstream-margin") >= 0) return {ok:true,command:"config upstream-margin",
+    usage:"config upstream-margin --file <policy.json> [--confirm] [--json]",
+    behavior:"预览完整策略 mode (observe/enforce)、windowHours、recentHours、minRequests、minLossCny。确认后仅替换本地 YAML 的 quotaMonitor.upstreamMargin。",
+    verification:"热加载后用 observability upstream-margin 核对策略及自动采样窗口。"};
   if (position("config","wallet-reviews") >= 0) return {ok:true,command:"config wallet-reviews",
     usage:"config wallet-reviews --file <reviews.json> [--confirm] [--json]",
     behavior:"预览完整的钱包计价、单次用量和历史差异核查清单。--confirm 只替换本地 YAML 的 quotaMonitor.walletReviews，不改账本。",

@@ -1104,6 +1104,10 @@ export function createHandler(
           throw error;
         }
       }
+      if (request.method === "GET" && url.pathname === "/api/observability/upstream-margin") {
+        if (!observability) return json({ok:false,error:"observability unavailable"},503);
+        return json(await observability.upstreamMargin());
+      }
       if (request.method === "GET" && url.pathname === "/api/observability/consumption-stalls") {
         if (!observability) return json({ok:false,error:"observability unavailable"},503);
         try { return json(await observability.consumptionStalls(url.searchParams.get("start"),url.searchParams.get("end"))); }

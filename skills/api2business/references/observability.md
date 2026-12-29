@@ -51,6 +51,23 @@ bun skills/api2business/scripts/api2business-cli.ts observability web-performanc
   用 `started`、`elapsedMs`、`recentLoopMaxMs` 对齐请求，
   看 `top`、`seconds` 的文件、函数和命中数。空闲采样不能推断负载下的响应时间。
 
+## 上游自动核算
+
+```bash
+bun skills/api2business/scripts/api2business-cli.ts observability upstream-margin --over-api https://api2business.hwpod.com --json
+```
+
+- 先看 `status`、`window`、`ageSeconds` 和 `sampledPolicy`。
+  `policy` 是当前配置，修改后下一轮采样才更新核算结果。
+- `summary.lossAmounts` 列出负毛利，`uncertainCosts` 列出成本缺口。
+  `records` 列出逐账号收入、已知成本、核查调整和两窗毛利。
+  `recovery` 记录停调归属、冻结样本、回放结果和保本采购单价。
+  口径见[上游亏损与恢复评估](../../../docs/specs/operational-observability.md#上游亏损与恢复评估)。
+- 用 `config upstream-margin --file <policy.json>` 预览。
+  文件示例为 `{"mode":"observe","windowHours":24,"recentHours":2,"minRequests":20,"minLossCny":1}`。
+  追加 `--confirm` 仅写入本地策略。核对观察结果后可改为 `enforce`。
+  切回 `observe` 停止新动作，已有停调不会自动解除。
+
 ## 最短操作
 
 - [巡检执行与交付](../../../docs/specs/operational-observability.md#自动巡检执行与交付)

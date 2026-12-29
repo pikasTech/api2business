@@ -804,7 +804,7 @@ export class OperationsService {
     return { ok: true, mutation: true, accountId, baseUrl, remainingUsd, observedAt, valuesPrinted: false };
   }
 
-  async setUpstreamUsageCache(results: Array<Record<string, unknown>>, apiAmountUsdTotal: number | null = null, recordSample = false): Promise<void> {
+  async setUpstreamUsageCache(results: Array<Record<string, unknown>>, apiAmountUsdTotal: number | null = null, recordSample = false) {
     const policy = readUpstreamValuationPolicy(this.config.operations.ledgerYamlPath);
     const sampledAt = new Date().toISOString();
     const rateForWallet = (wallet: string) => upstreamBalanceRateByWallet(wallet, policy.defaultCnyPerApiUsd, policy.walletCnyPerApiUsd);
@@ -833,6 +833,7 @@ export class OperationsService {
     await this.store.setUpstreamUsageCache(results, samples, monitorApiAmountUsdTotal);
     this.reconciliationReads.clear();
     if (samples.length) this.quotaSource.invalidate();
+    return samples;
   }
 
   async walletReconciliation(days: number, details: boolean) {
