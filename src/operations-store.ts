@@ -825,6 +825,18 @@ export class OperationsStore {
     this.usageRead = undefined;
   }
 
+  async walletReconciliationSamples(start: string, end: string) {
+    return await this.readQuery(() => this.pools.get("history")`
+      SELECT wallet_key, account_id, COALESCE(source_queried_at,sampled_at) AS at,
+        remaining_usd, probe_ok, cny_per_usd, account_cost_inputs
+      FROM api2business_upstream_quota_samples
+      WHERE sampled_at >= ${start} AND sampled_at < ${end}
+        AND COALESCE(source_queried_at,sampled_at) >= ${start}
+        AND COALESCE(source_queried_at,sampled_at) < ${end}
+      ORDER BY at, sampled_at DESC, wallet_key
+    `, this.readTimeoutMs, "history");
+  }
+
   async walletFlowSamples(start: string, end: string) {
     return await this.readQuery(() => this.sql`
       SELECT wallet_key, COALESCE(source_queried_at,sampled_at) AS at, remaining_usd, cny_per_usd

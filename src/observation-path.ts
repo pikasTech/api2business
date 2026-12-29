@@ -5,7 +5,7 @@ const observedPaths = new Set([
   "operations/procurement", "operations/oauth-cost", "operations/idle-probe", "operations/idle-probe/summary",
   "operations/idle-probe/coverage", "operations/idle-probe/history", "operations/idle-probe/reconcile",
   "upstreams/options", "upstreams/benchmarks", "upstreams/usage-cache", "upstreams/usage-cache/restore",
-  "upstreams/quota-monitor-usage", "upstreams/wallet-flow", "upstreams/quota-summary", "upstreams/quota-monitor-snapshot",
+  "upstreams/quota-monitor-usage", "upstreams/wallet-reconciliation", "upstreams/wallet-flow", "upstreams/quota-summary", "upstreams/quota-monitor-snapshot",
   "upstreams/recharge-candidates", "upstreams/capacity", "upstreams/pool-quality", "upstreams/pool-quality/errors",
   "upstreams/usage", "upstreams/models-sync", "upstreams/model-alias", "upstreams/quota-monitor/sample",
   "upstreams/initialize", "upstreams/template", "upstreams/isolation", "upstreams/recover", "upstreams/pause",

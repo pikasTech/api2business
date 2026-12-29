@@ -248,3 +248,14 @@
 - 核对突增前后的连续性、冲正、采样缺口及充值账本。
   两次采样之间的充值和消费只能看到净变化。余额增加包含赠额、退款等可能性。
   余额下降也可能包含到期或人工调整，不直接写入利润或实付账本。
+
+## 上游钱包对账
+
+打开 `/quota-monitor#reconciliation`，或执行以下只读命令。
+默认按正差额优先排序。去掉 `--include-records` 时每个钱包仅返回差额最大的五个正差区间及所有净增。
+窗口与辅助证据见[上游钱包对账](../../../docs/specs/operational-observability.md#上游钱包对账)。
+
+```bash
+bun skills/api2business/scripts/api2business-cli.ts upstreams quota-monitor reconcile \
+  --days 1 --include-records --over-api https://api2business.hwpod.com --json
+```

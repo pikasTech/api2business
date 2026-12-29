@@ -287,6 +287,9 @@ test("operation help returns action-specific contracts without loading config", 
   expect(String(errorsCommitStage?.usage)).toContain("--request-id");
   expect(String(errorsCommitStage?.verification)).toContain("missingReason");
 
+  const walletReconcile = operationHelp(["upstreams", "quota-monitor", "reconcile", "--help"]);
+  expect(walletReconcile).toMatchObject({ ok: true, command: "upstreams quota-monitor reconcile" });
+  expect(walletReconcile?.usage).toContain("--days 1|3|7");
   const quotaSample = operationHelp(["upstreams", "quota-monitor", "sample", "--help"]);
   expect(quotaSample).toMatchObject({ ok: true, command: "upstreams quota-monitor sample" });
   expect(String(quotaSample?.usage)).toContain("--confirm");

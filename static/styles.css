@@ -1797,3 +1797,30 @@ body[data-page=observability] .slo-pending::before { position: absolute; top: 65
 @container ranking (644px <= width < 744px) { .ranking-table { --count: 5; } }
 @container ranking (744px <= width < 844px) { .ranking-table { --count: 6; } }
 @container ranking (844px <= width < 942px) { .ranking-table { --count: 7; } }
+
+#reconciliation { margin: 14px 0; border-block: 1px solid var(--line); }
+#reconcile-open { cursor: pointer; color: var(--signal); font-size: 16px; font-weight: 700; padding: 14px 0; }
+#reconcile-open span, .reconcile-note { color: var(--muted); font: 13px/1.6 var(--sans); }
+#reconcile-open span { margin-left: 12px; }
+.reconcile-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.reconcile-tools label, #reconcile-state { font-size: 14px; line-height: 1.7; }
+.reconcile-tools select { background: var(--surface); color: var(--paper); border: 1px solid var(--line); border-radius: 4px; padding: 7px; }
+#reconcile-results .table-wrap { max-height: 58vh; }
+#reconcile-results table { min-width: 1060px; }
+#reconcile-results :is(th,td):not(:first-child) { text-align: right; }
+#reconcile-results button { background: none; color: var(--signal); border: none; padding: 6px 0; font-weight: 600; }
+.reconcile-positive { color: var(--warning); }
+.reconcile-evidence { white-space: normal; overflow-wrap: anywhere; line-height: 1.6; padding: 8px; }
+.reconcile-evidence p { margin: 6px 0; color: var(--muted); }
+@media (max-width: 800px) {
+  #reconcile-open span { display: block; margin: 4px 0 0; }
+  .reconcile-tools { gap: 8px; }
+  .reconcile-tools label { display: grid; font-size: 13px; }
+  .reconcile-tools button { align-self: end; padding-inline: 8px; }
+  #reconcile-results table, #reconcile-results tbody { display: block; min-width: 0; }
+  #reconcile-results thead { display: none; }
+  #reconcile-results tr { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); padding: 10px; gap: 8px; border-bottom: 1px solid var(--line); }
+  #reconcile-results tr td { display: block; height: auto; padding: 0; text-align: left; border: 0; white-space: normal; overflow-wrap: anywhere; }
+  #reconcile-results td:first-child, #reconcile-results td:last-child { grid-column: 1/-1; }
+  #reconcile-results td[data-label]:not(:first-child)::before { content: attr(data-label); display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+}

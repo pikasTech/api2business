@@ -1,3 +1,4 @@
+import { bindReconciliation } from "./wallet-reconciliation.js"
 import { quotaAssets } from './cards-quota-monitor.js'
 import { boot, $, requestJson } from './app.js'
 import { escapeHtml } from './format.js'
@@ -143,6 +144,7 @@ let quotaMonitorLoading = false
 let quotaMonitorAutoTimer = null
 
 async function quotaMonitorPage() {
+  bindReconciliation(requestJson)
   const filterBar = $('#quota-monitor-filters')
   if (filterBar && filterBar.dataset.bound !== '1') {
     filterBar.dataset.bound = '1'

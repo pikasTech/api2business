@@ -1088,6 +1088,7 @@ async function remote(parsed: Parsed, config: ReturnType<typeof loadConfig>, tar
     return await client.upstreamUsageCacheRead(accountIds);
   }
   if (group === "upstreams" && action === "quota-monitor") {
+    if (parsed.command[2] === "reconcile") return await client.walletReconciliation(parsed.days ?? 1, parsed.includeRecords);
     if (parsed.command[2] === "flow") return await client.walletFlow(parsed.days ?? 7, parsed.includeRecords);
     if (parsed.command[2] === "snapshot") return await client.quotaMonitorSnapshot();
     if (parsed.command[2] === "sample") {
@@ -1112,7 +1113,7 @@ async function remote(parsed: Parsed, config: ReturnType<typeof loadConfig>, tar
       });
     }
     if (parsed.command[2] === "measure") return await measureQuotaMonitor(client, parsed.mode ?? "snapshot", parsed.rounds ?? 1);
-    throw new Error("upstreams quota-monitor requires flow, snapshot, sample, or measure");
+    throw new Error("upstreams quota-monitor requires reconcile, flow, snapshot, sample, or measure");
   }
   if (group === "upstreams" && action === "quota-summary") return await client.upstreamQuotaSummary();
   if (group === "upstreams" && action === "recharge-candidates") return await client.upstreamRechargeCandidates();
