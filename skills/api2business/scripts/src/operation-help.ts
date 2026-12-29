@@ -780,7 +780,7 @@ export function observabilityActionHelp(action: string): Record<string, unknown>
   if (action === "margin") return {
     ok: true, command: "observability margin",
     usage: `${entry} observability margin [--days 7|30] --over-api <absolute-http(s)-URL> [--include-records] [--json]`,
-    options: {...common, "--days":"趋势自然日数，默认 7，可选 30", "--include-records":"附每日汇总，不输出用户明细"},
+    options: {...common, "--days":"趋势自然日数，默认 7，可选 30", "--include-records":"附每日汇总及按账号、模型、售卖倍率分组的销售毛利，不输出用户明细"},
     behavior: "刷新用量榜单快照和趋势，按面板口径核算销售毛利与自用成本，不修改计价配置或账本。",
     verification: "先核对查询时间、records、walletRateRecords 与 missingRecords。成本读取失败保留可用结果并非零退出。",
   };
@@ -877,6 +877,10 @@ export function operationHelp(args: string[]): Record<string, unknown> | null {
     usage:"gateway verify-retirement --account-id <id> --model <exact-id> --over-api <absolute-http(s)-URL> [--json]",
     behavior:"仅用已绑定的独立测试分组。先确认原生准入收敛，再检查模型目录和两种 HTTP 接口的退役错误。不创建凭据，不发送推理内容。"};
   if (position("config","add-scope") >= 0) return {ok:true, command:"config add-scope", usage:"config add-scope --scope <name> --file <YAML> [--confirm]", behavior:"从 YAML 预览新增指定作用域，确认后仅写本地 owning YAML。已存在的不同策略不覆盖。"};
+  if (position("config","wallet-reviews") >= 0) return {ok:true,command:"config wallet-reviews",
+    usage:"config wallet-reviews --file <reviews.json> [--confirm] [--json]",
+    behavior:"预览完整的钱包计价与单次用量核查清单。--confirm 只替换本地 YAML 的 quotaMonitor.walletReviews，不改账本。",
+    verification:"重载后用 upstreams quota-monitor reconcile 核对原差额、调整项和剩余差额。"};
   if (position("config","economics") >= 0) return {ok:true, command:"config economics",
     usage:"config economics --file <json> [--confirm] [--json]",
     behavior:"可传 codexCostWeight、balanceUnitCny 或 accountCostCnyPerApiUsd（账号 ID 到原始 API 美元人民币单价的完整映射，{} 清空）。默认预览，确认后写入本地 YAML，重启 API 生效。不改变支付设置。也可单独传 walletCnyPerApiUsd（单个 HTTPS 钱包地址到正数汇率的映射），仅更新账本中该钱包，后续采样直接读取。",verification:"钱包汇率用 upstreams usage --accounts <ID> 和 upstreams list 回读同步费率。其他配置用 native start --component api --no-build 后核对调度 plan、priority history 和用户用量。"};
@@ -913,9 +917,9 @@ export function operationHelp(args: string[]): Record<string, unknown> | null {
   const quotaMonitorSample = position("upstreams", "quota-monitor");
   if (quotaMonitorSample >= 0 && args[quotaMonitorSample + 2] === "reconcile") return {
     ok:true, command:"upstreams quota-monitor reconcile",
-    usage:`${entry} upstreams quota-monitor reconcile [--days 1|3|7] [--include-records] --over-api <absolute-http(s)-URL> --json`,
+    usage:`${entry} upstreams quota-monitor reconcile [--days 1|3|7] [--accounts <ids>] [--include-records] --over-api <absolute-http(s)-URL> --json`,
     behavior:"只读钱包实扣下限与 Sub2API 应扣，默认近 24 小时，明细按观测区间列出有变动或请求的记录。",
-    verification:"每次余额上涨按净增记充值。核对实际覆盖时间、缺失倍率和正差额。正差额不能证明密钥泄露。",
+    verification:"每次余额上涨按净增记充值。核对实际覆盖时间、原差额、核查调整和剩余正差额。--accounts 另读所选上游逐日统计，空数组代表缺证。正差额不能证明密钥泄露。",
   };
   if (quotaMonitorSample >= 0 && args[quotaMonitorSample + 2] === "flow") return {
     ok:true, command:"upstreams quota-monitor flow",

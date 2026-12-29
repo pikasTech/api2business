@@ -1,3 +1,4 @@
+import { dailyWalletCosts } from "./daily-wallet-costs";
 import { boundedErrorMessage } from "./operation-error";
 import type { AppConfig, UpstreamSchedulingV2Scope } from "./config";
 import { probeWalletEvidence } from "./probe-wallet-evidence";
@@ -46,8 +47,9 @@ import { collectDailyProfitFacts } from "./daily-profit-facts";
 import { buildDailyProfitReport } from "./daily-profit";
 import { BugTeamCostMonitor } from "./bugteam-cost-monitor";
 import { readAccountImportCosts } from "./account-import-cost-ledger";
-import { compareDailyUsage, compareRepeatedUsage } from "./wallet-usage-comparison";
-import { readWalletUsage, summarizeWallets } from "./wallet-reconciliation";
+import { reviewDaily } from "./wallet-daily-review";
+import { compareDailyUsage } from "./wallet-usage-comparison";
+import { readWalletUsage, summarizeWallets, walletTotals } from "./wallet-reconciliation";
 import { compareRateHistory } from "./wallet-rate-history";
 import { walletFlows } from "./wallet-flow";
 import { readUpstreamRechargeCosts } from "./upstream-recharge-ledger";
@@ -869,21 +871,21 @@ export class OperationsService {
     } catch {
       // The independent CNY ledger is optional evidence, never a USD credit.
     }
-    const usage = await readWalletUsage(records(rows), excluded, reads);
+    const usage = await readWalletUsage(records(rows), excluded, reads, this.config.operations.upstreamManagement.quotaMonitor?.walletReviews);
     const wallets = summarizeWallets(usage, ledger ?? [], details);
     const reconciled = performance.now();
     const ids = [...new Set(wallets.flatMap(w => w.accountIds))];
-    const today = ids.length ? await this.store.getUpstreamUsageCache(ids)
-      .then(rows => compareDailyUsage(records(rows), reads, end)).catch(() => null) : [];
-    const rateHistory = today === null ? null : compareRateHistory(usage, today);
-    const repeatedToday = today === null ? null : compareRepeatedUsage(wallets, today);
+    const keys = ids.length ? await this.store.getUpstreamUsageCache(ids)
+      .then(rows => compareDailyUsage(records(rows), reads, end, usage.rules)).catch(() => null) : [];
+    const rateHistory = keys === null ? null : compareRateHistory(usage, keys);
+    const daily = keys === null ? {today:null,repeatedToday:null,dailyTotals:null} : reviewDaily(wallets,keys,rateHistory ?? []);
     const finished = performance.now();
     const timing = {
       samplesMs: Math.round(sampled - started), reconcileMs: Math.round(reconciled - sampled),
       todayMs: Math.round(finished - reconciled), totalMs: Math.round(finished - started),
       queueMs: Math.round(queueMs), queryMs: Math.round(queryMs),
     };
-    return { ok: true, start, end, ledgerAvailable: ledger !== null, wallets, today, repeatedToday, rateHistory, timing, mutation: false };
+    return { ok: true, start, end, ledgerAvailable: ledger !== null, wallets, walletTotals:walletTotals(wallets), ...daily, rateHistory, timing, mutation: false };
   }
 
   async walletFlow(days: number, details: boolean) {
@@ -1186,57 +1188,42 @@ export class OperationsService {
         .filter((entry) => entry.occurredOn === day),
       ...yamlUpstreamEntries,
     ];
-    const usageRows = await this.store.getUpstreamUsageCache([]) as Array<Record<string, unknown>>;
-    const usageByWallet = latestSuccessfulUsageByWallet(usageRows, this.config.sub2api.newApiCredentials);
-    const rechargeByWallet = new Map<string, number>();
-    const walletRemaining = new Map<string, number>();
-    const missingWallets = new Set<string>();
-    for (const entry of upstreamEntries) {
-      const baseUrl = configuredWalletKey(entry.baseUrl ?? entry.accountName, this.config.sub2api.newApiCredentials);
-      const usage = usageByWallet.get(baseUrl);
-      rechargeByWallet.set(baseUrl, (rechargeByWallet.get(baseUrl) ?? 0) + entry.amountCny);
-      const rawRemaining = object(usage?.quota).remaining;
-      const remaining = rawRemaining === null || rawRemaining === undefined ? Number.NaN : Number(rawRemaining);
-      const unit = String(object(usage?.quota).unit ?? "");
-      if (usage?.ok === true && unit === "USD" && Number.isFinite(remaining)) {
-        walletRemaining.set(baseUrl, Math.max(walletRemaining.get(baseUrl) ?? 0, remaining));
-      } else {
-        missingWallets.add(baseUrl);
-      }
+    const {startUtc,endUtc} = facts.window as {startUtc:string;endUtc:string};
+    const excluded = this.config.operations.upstreamManagement.quotaMonitor?.excludedWalletKeys ?? [];
+    const entries = upstreamEntries.map(e=>({
+      wallet:configuredWalletKey(e.baseUrl ?? e.accountName,this.config.sub2api.newApiCredentials),amountCny:e.amountCny,
+    }));
+    const warnings:string[] = [];
+    let observations:Record<string,unknown>[] = [];
+    try {
+      observations = records(await this.store.dailyWalletSamples(startUtc,endUtc));
+    } catch {
+      warnings.push("钱包采样读取失败，仅可核算已登记的采购，未登记金额未知");
     }
-    const valuation = readUpstreamValuationPolicy(this.config.operations.ledgerYamlPath);
-    const balanceRate = valuation.defaultCnyPerApiUsd;
-    const balanceRateByWallet = valuation.walletCnyPerApiUsd;
-    const upstreamCapitalCny = [...rechargeByWallet].reduce((sum, [wallet, recharge]) =>
-      sum + Math.min(
-        recharge,
-        (walletRemaining.get(wallet) ?? 0) * upstreamBalanceRateByWallet(wallet, balanceRate, balanceRateByWallet),
-      ), 0);
+    const procurement = dailyWalletCosts(observations,excluded,startUtc,endUtc,entries);
+    if (!procurement.wallets.some(w=>w.lastAt)) warnings.push("当日无有效余额采样，未登记采购与实际消耗未知");
+    if (procurement.coverage.missingOpening.length) warnings.push(`${procurement.coverage.missingOpening.length} 个钱包缺少期初基线，首笔变动未知`);
+    if (procurement.inferredCount) warnings.push(`${procurement.inferredCount} 笔未登记采购按余额净增估算，金额不含采样间隔内同时发生的消费`);
+    const balanceRate = readUpstreamValuationPolicy(this.config.operations.ledgerYamlPath).defaultCnyPerApiUsd;
     const rate = Number(profit.deferredCostRateCnyPerApiUsd);
     if (!Number.isFinite(rate) || rate <= 0) throw new Error("profit.deferredCostRateCnyPerApiUsd must be a positive number");
     const period = day.slice(0, 7);
     const undatedEntries = [...revenues, ...costs]
       .filter((row) => row.period === period && typeof row.occurredOn !== "string").length;
-    const warnings: string[] = [];
     if (undatedEntries > 0) warnings.push(`${undatedEntries} 条月度 YAML 账目没有 occurredOn，未纳入自然日核算`);
     if (duplicateAcquisitionIds.length > 0) warnings.push(`YAML 采购账号 #${duplicateAcquisitionIds.join(", #")} 已由导入账本计费，本次去重`);
-    if (missingWallets.size > 0) {
-      warnings.push(`上游余额资本缺少 ${missingWallets.size} 个充值钱包的可用 USD 快照，暂按 0 资本：${[...missingWallets].join(", ")}`);
-    }
+    if (procurement.coverage.missingWallets.length) warnings.push("缺少余额采样的已登记钱包暂按登记金额计消耗");
     return buildDailyProfitReport(facts, {
       manualIncomeCny: Number(cash.income_cny ?? 0),
       manualExpenseCny: Number(cash.expense_cny ?? 0),
       yamlIncomeCny,
       yamlCostCny,
       procurementRefundCny,
-      upstreamRechargeCny: upstreamEntries.reduce((sum, entry) => sum + entry.amountCny, 0),
-      upstreamCapitalCny,
+      procurement,
+      upstreamRechargeCny: procurement.rechargeCny,
+      upstreamCapitalCny: procurement.capitalChangeCny,
       upstreamBalanceCnyPerApiUsd: balanceRate,
-      upstreamCapitalCoverage: {
-        rechargeWalletCount: rechargeByWallet.size,
-        capitalizedWalletCount: walletRemaining.size,
-        missingWallets: [...missingWallets],
-      },
+      upstreamCapitalCoverage: procurement.coverage,
       deferredCostRateCnyPerApiUsd: rate,
       warnings,
     });

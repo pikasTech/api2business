@@ -94,6 +94,9 @@ bun skills/api2business/scripts/api2business-cli.ts web screenshot \
   分层展开时可重复传入，按参数顺序等待和点击展示控件。
   如 `--click-selector '#reconcile-open' --click-selector '#reconcile-results tbody tr:first-child [data-wallet-index]'`
   依次打开对账面板和首个匹配的钱包。
+  选择 `[data-reconcile-filter="adjusted"]` 查看有核查调整的钱包。
+  核对原差额、充值段、计价、单次额外用量和剩余差额。
+  用 `history` 和 `repeated` 分别验证历史倍率及相同统计只算一次。
 - `--full-page` 展开页面，内部滚动容器仍按实际窗口显示。
   `--selector` 在稳定后裁切元素。
   调度表格取景见[上游与调度](upstream-scheduling.md#失败或误判模式)。

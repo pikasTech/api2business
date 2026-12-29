@@ -15,7 +15,7 @@ function help(): Record<string, unknown> {
     ok: true,
     usage: "bun skills/api2business/scripts/api2business-cli.ts --config config/api2business.example.yaml [--over-api <absolute-http(s)-URL>] <command>",
     commands: [
-      "config validate | config web-profiles [--confirm] | config economics --file <json> [--confirm] | config add-scope --scope <name> --file <YAML> [--confirm] | config idle-probes --file <scope-policy.json> [--confirm] | config ranking-internal-users --file <identities.json> [--confirm]",
+      "config validate | config wallet-reviews --file <reviews.json> [--confirm] | config web-profiles [--confirm] | config economics --file <json> [--confirm] | config add-scope --scope <name> --file <YAML> [--confirm] | config idle-probes --file <scope-policy.json> [--confirm] | config ranking-internal-users --file <identities.json> [--confirm]",
       "backend check",
       "scores get|refresh|rank [--calls N] [--account <id-or-name>] [--group <id-or-exact-name>]|aggregate-smoke",
       "scores pool-quality-refresh [--wait --scope <configured-scope>] --over-api <absolute-http(s)-URL>",
@@ -84,7 +84,7 @@ function help(): Record<string, unknown> {
       "upstreams model-alias --id <account-id> --model <alias> --upstream-model <upstream-model> [--confirm] --over-api <absolute-http(s)-URL>",
       "upstreams usage-cache [--accounts <id-or-range,...>] --over-api <absolute-http(s)-URL>",
       "upstreams quota-summary --over-api <absolute-http(s)-URL>",
-      "upstreams quota-monitor reconcile [--days 1|3|7] [--include-records] --over-api <absolute-http(s)-URL> --json",
+      "upstreams quota-monitor reconcile [--days 1|3|7] [--accounts <ids>] [--include-records] --over-api <absolute-http(s)-URL> --json",
       "upstreams quota-monitor flow [--days 1..30] [--include-records]|snapshot|sample [--confirm]|measure [--mode source|snapshot --rounds N] --over-api <absolute-http(s)-URL>",
       "upstreams recharge-candidates [--json] --over-api <absolute-http(s)-URL>",
       "upstreams benchmark [--id <account-id> --model <id> --confirm] --over-api <absolute-http(s)-URL>",

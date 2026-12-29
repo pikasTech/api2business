@@ -1,3 +1,4 @@
+import { reviewedRates } from "./wallet-review";
 import { DateTime } from "luxon";
 import { createHash, randomInt, randomUUID } from "node:crypto";
 import type { AppConfig, IdentityField } from "./config";
@@ -119,7 +120,10 @@ export class LotteryService {
       const end = local.plus({ days: 1 }).startOf("day").toUTC().toISO()!;
       const todayStart = local.startOf("day").toUTC().toISO()!;
       const unit = this.config.ranking.balanceUnitCny;
-      const history = options.trendDays ? closedUsageDays(options.history, local, options.trendDays) : [];
+      const reviews = this.config.operations?.upstreamManagement?.quotaMonitor?.walletReviews ?? [];
+      const reviewVersion = reviews.length ? createHash("sha256").update(JSON.stringify(reviews)).digest("hex") : undefined;
+      const reuse = !options.details && options.history?.reviewVersion === reviewVersion;
+      const history = reuse && options.trendDays ? closedUsageDays(options.history, local, options.trendDays) : [];
       const trendDays = options.trendDays && options.trendDays - history.length;
       type RateEvent = Record<string, unknown> & { account_id: string | number; at: string | Date };
       let rates: RateEvent[] = [];
@@ -167,12 +171,13 @@ export class LotteryService {
           rates.push({account_id, at, rate_cny, wallet_rate_cny: null});
         }
       }
+      if (reviews.length) rates = reviewedRates(rates,reviews);
       const combine = trendDays !== undefined && this.config.ranking.windowDays === 1;
       const since = combine ? local.minus({days:trendDays-1}).startOf("day").toUTC().toISO()! : start;
       const query = await collectUserRanking(this.reads, since, end, todayStart, "manual", rates,
-        this.config.ranking.relayApiKeyIds, combine ? this.config.ranking.timezone : undefined);
+        this.config.ranking.relayApiKeyIds, combine ? this.config.ranking.timezone : undefined, options.details);
       const leaderboard = combine ? query.rows.filter(row =>
-        row.date === endDate && String(row.role ?? "").toLowerCase() !== "admin") : query.rows;
+        !row.is_detail && row.date === endDate && String(row.role ?? "").toLowerCase() !== "admin") : query.rows;
       const sourceRows = leaderboard.map((row) => ({
         amounts: usageAmounts(row),
         user: {
@@ -180,7 +185,7 @@ export class LotteryService {
           role: String(row.role ?? ""), status: String(row.status ?? ""), balance: Number(row.balance ?? 0),
         },
         actualCost: Number(row.actual_cost ?? 0), requests: Number(row.requests ?? 0),
-        tokens: Number(row.tokens ?? 0), rechargeCny: Number(row.recharge_cny ?? 0),
+        tokens: Number(row.tokens ?? 0), rechargeCny: Number(row.recharge_cny ?? 0) + Number(row.wechat_units ?? 0) * (unit ?? 0),
       })).filter(({ user }) => !excluded(user));
       const sales = sourceRows.filter(row => !isSelf(row.user));
       const economics = usageMargin(sales.map(row => row.amounts), unit);
@@ -192,8 +197,9 @@ export class LotteryService {
       }));
       const trend = trendDays === undefined ? undefined : await collectUserUsageTrend(
         this.reads, now, this.config.ranking.timezone, trendDays, excluded, rates, unit, isSelf, this.config.ranking.relayApiKeyIds,
-        combine ? query : undefined,
+        combine ? query : undefined, options.details,
       );
+      if (trend) trend.reviewVersion = reviewVersion;
       if (trend && history.length) {
         trend.days += history.length;
         trend.startDate = history[0]!.date;

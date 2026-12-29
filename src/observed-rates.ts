@@ -46,7 +46,7 @@ export function readRateChanges(sql: SQL, start: string, end: string) {
       -- The keys alone are sufficient for finding gaps. Carrying large
       -- JSON event arrays through this join would spill them to disk.
       SELECT d.day_key FROM sources d
-      JOIN api2business_snapshots c ON c.snapshot_key=d.day_key AND c.schema_version='rate-day-v1'
+      JOIN api2business_snapshots c ON c.snapshot_key=d.day_key AND c.schema_version='rate-day-v2'
       WHERE c.payload->>'stamp'=d.stamp AND jsonb_typeof(c.payload->'events')='array'
     ), gaps AS MATERIALIZED (
       SELECT p.* FROM periods p LEFT JOIN reused r USING(day_key) WHERE r.day_key IS NULL
@@ -62,6 +62,7 @@ export function readRateChanges(sql: SQL, start: string, end: string) {
       SELECT p.day_key,v.* FROM blocks p CROSS JOIN LATERAL (
         WITH per_sample AS (
           SELECT (i->>'accountId')::bigint AS account_id, s.sampled_at AS at,
+            CASE WHEN MIN(s.wallet_key)=MAX(s.wallet_key) THEN MIN(s.wallet_key) END AS wallet_key,
             MAX(CASE WHEN (i->>'costRateCnyPerApiUsd')::numeric>0
               THEN (i->>'costRateCnyPerApiUsd')::double precision END) AS rate_cny,
             MAX(CASE WHEN s.cny_per_usd>0 THEN s.cny_per_usd::double precision END) AS wallet_rate_cny
@@ -71,12 +72,12 @@ export function readRateChanges(sql: SQL, start: string, end: string) {
           GROUP BY 1,2
         ), compared AS (
           SELECT *, LAG(rate_cny) OVER w AS prior_rate, LAG(wallet_rate_cny) OVER w AS prior_wallet,
-            LAG(at) OVER w AS prior_at
+            LAG(wallet_key) OVER w AS prior_wallet_key, LAG(at) OVER w AS prior_at
           FROM per_sample WINDOW w AS (PARTITION BY account_id ORDER BY at)
         )
         -- An unpriced account still suppresses absent-account fallback.
-        SELECT account_id,at,rate_cny,wallet_rate_cny FROM compared
-        WHERE prior_at IS NULL
+        SELECT account_id,at,rate_cny,wallet_rate_cny,wallet_key FROM compared
+        WHERE prior_at IS NULL OR prior_wallet_key IS DISTINCT FROM wallet_key
            OR (rate_cny IS NOT NULL AND rate_cny IS DISTINCT FROM prior_rate)
            OR (wallet_rate_cny IS NOT NULL AND wallet_rate_cny IS DISTINCT FROM prior_wallet)
       ) v
@@ -86,17 +87,17 @@ export function readRateChanges(sql: SQL, start: string, end: string) {
       FROM sources d JOIN gaps g USING(day_key) LEFT JOIN differences f USING(day_key)
       GROUP BY d.day_key,d.stamp
     ), compact AS MATERIALIZED (
-      SELECT account_id,at,rate_cny,wallet_rate_cny FROM differences
+      SELECT account_id,at,rate_cny,wallet_rate_cny,wallet_key FROM differences
       UNION ALL
       SELECT x.* FROM reused r JOIN api2business_snapshots c ON c.snapshot_key=r.day_key
       CROSS JOIN LATERAL jsonb_to_recordset(c.payload->'events')
-        AS x(account_id bigint,at timestamptz,rate_cny double precision,wallet_rate_cny double precision)
+        AS x(account_id bigint,at timestamptz,rate_cny double precision,wallet_rate_cny double precision,wallet_key text)
     ), raw_accounts AS MATERIALIZED (
       SELECT DISTINCT account_id FROM compact
     ), candidates AS (
-      SELECT account_id,at,rate_cny,wallet_rate_cny FROM compact
+      SELECT account_id,at,rate_cny,wallet_rate_cny,wallet_key FROM compact
       UNION ALL
-      SELECT c.account_id,w.at,NULL::double precision,w.cny_per_usd::double precision
+      SELECT c.account_id,w.at,NULL::double precision,w.cny_per_usd::double precision,NULL::text
       FROM api2business_upstream_usage_cache c
       JOIN LATERAL (
         SELECT s.sampled_at AS at,s.cny_per_usd FROM api2business_upstream_quota_samples s
@@ -116,20 +117,21 @@ export function readRateChanges(sql: SQL, start: string, end: string) {
       -- Arrays compare left to right. The sequence selects the latest
       -- non-null observation even when the price fell. A preceding
       -- series with no price stays null.
-      SELECT account_id,at,
+      SELECT account_id,at,wallet_key,
         (MAX(ARRAY[seq::double precision,rate_cny]) FILTER(WHERE rate_cny IS NOT NULL) OVER w)[2] AS rate_cny,
         (MAX(ARRAY[seq::double precision,wallet_rate_cny]) FILTER(WHERE wallet_rate_cny IS NOT NULL) OVER w)[2] AS wallet_rate_cny
       FROM numbered WINDOW w AS (PARTITION BY account_id ORDER BY at ROWS UNBOUNDED PRECEDING)
     ), changes AS (
-      SELECT *,LAG(rate_cny) OVER w AS previous_rate,LAG(wallet_rate_cny) OVER w AS previous_wallet_rate
+      SELECT *,LAG(wallet_key) OVER w AS previous_wallet_key,LAG(rate_cny) OVER w AS previous_rate,LAG(wallet_rate_cny) OVER w AS previous_wallet_rate
       FROM carried WINDOW w AS (PARTITION BY account_id ORDER BY at)
     ), events AS MATERIALIZED (
-      SELECT account_id,at,rate_cny,wallet_rate_cny FROM changes
-      WHERE previous_rate IS DISTINCT FROM rate_cny OR previous_wallet_rate IS DISTINCT FROM wallet_rate_cny
+      SELECT account_id,at,rate_cny,wallet_rate_cny,wallet_key FROM changes
+      WHERE (previous_wallet_key IS DISTINCT FROM wallet_key AND rate_cny IS NOT NULL)
+         OR previous_rate IS DISTINCT FROM rate_cny OR previous_wallet_rate IS DISTINCT FROM wallet_rate_cny
     ), carried_before_window AS (
       -- Emit the last known rate at the window edge so consumers can carry
       -- it across the boundary without needing the full prior history.
-      SELECT DISTINCT ON (account_id) account_id,${start}::timestamptz AS at,rate_cny,wallet_rate_cny
+      SELECT DISTINCT ON (account_id) account_id,${start}::timestamptz AS at,rate_cny,wallet_rate_cny,wallet_key
       FROM events WHERE at<${start}
       ORDER BY account_id,at DESC
     ), result AS (
@@ -138,7 +140,7 @@ export function readRateChanges(sql: SQL, start: string, end: string) {
     )
     SELECT *,NULL::text AS updates FROM result
     UNION ALL
-    SELECT NULL,NULL,NULL,NULL,jsonb_object_agg(day_key,value)::text FROM day_updates HAVING COUNT(*)>0
+    SELECT NULL,NULL,NULL,NULL,NULL,jsonb_object_agg(day_key,value)::text FROM day_updates HAVING COUNT(*)>0
     ORDER BY account_id NULLS LAST,at
   `;
 }
@@ -148,7 +150,7 @@ export function readRateChanges(sql: SQL, start: string, end: string) {
 export function saveRateDays(sql: SQL, updates: string) {
   return sql`
     INSERT INTO api2business_snapshots(snapshot_key,schema_version,payload,captured_at,updated_at)
-    SELECT key,'rate-day-v1',value,now(),now() FROM jsonb_each(${updates}::text::jsonb) ORDER BY key
+    SELECT key,'rate-day-v2',value,now(),now() FROM jsonb_each(${updates}::text::jsonb) ORDER BY key
     ON CONFLICT(snapshot_key) DO UPDATE SET schema_version=EXCLUDED.schema_version,
       payload=EXCLUDED.payload,captured_at=EXCLUDED.captured_at,updated_at=EXCLUDED.updated_at
   `;

@@ -13,7 +13,7 @@ export function walletFlows(rows: Row[], excluded: string[], details: boolean) {
   for (const row of rows) {
     const wallet = normalizeUpstreamWallet(row.wallet_key);
     if (!wallet || ignored.has(wallet) || row.remaining_usd == null) continue;
-    const at = new Date(String(row.at)).toISOString();
+    const at = new Date(row.at instanceof Date ? row.at : String(row.at)).toISOString();
     const balance = Number(row.remaining_usd);
     const rate = Number(row.cny_per_usd);
     if (!Number.isFinite(balance) || !Number.isFinite(rate) || rate <= 0) throw new Error("历史钱包余额或估值无效");

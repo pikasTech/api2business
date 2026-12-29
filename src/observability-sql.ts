@@ -5,17 +5,23 @@ import { audioRequestSql, customerBillingLimitSql } from "./scoring-error-policy
 // `wallet_rate_cny` is the owning valuation for the account's wallet (CNY per API
 // USD).  It is request-independent, so a missing provider multiplier can still be
 // priced at the request-time sale multiplier without backfilling a current rate.
-export const observedRateEventsSql = `rate_samples AS (
-  SELECT DISTINCT account_id,at,rate_cny,wallet_rate_cny FROM jsonb_to_recordset($3::text::jsonb)
-    AS r(account_id bigint,at timestamptz,rate_cny double precision,wallet_rate_cny double precision)
+export function rateEventsSql(review = false) {
+  const field = review ? ",review" : "";
+  return `rate_samples AS (
+  SELECT DISTINCT account_id,at,rate_cny,wallet_rate_cny${field} FROM jsonb_to_recordset($3::text::jsonb)
+    AS r(account_id bigint,at timestamptz,rate_cny double precision,wallet_rate_cny double precision${review ? ",review jsonb" : ""})
 ), rate_changes AS (
   SELECT *,LAG(rate_cny) OVER (PARTITION BY account_id ORDER BY at,rate_cny,wallet_rate_cny) AS previous_rate,
+    ${review ? "LAG(review) OVER (PARTITION BY account_id ORDER BY at,rate_cny,wallet_rate_cny) AS prior_review," : ""}
     LAG(wallet_rate_cny) OVER (PARTITION BY account_id ORDER BY at,rate_cny,wallet_rate_cny) AS previous_wallet_rate
   FROM rate_samples
 ), rate_events AS MATERIALIZED (
-  SELECT account_id,at,rate_cny,wallet_rate_cny FROM rate_changes
+  SELECT account_id,at,rate_cny,wallet_rate_cny${field} FROM rate_changes
   WHERE previous_rate IS DISTINCT FROM rate_cny OR previous_wallet_rate IS DISTINCT FROM wallet_rate_cny
+    ${review ? "OR prior_review IS DISTINCT FROM review" : ""}
 )`;
+}
+export const observedRateEventsSql = rateEventsSql();
 
 export const internalKeysSql = `SELECT k.id,LOWER(COALESCE(u.role,''))='admin' AS admin,
     COALESCE(u.email='monitor-user@sub2api.platform-infra.local',false)

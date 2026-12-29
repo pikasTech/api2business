@@ -3,11 +3,13 @@ import type { Sub2ApiReadClient } from "./sub2api-read-executor";
 import { providerActualCostUsd, reconciliationBasisSql } from "./upstream-cost-sql";
 import { normalizeUpstreamWallet } from "./upstream-valuation";
 
+import { priceColumns, priceDeltaSql, priceFields, type WalletReview, type ExtraUsage } from "./wallet-review";
+
 type Row = Record<string, unknown>;
 type Point = { at: string; ms: number; balance: number; rates: Map<number, number | null> };
 type Curve = { wallet: string; points: Point[]; accounts: Set<number>; issues: Set<string> };
 type Ledger = { wallet: string; at: string; amountCny: number };
-type Charge = { accountId: number; requests: number; basis: number | null; rate: number | null; expected: number | null; missing?: string };
+type Charge = { accountId: number; requests: number; basis: number | null; rate: number | null; expected: number | null; missing?: string; priceAdjustment?: number };
 // Keep enough guard digits in detail exports for a week of intervals to be
 // independently summed. Only round after adding raw charges to wallet totals.
 const round = (x: number) => Number(x.toFixed(12));
@@ -68,12 +70,12 @@ function curvesFromSamples(rows: Row[], excluded: string[]) {
 
 // One bounded broker read. Each wallet sends its sorted timestamps once.
 // width_bucket assigns [first, next) without rounding usage into wall-clock buckets.
-async function readCharges(curves: Curve[], reads: Pick<Sub2ApiReadClient, "query">) {
+async function readCharges(curves: Curve[], reads: Pick<Sub2ApiReadClient, "query">, rules: Map<number,WalletReview>) {
   const windows = [], accounts = [];
   for (const [idx, curve] of curves.entries()) {
     if (curve.points.length < 2 || !curve.accounts.size) continue;
     windows.push({ idx, ticks: curve.points.map(p => p.at) });
-    for (const account_id of curve.accounts) accounts.push({ idx, account_id });
+    for (const account_id of curve.accounts) accounts.push({ idx, account_id, ...priceFields(rules.get(account_id)) });
   }
   const charges = new Map<string, Charge[]>();
   if (!windows.length) return charges;
@@ -85,10 +87,10 @@ async function readCharges(curves: Curve[], reads: Pick<Sub2ApiReadClient, "quer
     kind: "wallet-reconciliation", priority: "manual", cacheMode: "bypass-cache",
     sql: `SELECT w.idx, k.account_id, charges.*
       FROM jsonb_to_recordset($1::text::jsonb) AS w(idx integer, ticks timestamptz[])
-      JOIN jsonb_to_recordset($2::text::jsonb) AS k(idx integer, account_id bigint) USING (idx)
+      JOIN jsonb_to_recordset($2::text::jsonb) AS k(idx integer, account_id bigint${rules.size ? priceColumns : ""}) USING (idx)
       CROSS JOIN LATERAL (
         SELECT width_bucket(u.created_at, w.ticks) AS bucket,
-          COUNT(*)::int AS requests, ${reconciliationBasisSql}
+          COUNT(*)::int AS requests, ${reconciliationBasisSql}${rules.size ? priceDeltaSql : ""}
         FROM usage_logs u
         WHERE u.account_id = k.account_id
           AND u.created_at >= w.ticks[1] AND u.created_at < w.ticks[cardinality(w.ticks)]
@@ -100,25 +102,34 @@ async function readCharges(curves: Curve[], reads: Pick<Sub2ApiReadClient, "quer
     const idx = Number(row.idx), bucket = Number(row.bucket), accountId = Number(row.account_id);
     const rate = curves[idx].points[bucket].rates.get(accountId) ?? null;
     const basis = row.invalid || row.basis == null ? null : Number(row.basis);
-    const expected = basis === null ? null : providerActualCostUsd(basis, rate);
+    const original = basis === null ? null : providerActualCostUsd(basis, rate);
+    const adjustment = original !== null && row.price_delta != null ? Number(row.price_delta) * rate! : 0;
+    const expected = original === null ? null : original + adjustment;
     const key = idx + ":" + bucket;
     const list = charges.get(key) ?? [];
     const missing = expected !== null ? undefined
       : row.invalid || row.basis == null ? "本地费用或售卖倍率缺失" : "采样未取得探测倍率";
-    list.push({ accountId, requests: Number(row.requests), basis, rate, expected, missing });
+    list.push({ accountId, requests: Number(row.requests), basis, rate, expected, missing, ...(adjustment ? {priceAdjustment:adjustment} : {}) });
     charges.set(key, list);
   }
   return charges;
 }
 
-export async function readWalletUsage(rows: Row[], excluded: string[], reads: Pick<Sub2ApiReadClient, "query">) {
+export async function readWalletUsage(rows: Row[], excluded: string[], reads: Pick<Sub2ApiReadClient, "query">, reviews: WalletReview[] = []) {
   const curves = curvesFromSamples(rows, excluded);
-  return { curves, charges: await readCharges(curves, reads) };
+  const rules = new Map<number,WalletReview>();
+  for (const curve of curves) {
+    if (curve.issues.size) continue;
+    for (const rule of reviews) {
+      if (rule.wallet === curve.wallet && curve.accounts.has(rule.accountId)) rules.set(rule.accountId,rule);
+    }
+  }
+  return { curves, rules, charges: await readCharges(curves, reads, rules) };
 }
 
 export type WalletUsage = Awaited<ReturnType<typeof readWalletUsage>>;
 
-export function summarizeWallets({curves, charges}: WalletUsage, ledger: Ledger[], details: boolean) {
+export function summarizeWallets({curves, charges, rules}: WalletUsage, ledger: Ledger[], details: boolean) {
   return curves.map(({ wallet, points, accounts, issues: sampleIssues }, idx) => {
     const issues = new Set(sampleIssues);
     const first = points[0], last = points.at(-1);
@@ -132,6 +143,13 @@ export function summarizeWallets({curves, charges}: WalletUsage, ledger: Ledger[
     const idleDrops = [];
     const missingReasons = new Set<string>();
     const recharges = [];
+    const candidates = new Map<string, ExtraUsage & {accountId:number}>();
+    for (const id of accounts) {
+      for (const e of rules.get(id)?.extras ?? []) candidates.set(e.at,{...e,accountId:id});
+    }
+    const extras: (ExtraUsage & {accountId:number})[] = [];
+    const adjustments = new Map<number,number>();
+    let originalExpected = 0, originalRecharge = 0, extraUsage = 0;
     const intervals = [];
     const missing = new Set<number>();
     for (let i = 1; i < points.length; i++) {
@@ -139,9 +157,10 @@ export function summarizeWallets({curves, charges}: WalletUsage, ledger: Ledger[
       maxGapMs = Math.max(maxGapMs, b.ms - a.ms);
       const change = b.balance - a.balance;
       const usage = charges.get(idx + ":" + i) ?? [];
-      let cost = 0, count = 0, complete = true;
+      let cost = 0, count = 0, delta = 0, complete = true;
       for (const charge of usage) {
         count += charge.requests;
+        delta += charge.priceAdjustment ?? 0;
         if (charge.expected === null) {
           missing.add(charge.accountId);
           if (charge.missing) missingReasons.add(charge.missing);
@@ -149,15 +168,35 @@ export function summarizeWallets({curves, charges}: WalletUsage, ledger: Ledger[
         } else cost += charge.expected;
       }
       requests += count;
+      const rawCost = cost - delta;
+      const event = candidates.get(b.at);
+      const matched = complete && change < 0 && event && event.from === a.at
+        && b.rates.has(event.accountId) && event.requests === count && movement(-change) === event.debit
+        ? event : null;
+      if (matched) {
+        extras.push(matched);
+        extraUsage += matched.amountUsd;
+        cost += matched.amountUsd;
+      }
       if (complete) {
-        expected += cost;
+        originalExpected += rawCost;
+        // A net rise hides the debit. Compare like for like by keeping both
+        // sides of that interval outside the residual; retain its cost below.
+        if (change > 0) originalRecharge += rawCost;
+        else {
+          expected += cost;
+          for (const c of usage) {
+            if (c.priceAdjustment) adjustments.set(c.accountId,(adjustments.get(c.accountId) ?? 0) + c.priceAdjustment);
+          }
+        }
         pricedIntervals++;
         pricedDebit += Math.max(-change, 0);
       } else excludedRequests += count;
       if (change > 0) {
         rechargeUsd += change;
         recharges.push({ from: a.at, at: b.at, amountUsd: movement(change), requests: count,
-          expected: comparable && complete ? round(cost) : null });
+          expected: comparable && complete ? round(cost) : null,
+          ...(delta && comparable && complete ? {rawExpected:round(rawCost)} : {}) });
         if (complete) rechargeExpected += cost;
         else rechargeComplete = false;
       } else {
@@ -173,6 +212,10 @@ export function summarizeWallets({curves, charges}: WalletUsage, ledger: Ledger[
         from: a.at, at: b.at, opening: a.balance, closing: b.balance, change: movement(change),
         requests: count, expected: complete ? round(cost) : null,
         difference, usage,
+        ...(complete && (delta || matched) ? {
+          rawExpected:round(rawCost), rawDifference:change > 0 ? null : round(-change - rawCost),
+          priceAdjustment:round(delta), extraUsage:matched?.amountUsd ?? 0,
+        } : {}),
       });
     }
     const unpriced = missing.size ? {
@@ -185,8 +228,17 @@ export function summarizeWallets({curves, charges}: WalletUsage, ledger: Ledger[
     } : null;
     if (missing.size) issues.add("用量或探测倍率缺失");
     const valid = !issues.size;
+    const prices = [...adjustments].map(([accountId,value]) => ({
+      accountId, kind:"above" in rules.get(accountId)!.price ? "longInput" : "token",
+      amountUsd:round(value),
+    }));
+    const review = comparable && pricedIntervals ? {
+      rawExpected:round(originalExpected),rawDifference:round(pricedDebit-originalExpected),
+      rechargeExcluded:round(originalRecharge),prices,extraUsage:round(extraUsage),extras,
+      priceAdjustment:round([...adjustments.values()].reduce((a,b)=>a+b,0)),
+    } : null;
     return {
-      wallet, accountIds: [...accounts].sort((a,b) => a-b), issues: [...issues], missingAccountIds: [...missing],
+      wallet, review, accountIds: [...accounts].sort((a,b) => a-b), issues: [...issues], missingAccountIds: [...missing],
       firstAt: first?.at ?? null, lastAt: last?.at ?? null, samples: points.length,
       opening: first?.balance ?? null, closing: last?.balance ?? null,
       maxGapMinutes: Math.ceil(maxGapMs / 60000), requests, recharges,
@@ -202,4 +254,21 @@ export function summarizeWallets({curves, charges}: WalletUsage, ledger: Ledger[
     };
   }).sort((a,b) => (b.difference ?? b.partial?.difference ?? -Infinity)
     - (a.difference ?? a.partial?.difference ?? -Infinity) || a.wallet.localeCompare(b.wallet));
+}
+
+export function walletTotals(wallets:ReturnType<typeof summarizeWallets>) {
+  const full = wallets.filter(w=>w.difference !== null);
+  const partial = wallets.filter(w=>w.partial !== null);
+  const credits = wallets.flatMap(w=>w.recharges);
+  const positive = (values:number[]) => values.length ? round(values.reduce((n,v)=>n+Math.max(0,v),0)) : null;
+  return {
+    comparable:full.length,
+    rawPositive:positive(full.map(w=>w.review!.rawDifference)),
+    positive:positive(full.map(w=>w.difference!)),
+    partialPositive:positive(partial.map(w=>w.partial!.difference)),
+    rechargeCount:credits.length,
+    rechargeUsd:round(credits.reduce((n,c)=>n+c.amountUsd,0)),
+    estimatedGross:credits.every(c=>c.expected !== null)
+      ? round(credits.reduce((n,c)=>n+c.amountUsd+c.expected!,0)) : null,
+  };
 }

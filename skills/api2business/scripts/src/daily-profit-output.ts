@@ -22,13 +22,15 @@ export function emitDailyProfit(value: Record<string, unknown>, json: boolean): 
   }
   const revenue = row(value.revenue);
   const costs = row(value.directCosts);
+  const procurement = row(value.procurement);
   const deferred = row(value.deferredCost);
   const capital = row(value.capitalAdjusted);
   const coverage = row(capital.coverage);
   const replay = row(value.replay);
   console.log(`API2BUSINESS DAILY PROFIT day=${String(value.selector)} complete=${String(value.dayComplete)} asOf=${String(value.asOf)} databaseQueries=${String(value.databaseQueries)}`);
-  console.log(`REVENUE alipay=${cny(revenue.alipayCny)} manual=${cny(revenue.manualCny)} yaml=${cny(revenue.yamlCny)} total=${cny(revenue.totalCny)}`);
+  console.log(`REVENUE alipay=${cny(revenue.alipayCny)} wechat=${revenue.wechatCny==null?"-":cny(revenue.wechatCny)} manual=${cny(revenue.manualCny)} yaml=${cny(revenue.yamlCny)} total=${cny(revenue.totalCny)}`);
   console.log(`DIRECT_COST accountImport=${cny(costs.accountImportCny)} upstreamRecharge=${cny(costs.upstreamRechargeCny)} upstreamCapital=${cny(costs.upstreamCapitalCny)} upstreamConsumed=${cny(costs.upstreamConsumedCny)} manual=${cny(costs.manualExpenseCny)} yaml=${cny(costs.yamlCostCny)} procurementRefund=${cny(costs.procurementRefundCny)} total=${cny(costs.totalCny)}`);
+  if (value.procurement) console.log(`PROCUREMENT rises=${procurement.riseCount} observed=${cny(procurement.observedCny)} recorded=${cny(procurement.recordedCny)} inferred=${cny(procurement.inferredCny)} capitalChange=${cny(procurement.capitalChangeCny)}`);
   console.log(`CASH_GROSS_PROFIT ${cny(value.cashGrossProfitCny)}`);
   console.log(`OPERATING_GROSS_PROFIT ${cny(value.operatingGrossProfitCny)} upstreamBalanceCnyPerApiUsd=${decimal(capital.upstreamBalanceCnyPerApiUsd)} capitalCoverage=${String(coverage.capitalizedWalletCount ?? 0)}/${String(coverage.rechargeWalletCount ?? 0)}`);
   console.log(`DEFERRED_COST openingApiUsd=${decimal(deferred.openingRedeemableBalanceUsd)} closingApiUsd=${decimal(deferred.closingRedeemableBalanceUsd)} changeApiUsd=${decimal(deferred.redeemableChangeUsd)} rateCnyPerApiUsd=${decimal(deferred.costRateCnyPerApiUsd)} changeCny=${cny(deferred.changeCny)} treatment=${String(deferred.treatment)}`);

@@ -471,7 +471,11 @@ export function createHandler(
       if (request.method === "GET" && url.pathname === "/api/upstreams/wallet-reconciliation") {
         const days = Number(url.searchParams.get("days") ?? 1);
         if (![1, 3, 7].includes(days)) return json({ ok: false, error: "days must be 1, 3 or 7" }, 400);
-        return json(await operations.walletReconciliation(days, url.searchParams.get("details") === "true"));
+        const selector = url.searchParams.get("accountIds");
+        const report = await operations.walletReconciliation(days, url.searchParams.get("details") === "true");
+        if (!selector) return json(report);
+        const ids = normalizeAccountIds(selector.split(","));
+        return json({...report,providerHistory:await upstreams.providerHistory(ids,days)});
       }
       if (request.method === "GET" && url.pathname === "/api/upstreams/wallet-flow") {
         const days = Number(url.searchParams.get("days") ?? 7);
@@ -1014,7 +1018,7 @@ export function createHandler(
           }
         }
         return json({ ok: true, ranking: await dispatcher.dispatch({
-          kind: "ranking.get", ...query, history,
+          kind: "ranking.get", ...query, history, ...(url.searchParams.get("details")==="true" ? {details:true} : {}),
         }) });
       }
       if (request.method === "GET" && url.pathname === "/api/lottery") return json(await dispatcher.dispatch({ kind: "lottery.publicState", summary: url.searchParams.get("view") === "summary" }));

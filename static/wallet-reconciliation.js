@@ -49,15 +49,42 @@ function historicRates(history) {
 }
 
 function dailyAccount(k, open, repeated, history) {
+  const raw = k.rawCostDifference === undefined ? k.costDifference : k.rawCostDifference
+  const cost = repeated ? '扣费见联合对照' : history && k.historical
+    ? '历史倍率差 ' + signed(k.costDifference, amount)
+    : (history ? '当前倍率扣费差 ' + signed(raw, amount) + ' · 历史倍率差 ' + signed(history.costDifference, amount)
+    : (k.priceAdjustment || k.extraUsage ? '剩余差额 ' : '扣费 ') + signed(k.costDifference, amount))
+  const changes = [
+    k.priceAdjustment && !k.historical ? '计价调整 ' + signed(k.priceAdjustment,amount) : '',
+    k.extraUsage ? '上游多报用量估算 ' + amount(k.extraUsage) : '',
+    k.historical ? '已按分段倍率计算' : '',
+  ].filter(Boolean)
   return `<details class="reconcile-key" ${open ? 'open' : ''}>
-    <summary>#${k.accountId}${repeated ? '（相同统计）' : ''} · 请求 ${signed(k.requestDifference, count)} · Token ${signed(k.tokenDifference, count)} · ${history ? '当前倍率扣费差' : '扣费'} ${signed(k.costDifference, amount)}${history ? ' · 历史倍率差 ' + signed(history.costDifference, amount) : ''}</summary>
+    <summary>#${k.accountId}${repeated ? '（相同统计）' : ''} · 请求 ${signed(k.requestDifference, count)} · Token ${signed(k.tokenDifference, count)} · ${cost}</summary>
+    ${changes.length || repeated ? `<p>原始扣费差 ${signed(raw,amount)} · ${repeated ? '仅计联合结果' : changes.join(' · ')}</p>` : ''}
     <p>截至 ${time(k.at)} · 当前倍率 ${amount(k.rate)}${k.reportedToday ? '' : ' · 旧缓存未标明统计来源'}</p>
     ${historicRates(history)}
     ${counters(k, '账号 ' + k.accountId)}
     <p>本地总量含缓存读写 ${count(k.cacheTokens)} Token。</p>
     ${k.basisImpact != null && k.rateResidual != null
-      ? `<p>按当前倍率折算，基础费用差对应 ${signed(k.basisImpact, amount)} 美元。上游实扣与折算值相差 ${signed(k.rateResidual, amount)} 美元。</p>` : ''}
+      ? `<p>原始差额拆分 · 基础费用差对应 ${signed(k.basisImpact, amount)} 美元。上游实扣与折算值相差 ${signed(k.rateResidual, amount)} 美元。</p>` : ''}
   </details>`
+}
+
+function adjusted(w) {
+  return !!(w.review?.prices.length || w.review?.extras.length)
+}
+
+function reviewBreakdown(w) {
+  const r = w.review
+  if (!r || !(adjusted(w) || r.rechargeExcluded)) return ''
+  const net = (w.partial ?? w).difference
+  return `<div class="reconcile-history">
+    <strong>${w.partial ? '可比区间' : '钱包'}原差额 ${signed(r.rawDifference,amount)} → 剩余 ${signed(net,amount)}</strong>
+    ${r.rechargeExcluded ? `<p>加回充值段原应扣 ${amount(r.rechargeExcluded)}，该段消费单列。</p>` : ''}
+    ${r.prices.map(p=>`<p>#${p.accountId} · ${p.kind === 'longInput' ? '长输入附加费' : '输入、输出与缓存重计'} · 应扣调整 ${signed(p.amountUsd,amount)}</p>`).join('')}
+    ${r.extras.map(e=>`<p>#${e.accountId} · 上游多报用量估算 ${amount(e.amountUsd)} · ${range(e.from,e.at)}，逐笔归属待确认。</p>`).join('')}
+  </div>`
 }
 
 function evidence(w, report) {
@@ -65,7 +92,7 @@ function evidence(w, report) {
   const groups = report.repeatedToday?.filter(g => g.wallet === w.wallet) ?? []
   const repeatedIds = new Set(groups.flatMap(g => g.accountIds))
   const history = new Map(report.rateHistory?.map(h => [h.accountId,h]))
-  const firstHistory = keys.findIndex(k => history.has(k.accountId))
+  const firstHistory = keys.findIndex(k => k.priceAdjustment || k.extraUsage || history.has(k.accountId))
   const listed = w.ledgerEntries.map(e => time(e.at) + ' ¥' + amount(e.amountCny))
   const priced = w.partial
   const gap = w.unpriced
@@ -73,12 +100,13 @@ function evidence(w, report) {
   return `<div class="reconcile-evidence">
     <section>
       <strong>余额与充值 · ${label(w)}</strong>
+      ${reviewBreakdown(w)}
       <p>期初 ${amount(w.opening)} · 期末 ${amount(w.closing)} · 实扣下限 ${amount(w.debit)} · ${count(w.samples >= 2 ? w.requests : null)} 次请求</p>
       <p>最长采样间隔 ${w.samples >= 2 ? w.maxGapMinutes + ' 分钟' : '—'} · 窗口内账号 ${accounts(w.accountIds)}</p>
       ${priced ? `<p>全期差额未知。表内实扣、应扣和差额仅统计计价完整的 ${priced.pricedIntervals}/${priced.totalIntervals} 段。充值列为全期。</p>` : ''}
       ${gap ? `<p>排除 ${gap.intervals} 段，共 ${count(gap.requests)} 次请求，余额下降 ${amount(gap.debit)}。缺价账号 ${accounts(w.missingAccountIds)} · ${escapeHtml(gap.reasons.join('、'))}</p>` : ''}
       <strong>充值记录 · 同段应扣 ${amount(w.rechargeExpected)}</strong>
-      ${w.recharges.map(r => `<p>${range(r.from,r.at)} · +${amount(r.amountUsd)} · ${count(r.requests)} 次请求 · 应扣 ${amount(r.expected)}</p>`).join('') || `<p>${w.samples >= 2 ? '未观测到余额上涨' : '采样不足'}</p>`}
+      ${w.recharges.map(r => `<p>${range(r.from,r.at)} · +${amount(r.amountUsd)} · ${count(r.requests)} 次请求 · 应扣 ${amount(r.expected)}${r.expected == null ? '' : ` · 估算到账 ${amount(r.amountUsd + r.expected)}`}</p>`).join('') || `<p>${w.samples >= 2 ? '未观测到余额上涨' : '采样不足'}</p>`}
       <p>人民币充值账本 · ${report.ledgerAvailable ? listed.join('，') || '无同期记录' : '暂不可读'}（仅供核对）</p>
       ${w.idleIntervals ? `<strong>无本地用量时下降 · ${w.idleIntervals} 段合计 ${amount(w.idleDebit)}</strong>
         <p>最多列五段。段末采样账号只表示核对范围。</p>
@@ -95,8 +123,9 @@ function evidence(w, report) {
   </div>`
 }
 
-const titles = ['钱包', '差额', '实扣下限', '应扣', '充值额 · 次数', '无用量时下降', '有效采样', '覆盖时间（北京）']
+const titles = ['钱包', '剩余差额', '原差额', '实扣下限', '可比应扣', '充值额 · 次数', '无用量时下降', '有效采样', '覆盖时间（北京）']
 function matchesEvidence(w, report, filter) {
+  if (filter === 'adjusted') return adjusted(w)
   if (filter === 'repeated') return report.repeatedToday?.some(g => g.wallet === w.wallet)
   if (filter === 'history') return report.rateHistory?.some(h => w.accountIds.includes(h.accountId))
   return true
@@ -119,7 +148,7 @@ export function reconciliationTable(report, filter, expanded, search = '') {
       (w.partial ? `<span>仅 ${w.partial.pricedIntervals}/${w.partial.totalIntervals} 段 · </span>` : '') +
         (priced.difference == null ? escapeHtml(w.issues.join('、')) : priced.difference > 0
         ? `<strong class="reconcile-positive">+${amount(priced.difference)}</strong>` : amount(priced.difference)),
-      amount(priced.debit), amount(priced.expected), w.samples < 2 ? '—' : amount(w.rechargeUsd) + ' · ' + w.rechargeCount + ' 次',
+      signed(w.review?.rawDifference, amount), amount(priced.debit), amount(priced.expected), w.samples < 2 ? '—' : amount(w.rechargeUsd) + ' · ' + w.rechargeCount + ' 次',
       amount(w.idleDebit), count(w.samples), range(w.firstAt,w.lastAt),
     ]
     return [`<tr>${values.map((v,i) => `<td data-label="${titles[i]}">${v}</td>`).join('')}</tr>
@@ -130,12 +159,11 @@ export function reconciliationTable(report, filter, expanded, search = '') {
 }
 
 export function reconciliationSummary(report) {
-  const rows = report.wallets
-  const excess = rows.filter(w => w.difference > 0)
-  const partial = rows.filter(w => w.partial?.difference > 0).length
-  const total = excess.reduce((sum,w) => sum + w.difference,0)
+  const t = report.walletTotals
   const latency = report.timing ? ` · 耗时 ${count(report.timing.totalMs)} 毫秒，其中排队 ${count(report.timing.queueMs)} 毫秒` : ''
-  return `截至 ${time(report.end)}（北京） · ${rows.length} 个钱包 · 全期正差额 ${excess.length} 个，合计 ${signed(total,amount).replace('&lt;', '<')} 美元 · 数据不足 ${rows.filter(w => w.issues.length).length} 个，其中 ${partial} 个部分时段为正${latency}`
+  const gross = t.estimatedGross == null ? '' : '，估算到账 ' + amount(t.estimatedGross)
+  const partial = t.partialPositive == null ? '' : ' · 部分可比另计 ' + amount(t.partialPositive)
+  return `截至 ${time(report.end)}（北京） · ${t.comparable}/${report.wallets.length} 个钱包全期可比 · 正差额 ${amount(t.rawPositive)} → ${amount(t.positive)} 美元${partial} · 充值 ${count(t.rechargeCount)} 次，净增 ${amount(t.rechargeUsd)}${gross}${latency}`.replaceAll('&lt;', '<')
 }
 
 export function bindReconciliation(requestJson) {
@@ -165,6 +193,12 @@ export function bindReconciliation(requestJson) {
       if (request !== current) return
       report = data
       for (const button of shortcuts) {
+        if (button.dataset.reconcileFilter === 'adjusted') {
+          const n = report.wallets.filter(adjusted).length
+          button.hidden = !n
+          button.textContent = '查看 ' + n + ' 个计价调整钱包'
+          continue
+        }
         const joint = button.dataset.reconcileFilter === 'repeated'
         const n = (joint ? report.repeatedToday : report.rateHistory)?.length
         button.hidden = !n

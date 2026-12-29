@@ -1,3 +1,4 @@
+import { configureWalletReviews } from "./configure-wallet-reviews";
 import { cliHelp } from "./cli-help";
 export { isRootHelpRequest } from "./cli-help";
 import {configurePelican} from "./configure-pelican";
@@ -1088,7 +1089,7 @@ async function remote(parsed: Parsed, config: ReturnType<typeof loadConfig>, tar
     return await client.upstreamUsageCacheRead(accountIds);
   }
   if (group === "upstreams" && action === "quota-monitor") {
-    if (parsed.command[2] === "reconcile") return await client.walletReconciliation(parsed.days ?? 1, parsed.includeRecords);
+    if (parsed.command[2] === "reconcile") return await client.walletReconciliation(parsed.days ?? 1, parsed.includeRecords, parsed.accounts ? parseAccountIdSelector(parsed.accounts) : []);
     if (parsed.command[2] === "flow") return await client.walletFlow(parsed.days ?? 7, parsed.includeRecords);
     if (parsed.command[2] === "snapshot") return await client.quotaMonitorSnapshot();
     if (parsed.command[2] === "sample") {
@@ -1747,6 +1748,10 @@ export async function runCli(args: string[]): Promise<void> {
     if (summaryCommand === 'config pelican') {
       if (!parsed.file || parsed.overApiUrl) throw Error('config pelican requires --file and targets local YAML');
       return emit(configurePelican(parsed.configPath,parsed.file,parsed.confirm),parsed.json);
+    }
+    if (summaryCommand === "config wallet-reviews") {
+      if (!parsed.file || parsed.overApiUrl) throw Error("config wallet-reviews requires local --file");
+      return emit(configureWalletReviews(parsed.configPath,parsed.file,parsed.confirm),parsed.json);
     }
     if (summaryCommand === 'config idle-probes') {
       if (!parsed.file || parsed.overApiUrl) throw new Error('config idle-probes requires --file and targets the local owning YAML');

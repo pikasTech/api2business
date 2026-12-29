@@ -247,12 +247,12 @@
   第一个点只作基线。相邻原币差额按后一点估值折算，正负分开累计，避免充值抵消消耗。
 - 核对突增前后的连续性、冲正、采样缺口及充值账本。
   两次采样之间的充值和消费只能看到净变化。钱包对账把每次净增直接计为充值。
-  余额下降也可能包含到期或人工调整，不直接写入利润或实付账本。
+  余额下降也可能包含到期或人工调整，日报按下降估算消耗，不写入实付账本。
 
 ## 上游钱包对账
 
 打开 `/quota-monitor#reconciliation`，或执行以下只读命令。
-默认按正差额优先排序。去掉 `--include-records` 时，
+默认按核查后剩余差额降序。去掉 `--include-records` 时，
 每个钱包的 `intervals` 最多列五个正差区间。充值始终逐笔保留。
 按 `idleDebit` 查看无请求下降，按 `partial` 和 `unpriced` 核对计价覆盖。
 `today` 仅作账号当日对照。同钱包的相同上游统计见 `repeatedToday`，
@@ -264,3 +264,16 @@
 bun skills/api2business/scripts/api2business-cli.ts upstreams quota-monitor reconcile \
   --days 1 --include-records --over-api https://api2business.hwpod.com --json
 ```
+
+加 `--accounts 101,102` 只读指定账号的上游日统计，钱包对账范围不变。
+核对 `providerHistory` 的响应状态、日界、请求数、Token 和费用，空数组代表缺证。
+`walletTotals` 分列全期原正差、核查后正差及局部可比正差。
+`dailyTotals` 对相同上游统计只计一次，历史倍率完整时采用分段结果。
+
+通过 `config wallet-reviews --file <清单.json> --json` 预览完整清单，
+确认账号和单次区间数量后加 `--confirm` 替换。重载后复查原差额和剩余差额。
+数组每项包括 `wallet`、`accountId`、UTC 毫秒时间 `since`、`models`、`price` 和 `extras`。
+按每百万 Token 设置 `input/output/cacheRead`，
+或设置长输入阈值及倍率 `above/inputMultiplier/outputMultiplier`。
+`extras` 每项含采样段 `from/at`、本地请求数 `requests`、该段实扣 `debit`、
+多出用量 `input/output/cache` 与对应美元额度 `amountUsd`。无单次证据用空数组。

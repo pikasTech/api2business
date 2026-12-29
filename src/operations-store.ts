@@ -189,6 +189,8 @@ export class OperationsStore {
         WHERE probe_ok=true AND remaining_cny IS NOT NULL AND remaining_usd IS NULL;
       CREATE INDEX IF NOT EXISTS api2business_upstream_quota_samples_time_idx
         ON api2business_upstream_quota_samples(sampled_at);
+      CREATE INDEX IF NOT EXISTS api2business_quota_observed_time_idx
+        ON api2business_upstream_quota_samples((COALESCE(source_queried_at,sampled_at)) DESC, wallet_key, sampled_at DESC);
       CREATE TABLE IF NOT EXISTS api2business_oauth_runtime_samples (
         sampled_at timestamptz NOT NULL,
         profile text NOT NULL CHECK (profile IN ('codex','grok')),
@@ -830,10 +832,32 @@ export class OperationsStore {
       SELECT wallet_key, account_id, COALESCE(source_queried_at,sampled_at) AS at,
         remaining_usd, probe_ok, cny_per_usd, account_cost_inputs
       FROM api2business_upstream_quota_samples
-      WHERE sampled_at >= ${start} AND sampled_at < ${end}
-        AND COALESCE(source_queried_at,sampled_at) >= ${start}
+      WHERE COALESCE(source_queried_at,sampled_at) >= ${start}
         AND COALESCE(source_queried_at,sampled_at) < ${end}
       ORDER BY at, sampled_at DESC, wallet_key
+    `, this.readTimeoutMs, "history");
+  }
+
+  async dailyWalletSamples(start:string,end:string) {
+    // One indexed opening observation per active wallet, even if the last
+    // successful reading was before yesterday. Never consult today's cache.
+    return await this.readQuery(() => this.pools.get("history")`
+      WITH today AS MATERIALIZED (
+        SELECT wallet_key,COALESCE(source_queried_at,sampled_at) AS at,sampled_at,remaining_usd,cny_per_usd
+        FROM api2business_upstream_quota_samples
+        WHERE probe_ok AND remaining_usd IS NOT NULL
+          AND COALESCE(source_queried_at,sampled_at)>=${start}
+          AND COALESCE(source_queried_at,sampled_at)<${end}
+      )
+      SELECT * FROM today
+      UNION ALL
+      SELECT anchor.* FROM (SELECT DISTINCT wallet_key FROM today) w CROSS JOIN LATERAL (
+        SELECT wallet_key,COALESCE(source_queried_at,sampled_at) AS at,sampled_at,remaining_usd,cny_per_usd
+        FROM api2business_upstream_quota_samples
+        WHERE wallet_key=w.wallet_key AND probe_ok AND remaining_usd IS NOT NULL
+          AND COALESCE(source_queried_at,sampled_at)<${start}
+        ORDER BY COALESCE(source_queried_at,sampled_at) DESC, sampled_at DESC LIMIT 1
+      ) anchor ORDER BY at,sampled_at DESC,wallet_key
     `, this.readTimeoutMs, "history");
   }
 
@@ -841,8 +865,7 @@ export class OperationsStore {
     return await this.readQuery(() => this.sql`
       SELECT wallet_key, COALESCE(source_queried_at,sampled_at) AS at, remaining_usd, cny_per_usd
       FROM api2business_upstream_quota_samples
-      WHERE sampled_at >= ${start} AND sampled_at < ${end}
-        AND probe_ok AND remaining_usd IS NOT NULL
+      WHERE probe_ok AND remaining_usd IS NOT NULL
         AND COALESCE(source_queried_at,sampled_at) >= ${start}
         AND COALESCE(source_queried_at,sampled_at) < ${end}
       ORDER BY at, sampled_at DESC, wallet_key
