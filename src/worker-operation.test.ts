@@ -206,3 +206,13 @@ test("refresh only after automatic hot plans and never repeat paid probes on ref
   expect(await execute("auto:idle-probe:3")).toMatchObject({priority:{planId:"fast"},scoreRefresh:{ok:false,error:"unavailable [REDACTED]"}});
   expect(probes).toBe(4);
 });
+
+test("only scheduled score refreshes request a compact receipt", async () => {
+  const full = {ok:true, accounts:[{accountId:1}]};
+  const receipt = {ok:true, accountCount:1};
+  const execute = createWorkerOperationExecutor({scores:{
+    refresh:async () => full, refreshSummary:async () => receipt,
+  }} as never);
+  expect(await execute({operationId:"manual",command:{kind:"scores.refresh"}})).toEqual(full);
+  expect(await execute({operationId:"timer",command:{kind:"scores.refresh",summary:true}})).toEqual(receipt);
+});

@@ -66,14 +66,14 @@ export class AccountScoreService {
       throw new Error(`recentCallLimit must be one of: ${this.config.monitor.recentCallOptions.join(", ")}`);
     }
     let refreshError: string | null = null;
+    let snapshot: ScoreSnapshot;
     try {
-      await this.refresh(recentCallLimit, "manual");
+      snapshot = await this.refresh(recentCallLimit, "manual");
     } catch (error) {
-      const latest = await this.state();
-      if (latest.refreshedAt === null) throw error;
+      snapshot = await this.state();
+      if (snapshot.refreshedAt === null) throw error;
       refreshError = error instanceof Error ? error.message : String(error);
     }
-    const snapshot = await this.state();
     const accounts = this.selectAccounts(snapshot.accounts, accountSelector, groupSelector);
     return {
       ...snapshot,
@@ -116,24 +116,31 @@ export class AccountScoreService {
   async refreshAfterWrite() {
     // An earlier reader owns its result and error. Its query may predate this write.
     if (this.inFlight) await Promise.allSettled([this.inFlight]);
-    return await this.refresh();
+    return await this.refreshSummary();
+  }
+
+  async refreshSummary() {
+    // Scheduled activities persist only the receipt in Temporal history.
+    const snapshot = await this.collect(this.config.monitor.recentCallLimit, "automatic");
+    return { ok: snapshot.ok, refreshedAt: snapshot.refreshedAt, accountCount: snapshot.accounts.length };
   }
 
   async refresh(
     recentCallLimit = this.config.monitor.recentCallLimit,
     priority: Sub2ApiReadPriority = "automatic",
   ): Promise<ScoreSnapshot> {
-    if (this.inFlight) {
-      await this.inFlight;
-      return await this.state();
-    }
+    await this.collect(recentCallLimit, priority);
+    return await this.state();
+  }
+
+  private async collect(recentCallLimit: number, priority: Sub2ApiReadPriority): Promise<ScoreSnapshot> {
+    if (this.inFlight) return this.inFlight;
     this.inFlight = this.performRefresh(recentCallLimit, priority);
     try {
-      await this.inFlight;
+      return await this.inFlight;
     } finally {
       this.inFlight = null;
     }
-    return await this.state();
   }
 
   private async performRefresh(recentCallLimit: number, priority: Sub2ApiReadPriority): Promise<ScoreSnapshot> {
@@ -253,20 +260,26 @@ export class AccountScoreService {
     return selected;
   }
 
+  private openAIGroupIds() {
+    const eligibleGroupIds = new Set(this.config.sub2api.priorityPlan.eligibleGroupIds);
+    for (const scope of Object.values(this.config.operations.upstreamSchedulingV2?.scopes ?? {})) {
+      if (scope.enabled && scope.features.scoreRead && scope.platform === "openai") {
+        for (const groupId of scope.eligibleGroupIds) eligibleGroupIds.add(groupId);
+      }
+    }
+    return eligibleGroupIds;
+  }
+
   private poolAccounts(accounts: Array<Record<string, unknown>>): Array<Record<string, unknown>> {
+    let eligibleGroupIds: Set<number> | undefined;
     return accounts.filter((row) => {
       if (isOAuthAccount(row)) return false;
       const platform = String(row.platform ?? "").trim().toLowerCase();
       if (platform !== "openai" && platform !== "anthropic" && platform !== "grok" && platform !== "deepseek" && platform !== "opencode_go" && platform !== "command_code" && platform !== "gemini") return false;
       if (platform === "anthropic" || platform === "grok" || platform === "deepseek" || platform === "opencode_go" || platform === "command_code" || platform === "gemini") return true;
-      const eligibleGroupIds = new Set(this.config.sub2api.priorityPlan.eligibleGroupIds);
-      for (const scope of Object.values(this.config.operations.upstreamSchedulingV2?.scopes ?? {})) {
-        if (scope.enabled && scope.features.scoreRead && scope.platform === "openai") {
-          for (const groupId of scope.eligibleGroupIds) eligibleGroupIds.add(groupId);
-        }
-      }
       const groupIds = Array.isArray(row.groupIds) ? row.groupIds.map(Number) : [];
-      return groupIds.some((id) => eligibleGroupIds.has(id));
+      const eligible = eligibleGroupIds ??= this.openAIGroupIds();
+      return groupIds.some((id) => eligible.has(id));
     });
   }
 

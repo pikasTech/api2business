@@ -375,3 +375,28 @@ func TestOperationWorkflowEnforcesActivityTimeout(t *testing.T) {
 		t.Fatalf("expected activity timeout, got %v", err)
 	}
 }
+
+func TestScoreRefreshRequestsReceiptAndContinuesAfterFailure(t *testing.T) {
+	var suite testsuite.WorkflowTestSuite
+	var output bytes.Buffer
+	suite.SetLogger(sdklog.NewStructuredLogger(slog.New(slog.NewTextHandler(&output, nil))))
+	environment := suite.NewTestWorkflowEnvironment()
+	var commands []map[string]any
+	environment.RegisterActivityWithOptions(func(_ context.Context, request OperationRequest) (any, error) {
+		commands = append(commands, request.Command)
+		if len(commands) == 1 {
+			return nil, errors.New("score source unavailable")
+		}
+		return nil, nil
+	}, sdkactivity.RegisterOptions{Name: "executeOperation"})
+	environment.RegisterDelayedCallback(environment.CancelWorkflow, 1500*time.Millisecond)
+	environment.ExecuteWorkflow(ScoreRefreshScheduleWorkflow, ScheduleInput{IntervalMS: 1000})
+	if len(commands) != 2 || !strings.Contains(output.String(), "Score refresh activity failed") {
+		t.Fatalf("commands=%v log=%s", commands, output.String())
+	}
+	for _, command := range commands {
+		if command["kind"] != "scores.refresh" || command["summary"] != true {
+			t.Fatalf("command=%v", command)
+		}
+	}
+}

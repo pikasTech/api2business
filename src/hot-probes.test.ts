@@ -46,7 +46,7 @@ test("hot and zero-traffic recovery seats keep full automatic fingerprints and o
   const rows = [0,0,3,21,19,0].map((hot_account_request_count,i)=>({account_id:i+1,account_name:"test",
     account_status:"active",schedulable:true,platform:"openai",group_ids:[2],hot_account_request_count}));
   const service = new IdleAccountProbeService(settings,{query:async()=>({rows})} as never,null,{
-    get:()=>({groupId:2}), automaticToolProbe:async (...args:unknown[])=>{
+    bindingLookup: () => ()=>({groupId:2}), automaticToolProbe:async (...args:unknown[])=>{
       calls.push(Number(args[5]));
       return {ordinaryLogRecorded:true,qualityOk:true};
     },
@@ -126,7 +126,7 @@ test("save before queued fast write, restrict to current round, verify native de
 test("a failed score read keeps eligible probes running and reports a bounded cause", async () => {
   const service = new IdleAccountProbeService(settings,{query:async()=>({rows:[{account_id:7,account_name:"test",
     account_status:"active",schedulable:true,platform:"openai",group_ids:[2],hot_account_request_count:12}]})} as never,null,
-    {get:()=>({groupId:2}),automaticToolProbe:async()=>({ordinaryLogRecorded:true,qualityOk:true})} as never,
+    {bindingLookup: () => ()=>({groupId:2}),automaticToolProbe:async()=>({ordinaryLogRecorded:true,qualityOk:true})} as never,
     async()=>{throw Error("read timeout sk-hidden postgresql://me:hidden@db/test Bearer hidden")});
   const result = await service.run([],1,"codex",true);
   expect(result).toMatchObject({attempted:1,succeeded:1,scoreWarning:expect.stringContaining("read timeout")});
