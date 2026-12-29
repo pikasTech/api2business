@@ -181,8 +181,13 @@ func ApiKeyCutoffWorkflow(ctx workflow.Context, input OperationWorkflowInput) (a
 func ScoreRefreshScheduleWorkflow(ctx workflow.Context, input ScheduleInput) error {
 	ctx = workflow.WithActivityOptions(ctx, scheduledActivityOptions(input.ActivityStartToCloseTimeout, 1))
 	for iteration := 0; iteration < 50; iteration++ {
-		request := OperationRequest{OperationID: fmt.Sprintf("%s:%d", workflow.GetInfo(ctx).WorkflowExecution.RunID, iteration), Command: map[string]any{"kind": "scores.refresh"}}
-		_ = workflow.ExecuteActivity(ctx, "executeOperation", request).Get(ctx, nil)
+		request := OperationRequest{OperationID: fmt.Sprintf("%s:%d", workflow.GetInfo(ctx).WorkflowExecution.RunID, iteration), Command: map[string]any{"kind": "scores.refresh", "summary": true}}
+		if err := workflow.ExecuteActivity(ctx, "executeOperation", request).Get(ctx, nil); err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			workflow.GetLogger(ctx).Error("Score refresh activity failed", "operationId", request.OperationID, "error", err)
+		}
 		if err := workflow.Sleep(ctx, time.Duration(input.IntervalMS)*time.Millisecond); err != nil {
 			return err
 		}

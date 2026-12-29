@@ -88,6 +88,7 @@ test("failed refresh preserves the payload but rejects the refresh operation", a
     store,
   );
   await expect(service.refresh(1000)).rejects.toThrow("database unavailable");
+  await expect(service.refreshSummary()).rejects.toThrow("database unavailable");
   await expect(service.state()).resolves.toMatchObject({
     ok: true,
     status: "stale",
@@ -198,9 +199,9 @@ test("rank refreshes the shared snapshot and both reads return the policy score"
   };
   let stored: Record<string, unknown> | null = null;
   let queriedLimit = 0;
-  let queries = 0;
+  let queries = 0, snapshotReads = 0;
   const store = {
-    async getSnapshot() { return stored; },
+    async getSnapshot() { snapshotReads++; return stored; },
     async beginSnapshotRefresh() {},
     async completeSnapshot(_key: string, _schema: string, payload: Record<string, unknown>) { stored = { schema_version: "api-key-platform-ttft-v2", payload, refresh_started_at: null, last_error: null }; },
     async failSnapshotRefresh() {},
@@ -286,6 +287,7 @@ test("rank refreshes the shared snapshot and both reads return the policy score"
   };
   const service = new AccountScoreService(config as never, "/tmp/api2business-unused-score-cache.json", {} as never, reads as never, store);
   const ranked = await service.rank(1000, null, null);
+  expect(snapshotReads).toBe(1);
   const snapshot = await service.state();
   expect(queriedLimit).toBe(1000);
   expect(ranked.recentCallLimit).toBe(1000);
@@ -303,6 +305,13 @@ test("rank refreshes the shared snapshot and both reads return the policy score"
   expect(latest.accounts[0]?.score).toBe(snapshot.accounts[0]?.score);
   await Promise.all([service.refresh(),service.refreshAfterWrite()]);
   expect(queries).toBe(3);
+  const before = snapshotReads;
+  const [first, second] = await Promise.all([service.refreshSummary(),service.refreshSummary()]);
+  expect(queries).toBe(4);
+  expect(snapshotReads).toBe(before);
+  expect(first).toEqual({ok:true, refreshedAt:expect.any(String), accountCount:4});
+  expect(second).toEqual(first);
+  expect((await service.readLatest()).accounts).toHaveLength(4);
 });
 
 async function commandCodeSnapshot(commandPolicies: boolean) {
