@@ -3,7 +3,7 @@
 <body data-page="quota-monitor"><div data-shell></div><main class="workspace">
   <header class="page-head"><div><p class="eyebrow">QUOTA MONITOR / ACCOUNT LEVEL</p><h1>额度监控</h1><p id="quota-monitor-state" class="section-state">正在读取已有额度缓存…</p></div><div class="page-actions quota-monitor-actions"><label class="quota-refresh-interval">自动刷新<select id="quota-monitor-refresh-interval"><option value="30" selected>30 秒</option><option value="60">60 秒</option><option value="300">5 分钟</option></select></label><button id="quota-monitor-sample" class="query-command" type="button">手动强制采样</button><button id="quota-monitor-refresh" class="query-command" type="button">刷新缓存视图</button></div></header>
   <details id="reconciliation">
-    <summary id="reconcile-open">上游钱包对账 <span>核对 Sub2API 应扣、余额实扣与疑似充值</span></summary>
+    <summary id="reconcile-open">上游钱包对账 <span>核对 Sub2API 应扣、余额实扣与充值</span></summary>
     <div id="reconcile-view">
       <div class="reconcile-tools">
         <label>对账周期 <select id="reconcile-days"><option value="1">近 24 小时</option><option value="3">近 3 天</option><option value="7">近 7 天</option></select></label>
@@ -12,7 +12,7 @@
       </div>
       <p role="status" id="reconcile-state"></p>
       <div id="reconcile-results"></div>
-      <p class="reconcile-note">单位为上游美元额度。实扣下限为各次余额下降之和，上涨单列，可能含退款。同期充值和消费会低估实扣。差额还可能来自定价、共享消费或入账延迟，不能据此认定密钥泄露。点击钱包查看明细。</p>
+      <p class="reconcile-note">单位为上游美元额度。每次上涨按净增记充值。实扣下限 = 期初 + 充值 − 期末。同期消费会低估实扣。差额还可能来自定价、共享消费或入账延迟，不能据此认定密钥泄露。点击钱包查看明细。</p>
     </div>
   </details>
   <section id="quota-group-cards" class="quota-group-cards" aria-label="额度分组剩余比例">

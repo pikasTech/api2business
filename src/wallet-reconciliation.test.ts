@@ -21,8 +21,8 @@ test("shared wallet de-rates historic prices, keeps debt and counts net rises on
     sample(3,12), sample(4,-1,0.2)];
   const reads = fake([charge(1,1,10),charge(1,2,5),charge(2,2,10),charge(3,1,5)]);
   const [w] = await reconcileWallets(rows,[],[{wallet,at:tick(2),amountCny:500}],reads,true);
-  expect(w).toMatchObject({wallet,samples:4,opening:5,closing:-1,increase:10,debit:16,requests:4,
-    riseExpected:2,expected:5,difference:11,maxGapMinutes:20,accountIds:[1,2]});
+  expect(w).toMatchObject({wallet,samples:4,opening:5,closing:-1,rechargeCount:1,rechargeUsd:10,debit:16,requests:4,
+    rechargeExpected:2,expected:5,difference:11,maxGapMinutes:20,accountIds:[1,2]});
   expect(w.intervals[1].difference).toBeNull();
   expect(w.ledgerEntries).toHaveLength(1);
   expect(await reconcileWallets(rows,[wallet+"/v1"],[],reads,true)).toEqual([]);
@@ -70,4 +70,15 @@ test.skipIf(!process.env.TEST_OPERATIONS_POOL)("PostgreSQL buckets include first
     expect(daily).toEqual([{accountId:1,at:tick(2),requests:1,upstreamRequests:1,tokens:10,upstreamTokens:10,
       rate:0.1,expected:0.5,upstreamCost:9}]);
   } finally { await db.close(); }
+});
+
+test("an unpriced interval is excluded on both sides, but every upward movement counts as a recharge", async () => {
+  const [w] = await reconcileWallets([sample(0,1),sample(1,2),sample(2,1,0),sample(3,3),sample(4,0)],[],[],
+    fake([charge(2,1,5),charge(4,1,10)]),false);
+  expect(w).toMatchObject({rechargeCount:2,rechargeUsd:3,debit:4,difference:null,expected:null,
+    partial:{pricedIntervals:3,totalIntervals:4,expected:1,debit:3,difference:2}});
+  expect(w.recharges.map(e => e.amountUsd)).toEqual([1,2]);
+  const html = reconciliationTable({wallets:[w],today:[]},"positive",0);
+  expect(html).toContain("3/4 段");
+  expect(html).toContain("充值记录");
 });
