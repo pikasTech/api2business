@@ -15,7 +15,7 @@ export function configureWalletReviews(path:string, file:string, confirm:boolean
   const before = loadConfig(path).operations.upstreamManagement.quotaMonitor.walletReviews;
   const changed = !isDeepStrictEqual(before,next);
   const result = {ok:true,changed,applied:changed && confirm,previous:before.length,accounts:next.length,
-    intervals:next.reduce((n,r)=>n+r.extras.length,0),valuesPrinted:false};
+    intervals:next.reduce((n,r)=>n+r.extras.length+(r.history?.length ?? 0),0),valuesPrinted:false};
   if (!changed) return result;
   if (!isMap(parent) || !parent.range || (current && !isSeq(current))) throw Error("expected quotaMonitor mapping");
   const pos = parent.range[0];

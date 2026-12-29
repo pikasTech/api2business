@@ -56,10 +56,10 @@ function dailyAccount(k, open, repeated, history) {
     : (k.priceAdjustment || k.extraUsage ? '剩余差额 ' : '扣费 ') + signed(k.costDifference, amount))
   const changes = [
     k.priceAdjustment && !k.historical ? '计价调整 ' + signed(k.priceAdjustment,amount) : '',
-    k.extraUsage ? '上游多报用量估算 ' + amount(k.extraUsage) : '',
+    k.extraUsage ? (k.extraUsage > 0 ? '上游多报用量估算 ' : '上游少报用量调整 ') + amount(k.extraUsage) : '',
     k.historical ? '已按分段倍率计算' : '',
   ].filter(Boolean)
-  return `<details class="reconcile-key" ${open ? 'open' : ''}>
+  return `<details data-reconcile-account="${k.accountId}" class="reconcile-key" ${open ? 'open' : ''}>
     <summary>#${k.accountId}${repeated ? '（相同统计）' : ''} · 请求 ${signed(k.requestDifference, count)} · Token ${signed(k.tokenDifference, count)} · ${cost}</summary>
     ${changes.length || repeated ? `<p>原始扣费差 ${signed(raw,amount)} · ${repeated ? '仅计联合结果' : changes.join(' · ')}</p>` : ''}
     <p>截至 ${time(k.at)} · 当前倍率 ${amount(k.rate)}${k.reportedToday ? '' : ' · 旧缓存未标明统计来源'}</p>
@@ -72,7 +72,13 @@ function dailyAccount(k, open, repeated, history) {
 }
 
 function adjusted(w) {
-  return !!(w.review?.prices.length || w.review?.extras.length)
+  return !!(w.review?.prices.length || w.review?.extras.length || w.review?.history?.length)
+}
+
+function priceLabel(p) {
+  if (p.kind === 'unbilled') return '客户零扣费，上游有成本'
+  if (p.kind === 'longInput') return p.amountUsd < 0 ? '长输入成本下调' : '长输入附加费'
+  return '输入、输出与缓存重计'
 }
 
 function reviewBreakdown(w) {
@@ -82,7 +88,8 @@ function reviewBreakdown(w) {
   return `<div class="reconcile-history">
     <strong>${w.partial ? '可比区间' : '钱包'}原差额 ${signed(r.rawDifference,amount)} → 剩余 ${signed(net,amount)}</strong>
     ${r.rechargeExcluded ? `<p>加回充值段原应扣 ${amount(r.rechargeExcluded)}，该段消费单列。</p>` : ''}
-    ${r.prices.map(p=>`<p>#${p.accountId} · ${p.kind === 'longInput' ? '长输入附加费' : '输入、输出与缓存重计'} · 应扣调整 ${signed(p.amountUsd,amount)}</p>`).join('')}
+    ${r.prices.map(p=>`<p>#${p.accountId} · ${priceLabel(p)} · 应扣调整 ${signed(p.amountUsd,amount)}</p>`).join('')}
+    ${(r.history || []).map(h=>`<p>#${h.accountId} · ${h.beforeImport ? '接入前上游用量，授权待核' : h.amountUsd < 0 ? '上游少报，客户扣费待核' : '上游额外用量'} · 应扣调整 ${signed(h.amountUsd,amount)} · ${range(h.from,h.at)}。上游比本地${h.requestDifference>0?'多':'少'} ${count(Math.abs(h.requestDifference))} 次请求、${count(Math.abs(h.tokenDifference))} Token。按整段计一次。</p>`).join('')}
     ${r.extras.map(e=>`<p>#${e.accountId} · 上游多报用量估算 ${amount(e.amountUsd)} · ${range(e.from,e.at)}，逐笔归属待确认。</p>`).join('')}
   </div>`
 }
@@ -112,6 +119,7 @@ function evidence(w, report) {
         <p>最多列五段。段末采样账号只表示核对范围。</p>
         ${w.idleDrops.map(d => `<p>${range(d.from,d.at)} · 下降 ${amount(d.amountUsd)} · ${accounts(d.sampleAccountIds)}</p>`).join('')}` : ''}
       <strong>正差额最大的下降时段 · 最多五段</strong>
+      ${w.review?.history?.length ? '<p>以下分段保留原始线索，整段调整已计入钱包，未分摊到各次采样。</p>' : ''}
       ${w.intervals.map(i => `<p>${range(i.from,i.at)} · 余额 ${amount(i.opening)} → ${amount(i.closing)} · 应扣 ${amount(i.expected)} · 差额 +${amount(i.difference)} · ${count(i.requests)} 次请求 ${i.usage.map(a => '#' + a.accountId + ' × ' + amount(a.rate)).join('，')}</p>`).join('') || '<p>无可列出的正差额时段</p>'}
     </section>
     <section>
@@ -144,7 +152,7 @@ export function reconciliationTable(report, filter, expanded, search = '') {
     if (query && !w.wallet.toLowerCase().includes(query) && !w.accountIds.some(id => String(id) === account)) return []
     const open = expanded === index
     const values = [
-      `<button type="button" data-wallet-index="${index}" aria-expanded="${open}">${open ? '−' : '+'} ${label(w)}</button>`,
+      `<button type="button" data-wallet-index="${index}" aria-expanded="${open}" data-wallet-name="${label(w)}">${open ? '−' : '+'} ${label(w)}</button>`,
       (w.partial ? `<span>仅 ${w.partial.pricedIntervals}/${w.partial.totalIntervals} 段 · </span>` : '') +
         (priced.difference == null ? escapeHtml(w.issues.join('、')) : priced.difference > 0
         ? `<strong class="reconcile-positive">+${amount(priced.difference)}</strong>` : amount(priced.difference)),

@@ -135,5 +135,99 @@ test.skipIf(!process.env.TEST_OPERATIONS_POOL)("sales, trend and channel details
           revenueCny:1,knownCostCny:cost,profitCny:1-cost,priceAdjustmentCny:cost-1}]);
       }
     }
+    const zero={...rule,price:{unbilled:true},extras:[]};
+    expect(()=>parseWalletReviews([zero])).toThrow();
+    const bounded=parseWalletReviews([{...zero,until:tick(2)}]);
+    await db`UPDATE usage_logs SET actual_cost=0`;
+    const rates=reviewedRates([{account_id:7,at:start,rate_cny:1,wallet_rate_cny:1,wallet_key:wallet}],bounded);
+    const trend=await collectUserUsageTrend(reads,new Date(start),"UTC",1,()=>false,rates,0.25,()=>false,[],undefined,true);
+    expect(trend.routes![0]).toMatchObject({revenueCny:0,profitCny:-1,knownCostCny:1,priceAdjustmentCny:1});
+    const data=await readWalletUsage([5,5,4].map(sample),[],reads,bounded);
+    expect(summarizeWallets(data,[],true)[0]).toMatchObject({difference:0,review:{rawDifference:1,priceAdjustment:1}});
+  } finally {await db.close();}
+});
+
+const prior = {from:tick(0),at:tick(2),accountCreatedAt:tick(3),requests:1,debit:3,expected:1,
+  requestDifference:3,tokenDifference:500,amountUsd:2};
+const priorRule = {wallet,accountId:8,history:[prior],extras:[]};
+const plain = {...charge,price_delta:0};
+
+test("provider-day evidence adjusts the wallet once, keeping the original intervals and idle clues",async()=>{
+  const rules=parseWalletReviews([priorRule]);
+  const data=await readWalletUsage([5,4,2].map(sample),[],fake([plain]),rules);
+  for (const detail of [true,false]) {
+    const [w]=summarizeWallets(data,[],detail);
+    expect(w).toMatchObject({expected:3,difference:0,idleDebit:2,
+      review:{rawDifference:2,historyAdjustment:2,history:[{...prior,accountId:8,beforeImport:true}]}});
+    expect(w.intervals.at(-1)?.difference).toBe(2);
+    expect(reconciliationTable({wallets:[w],today:[]},"adjusted",0)).toContain("接入前上游用量，授权待核");
+    expect(walletTotals([w])).toMatchObject({rawPositive:2,positive:0});
+  }
+});
+
+test("reverse evidence needs the customer's account and cannot offset an unrelated charge",async()=>{
+  const reverse={...prior,accountCreatedAt:tick(-1),debit:0.75,requestDifference:-1,tokenDifference:-8,amountUsd:-0.25};
+  for(const accountId of [7,8]){
+    const rules=parseWalletReviews([{...priorRule,accountId,history:[reverse]}]);
+    const data=await readWalletUsage([5,4.5,4.25].map(sample),[],fake([plain]),rules);
+    const [w]=summarizeWallets(data,[],true);
+    expect(w.difference).toBe(accountId===7?0:-0.25);
+    if (accountId===7) expect(reconciliationTable({wallets:[w],today:[]},"adjusted",0)).toContain("客户扣费待核");
+  }
+});
+
+test("incomplete or changed observations cannot trigger historical adjustments",async()=>{
+  for (const [rows,usage] of [
+    [[5,4].map(sample),[plain]],[[5,4,2].map(sample).slice(1),[plain]],
+    [[5,6,2].map(sample),[plain]],[[5,4,2.1].map(sample),[plain]],
+    [[5,4,2].map(sample),[{...plain,invalid:true}]],[[5,4,2].map(sample),[{...plain,requests:2}]],
+    [[5,4,2].map(sample),[{...plain,basis:2}]],[[5,4,2].map(sample),[{...plain,account_id:8}]],
+  ] as const) {
+    const data=await readWalletUsage([...rows],[],fake([...usage]),parseWalletReviews([priorRule]));
+    expect(summarizeWallets(data,[],false)[0].review?.history).toEqual([]);
+  }
+});
+
+test("reject overlapping wallet evidence, incompatible signs and partial tariffs",()=>{
+  for (const list of [[priorRule,rule],[priorRule,{...priorRule,accountId:7}],
+    [{...priorRule,history:[prior,prior]}],[{...priorRule,models:["foo"]}],
+    ...[{amountUsd:-1},{tokenDifference:0},{accountCreatedAt:tick(1)},{amountUsd:4}]
+      .map(change=>[{...priorRule,history:[{...prior,...change}]}])])
+    expect(()=>parseWalletReviews(list)).toThrow();
+});
+
+test("signed history needs complete daily input and output evidence, and never applies to a joint report",async()=>{
+  const data=await readWalletUsage([5,4,2].map(sample),[],fake([plain]),parseWalletReviews([priorRule]));
+  const [w]=summarizeWallets(data,[],false);
+  const [k]=await compareDailyUsage([{...entry,account_id:8}],fake([{id:8,requests:0,basis:0}]),tick(4),data.rules);
+  const key={...k,requestDifference:3,tokenDifference:500,inputDifference:20,outputDifference:10};
+  const daily=()=>reviewDaily([w],[key],[]).today[0];
+  expect(daily().extraUsage).toBe(0);
+  Object.assign(w.review!.history[0],{inputDifference:20,outputDifference:10});
+  expect(daily().extraUsage).toBe(2);
+  key.outputDifference=11;
+  expect(daily().extraUsage).toBe(0);
+  key.outputDifference=10;
+  expect(reviewDaily([w],[key,{...key,accountId:7}],[]).today.every(k=>k.extraUsage===0)).toBe(true);
+});
+
+test.skipIf(!process.env.TEST_OPERATIONS_POOL)("verified discount excludes unobserved lengths and times",async()=>{
+  const db=new SQL(process.env.API2BUSINESS_DATABASE_URL!,{max:1});
+  const price={above:100,through:110,inputMultiplier:0.5,outputMultiplier:2/3};
+  const discount={...rule,price,since:tick(1),until:tick(2),extras:[]};
+  for (const change of [{until:tick(1)},{price:{...price,through:100}}])
+    expect(()=>parseWalletReviews([{...discount,...change}])).toThrow();
+  try {
+    await db`CREATE TEMP TABLE usage_logs(account_id bigint,created_at timestamptz,model text,actual_cost numeric,
+      rate_multiplier numeric,input_tokens int,output_tokens int,cache_read_tokens int,cache_creation_tokens int,
+      total_cost numeric, output_cost numeric)`;
+    await db`INSERT INTO usage_logs VALUES
+      (7,${tick(0)},'foo',5,1,100,1,10,0,5,3),
+      (7,${tick(1)},'foo',5,1,100,1,10,0,5,3),
+      (7,${tick(1)},'foo',5,1,100,1,11,0,5,3),
+      (7,${tick(2)},'foo',5,1,100,1,10,0,5,3)`;
+    const reads={query:async(q:Sub2ApiReadRequest)=>({rows:await db.unsafe(q.sql,q.parameters)})} as unknown as Sub2ApiReadClient;
+    const data=await readWalletUsage([25,20,12,7].map(sample),[],reads,parseWalletReviews([discount]));
+    expect(summarizeWallets(data,[],true)[0]).toMatchObject({expected:18,difference:0,review:{priceAdjustment:-2}});
   } finally {await db.close();}
 });

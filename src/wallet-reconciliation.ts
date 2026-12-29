@@ -1,3 +1,4 @@
+import { matchedHistory } from "./wallet-history-evidence";
 import { createHash } from "node:crypto";
 import type { Sub2ApiReadClient } from "./sub2api-read-executor";
 import { providerActualCostUsd, reconciliationBasisSql } from "./upstream-cost-sql";
@@ -218,6 +219,10 @@ export function summarizeWallets({curves, charges, rules}: WalletUsage, ledger: 
         } : {}),
       });
     }
+    const history = comparable ? matchedHistory(points, [...accounts].flatMap(accountId =>
+      (rules.get(accountId)?.history ?? []).map(h=>({...h,accountId}))), i=>charges.get(idx+":"+i)) : [];
+    const historyAdjustment = history.reduce((n,h)=>n+h.amountUsd,0);
+    expected += historyAdjustment;
     const unpriced = missing.size ? {
       intervals: points.length - 1 - pricedIntervals, requests: excludedRequests,
       debit: movement(debit - pricedDebit), reasons: [...missingReasons],
@@ -228,13 +233,14 @@ export function summarizeWallets({curves, charges, rules}: WalletUsage, ledger: 
     } : null;
     if (missing.size) issues.add("用量或探测倍率缺失");
     const valid = !issues.size;
-    const prices = [...adjustments].map(([accountId,value]) => ({
-      accountId, kind:"above" in rules.get(accountId)!.price ? "longInput" : "token",
-      amountUsd:round(value),
-    }));
+    const prices = [...adjustments].map(([accountId,value]) => {
+      const price = rules.get(accountId)!.price!;
+      const kind = "above" in price ? "longInput" : "unbilled" in price ? "unbilled" : "token";
+      return {accountId,kind,amountUsd:round(value)};
+    });
     const review = comparable && pricedIntervals ? {
       rawExpected:round(originalExpected),rawDifference:round(pricedDebit-originalExpected),
-      rechargeExcluded:round(originalRecharge),prices,extraUsage:round(extraUsage),extras,
+      rechargeExcluded:round(originalRecharge),prices,extraUsage:round(extraUsage),extras,history,historyAdjustment:round(historyAdjustment),
       priceAdjustment:round([...adjustments.values()].reduce((a,b)=>a+b,0)),
     } : null;
     return {
