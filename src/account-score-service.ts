@@ -7,6 +7,8 @@ import type { AppConfig } from "./config";
 import type { Sub2ApiClient } from "./sub2api-client";
 import type { Sub2ApiReadClient, Sub2ApiReadPriority } from "./sub2api-read-executor";
 
+type ScoreStatus = Pick<ScoreSnapshot, "status" | "refreshedAt" | "nextRefreshAt">;
+
 interface ScoreSnapshot {
   cacheVersion: string;
   ok: boolean;
@@ -25,6 +27,7 @@ interface ScoreSnapshot {
 
 export interface ScoreSnapshotStore {
   recentIdleProbeFacts?(start: string, end: string, maximumPerAccount?: number): Promise<Array<Record<string, unknown>>>;
+  getScoreStatus?(key: string): Promise<Record<string, unknown> | null>;
   getSnapshot(key: string): Promise<Record<string, unknown> | null>;
   beginSnapshotRefresh(key: string, schemaVersion: string, startedAt: string): Promise<void>;
   completeSnapshot(key: string, schemaVersion: string, payload: Record<string, unknown>, capturedAt: string): Promise<void>;
@@ -59,6 +62,16 @@ export class AccountScoreService {
 
   async readLatest(): Promise<ScoreSnapshot> {
     return await this.state();
+  }
+
+  async readStatus(): Promise<ScoreStatus> {
+    if (this.snapshotStore?.getScoreStatus) {
+      const row = await this.snapshotStore.getScoreStatus(scoreSnapshotKey);
+      const cached = this.persistedStatus(row);
+      if (cached) return this.statusOf(cached);
+    }
+    // A missing or incompatible row uses the same last-good state as a full read.
+    return this.statusOf(await this.state());
   }
 
   async rank(recentCallLimit: number, accountSelector: string | null = null, groupSelector: string | null = null): Promise<Record<string, unknown>> {
@@ -104,13 +117,17 @@ export class AccountScoreService {
   async state(): Promise<ScoreSnapshot> {
     if (this.snapshotStore) await this.readPersistentSnapshot();
     else if (!this.inFlight && existsSync(this.cachePath)) this.snapshot = this.readCache();
-    const nextRefreshAt = this.snapshot.nextRefreshAt ? Date.parse(this.snapshot.nextRefreshAt) : Number.NaN;
+    return { ...this.snapshot, ...this.statusOf(this.snapshot) };
+  }
+
+  private statusOf(snapshot: ScoreStatus): ScoreStatus {
+    const nextRefreshAt = snapshot.nextRefreshAt ? Date.parse(snapshot.nextRefreshAt) : Number.NaN;
     const status = this.inFlight
       ? "refreshing"
-      : this.snapshot.status === "ready" && Number.isFinite(nextRefreshAt) && Date.now() > nextRefreshAt
+      : snapshot.status === "ready" && Number.isFinite(nextRefreshAt) && Date.now() > nextRefreshAt
         ? "stale"
-        : this.snapshot.status;
-    return { ...this.snapshot, status };
+        : snapshot.status;
+    return { status, refreshedAt: snapshot.refreshedAt, nextRefreshAt: snapshot.nextRefreshAt };
   }
 
   async refreshAfterWrite() {
@@ -211,16 +228,27 @@ export class AccountScoreService {
     }
   }
 
+  private persistedStatus(row: Record<string, unknown> | null): ScoreStatus | null {
+    const payload = record(row?.payload);
+    if (!payload || row?.schema_version !== scoreCacheVersion || payload.cacheVersion !== scoreCacheVersion) return null;
+    const cached = payload as unknown as ScoreStatus;
+    return {
+      status: row.refresh_started_at ? "refreshing" : row.last_error ? "stale" : cached.status,
+      refreshedAt: cached.refreshedAt,
+      nextRefreshAt: cached.nextRefreshAt,
+    };
+  }
+
   private async readPersistentSnapshot(): Promise<void> {
     if (!this.snapshotStore) return;
     const row = await this.snapshotStore.getSnapshot(scoreSnapshotKey);
-    const payload = record(row?.payload);
-    if (payload && row?.schema_version === scoreCacheVersion && payload.cacheVersion === scoreCacheVersion) {
-      const cached = payload as unknown as ScoreSnapshot;
+    const status = this.persistedStatus(row);
+    if (status && row) {
+      const cached = row.payload as ScoreSnapshot;
       this.snapshot = {
         ...cached,
+        status: status.status,
         recentCallLimit: typeof cached.recentCallLimit === "number" ? cached.recentCallLimit : this.config.monitor.recentCallLimit,
-        status: row?.refresh_started_at ? "refreshing" : row?.last_error ? "stale" : cached.status,
         accounts: this.poolAccounts(mergeAccountScores(records(cached.accounts))),
         refreshStartedAt: row?.refresh_started_at ? String(row.refresh_started_at) : null,
         error: row?.last_error ? String(row.last_error) : null,

@@ -1,7 +1,7 @@
 export type AppCommand =
   | { kind: "gateway.service-policy.apply" }
   | { kind: "backend.check" }
-  | { kind: "scores.get" }
+  | { kind: "scores.get"; summary?: boolean }
   | { kind: "scores.refresh"; summary?: boolean }
   | { kind: "scores.rank"; recentCallLimit: number; accountSelector: string | null; groupSelector: string | null }
   | { kind: "ranking.get"; trendDays?: 7 | 30; excludeInternal?: boolean; history?: import("./user-usage-trend").UsageTrend }

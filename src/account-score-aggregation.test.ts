@@ -59,3 +59,19 @@ test("group merge keeps the policy score instead of replacing it", () => {
     scoreComponents: { weights: { reliability: 48, failover: 10, latency: 37 } },
   });
 });
+
+test("repeated groups retain first appearance, exclude OAuth and never mutate the representative", () => {
+  const first = Object.freeze({ accountId: 7, score: 60, groupIds: [2, null, 2], groupNames: [" A ", "", "A"], currentAvailable: true });
+  const result = mergeAccountScores([
+    first,
+    { accountId: 7, accountType: "oauth", groupId: 3, groupName: "hidden", currentAvailable: false },
+    { accountId: 7, groupId: 4, groupName: " B", currentlyAvailable: true, score: 95 },
+    { accountId: 7, groupIds: [4, 2], groupNames: ["B", "A"], currentAvailable: false },
+  ]);
+  expect(result).toHaveLength(1);
+  expect(result[0]).toMatchObject({
+    score: 60, groupIds: [2, 4], groupNames: ["A", "B"], groupName: "A / B",
+    groupId: null, currentAvailable: false, currentlyAvailable: false,
+  });
+  expect(first.groupNames).toEqual([" A ", "", "A"]);
+});
