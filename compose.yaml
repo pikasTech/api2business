@@ -23,6 +23,10 @@ services:
       - ${API2BUSINESS_SECRET_ROOT:-/etc/api2business/secrets}/api2business/api2business.env:/root/.unidesk/.env/api2business/api2business.env:ro
       - ${API2BUSINESS_SECRET_ROOT:-/etc/api2business/secrets}/api2business/api2business-nc01-l1-db.env:/root/.unidesk/.env/api2business/api2business-nc01-l1-db.env:ro
     command: ["bun", "src/api.ts", "--config", "${API2BUSINESS_CONFIG_PATH:-config/api2business.yaml}", "--runtime", "compose"]
+    # Bun 1.3.13 在共享宿主按可见 CPU 开 8 个标记线程。
+    # 评分快照回放用 2 个可减少并行回收开销，保留主线程外的协作标记。
+    environment:
+      BUN_JSC_numberOfGCMarkers: "2"
     mem_limit: 2g
     memswap_limit: 3g
     pids_limit: 512
