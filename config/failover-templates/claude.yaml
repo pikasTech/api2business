@@ -46,6 +46,8 @@ rules:
   description: Claude 上游权限拒绝或供应商账号不可用，延长冷却避免重复打到同一账号
 - errorCode: 502
   keywords:
+  - Service temporarily unavailable
+  - 服务暂时不可用
   - upstream_error
   - upstream request failed
   - upstream response stream was interrupted
@@ -55,7 +57,7 @@ rules:
   - Part of the response never arrived
   - bad_response_status_code
   durationMinutes: 3
-  description: Claude 上游网关、流中断或包装层故障
+  description: Claude 上游网关、服务暂时不可用、流中断或包装层故障
 - errorCode: 503
   keywords:
   - local_capacity_exhausted
