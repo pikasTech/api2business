@@ -1,12 +1,6 @@
 import { stagedUsage } from "./oauth-history";
 
-// Both plans use exactly the same distinct set of current and archived IDs.
-// On a spread-out Grok history, one bitmap can read shared heap pages once.
-// Small OAuth pools keep the existing per-target join.
-function statement(grok: boolean, staged = false) {
-  const match = grok
-    ? "WHERE usage.account_id = ANY(ARRAY(SELECT account_id FROM usage_targets))"
-    : "JOIN usage_targets target ON target.account_id = usage.account_id";
+function statement(staged: boolean) {
   return `
 WITH cost_input AS (
   SELECT account_id, cost_cny
@@ -70,7 +64,9 @@ ${staged ? stagedUsage : `  SELECT
     MIN(usage.created_at) AS first_used_at,
     MAX(usage.created_at) AS last_used_at
   FROM usage_logs usage
-  ${match}
+  -- The acquisition ledger can contain thousands of retired accounts
+  -- with no retained usage. Probe the index for the distinct target set.
+  WHERE usage.account_id = ANY(ARRAY(SELECT account_id FROM usage_targets))
   GROUP BY usage.account_id
 `}
 ), group_rows AS (
@@ -208,11 +204,9 @@ FROM health_row health
 }
 
 export const oauthEconomicsSql = statement(false);
-const grokSql = statement(true);
-export const grokSampleSql = statement(true, true);
+export const grokSampleSql = statement(true);
 
-export function oauthEconomicsQuery(profile: "codex" | "grok") {
-  return profile === "grok"
-    ? { sql: grokSql, setupStatements: ["SET LOCAL jit = off", "SET LOCAL random_page_cost = 2"] }
-    : { sql: oauthEconomicsSql };
-}
+export const oauthEconomicsQuery = {
+  sql: oauthEconomicsSql,
+  setupStatements: ["SET LOCAL jit = off", "SET LOCAL random_page_cost = 2"],
+};
