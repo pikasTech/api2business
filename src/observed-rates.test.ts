@@ -98,6 +98,20 @@ test.skipIf(!process.env.TEST_OPERATIONS_POOL)("closed rate days replace full sc
         expect(margin.costCny).toBeCloseTo(2.4);
         expect(margin.margin).toBeCloseTo(0.4);
       }
+      // Carry the latest pre-window price, not the first one in the lookback.
+      // Account and wallet prices may change independently on a closed day.
+      await tx.unsafe(`INSERT INTO api2business_upstream_quota_samples VALUES
+        ('2026-03-11T01:00:00Z','early',1,'[{"accountId":11,"costRateCnyPerApiUsd":0.17}]'),
+        ('2026-03-11T10:00:00Z','later',2,'[{"accountId":11,"costRateCnyPerApiUsd":0.11}]'),
+        ('2026-03-11T11:00:00Z','later',3,'[{"accountId":11}]'),
+        ('2026-03-12T05:30:00Z','later',3,'[{"accountId":11,"costRateCnyPerApiUsd":0.15}]')`);
+      const since = "2026-03-12T05:00:00.000Z";
+      for (let pass=0; pass<2; pass++) {
+        const window = await store.observedCostRates(since,"2026-03-12T07:00:00Z");
+        const events = Array.from(window as Record<string,unknown>[]).filter(e=>Number(e.account_id)===11);
+        expect(events.map(e=>[new Date(String(e.at)).toISOString(),e.rate_cny,e.wallet_rate_cny,e.wallet_key]))
+          .toEqual([[since,0.11,3,"later"],["2026-03-12T05:30:00.000Z",0.15,3,"later"]]);
+      }
       // Other suites migrate public tables in this disposable database.
       // The missing-temp-table test must not fall through to a real table.
       await tx.unsafe("SET search_path = pg_temp");
