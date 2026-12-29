@@ -77,8 +77,11 @@ export function parseWalletReviews(input: unknown): WalletReview[] {
         || !Number.isSafeInteger(h.requestDifference) || !Number.isSafeInteger(h.tokenDifference)
         || ((h.inputDifference !== undefined || h.outputDifference !== undefined)
           && ![h.inputDifference,h.outputDifference].every(Number.isSafeInteger))
-        || !Number.isFinite(h.amountUsd) || !h.amountUsd || Math.sign(h.amountUsd)!==Math.sign(h.requestDifference)
-        || Math.sign(h.requestDifference)!==Math.sign(h.tokenDifference)
+        || !Number.isFinite(h.amountUsd) || !h.amountUsd || !h.tokenDifference
+        || Math.sign(h.amountUsd)!==Math.sign(h.tokenDifference)
+        || (h.requestDifference === 0
+          ? h.from<h.accountCreatedAt || !h.requests || h.inputDifference===undefined || h.outputDifference===undefined
+          : Math.sign(h.requestDifference)!==Math.sign(h.tokenDifference))
         || h.amountUsd>h.debit || h.expected+h.amountUsd<0
         || (h.from<h.accountCreatedAt && (h.at>h.accountCreatedAt || h.amountUsd<0)))
         throw Error("invalid historical wallet evidence");

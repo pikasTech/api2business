@@ -231,3 +231,29 @@ test.skipIf(!process.env.TEST_OPERATIONS_POOL)("verified discount excludes unobs
     expect(summarizeWallets(data,[],true)[0]).toMatchObject({expected:18,difference:0,review:{priceAdjustment:-2}});
   } finally {await db.close();}
 });
+
+test("same request count with a verified token difference keeps counts unchanged and needs the right account",async()=>{
+  for (const sign of [1,-1]) {
+    const evidence={...prior,accountCreatedAt:tick(-1),requestDifference:0,
+      inputDifference:sign,outputDifference:sign*2,tokenDifference:sign*3,debit:1+sign*0.25,amountUsd:sign*0.25};
+    const rule={...priorRule,accountId:7,history:[evidence]};
+    for (const change of [{inputDifference:undefined,outputDifference:undefined},{requests:0},
+      {accountCreatedAt:tick(3)},{tokenDifference:0},{amountUsd:-evidence.amountUsd}]) {
+      expect(()=>parseWalletReviews([{...rule,history:[{...evidence,...change}]}])).toThrow();
+    }
+    const rules=parseWalletReviews([rule]);
+    for (const id of [7,8]) {
+      const data=await readWalletUsage([5,4.5,5-evidence.debit].map(sample),[],fake([{...plain,account_id:id}]),rules);
+      const [w]=summarizeWallets(data,[],true);
+      expect(w.requests).toBe(1);
+      expect(w.difference).toBe(id===7?0:evidence.amountUsd);
+      if(id!==7) continue;
+      expect(reconciliationTable({wallets:[w],today:[]},"adjusted",0)).toContain(
+        sign>0?"请求数相同，上游多记 3 Token":"请求数相同，上游少记 3 Token");
+      const [k]=await compareDailyUsage([entry],fake([{id:7,requests:2,basis:1}]),tick(4),data.rules);
+      const key={...k,requestDifference:0,tokenDifference:sign*3,inputDifference:sign,outputDifference:sign*2};
+      expect(reviewDaily([w],[key],[]).today[0].extraUsage).toBe(evidence.amountUsd);
+      expect(reviewDaily([w],[{...key,requestDifference:1}],[]).today[0].extraUsage).toBe(0);
+    }
+  }
+});

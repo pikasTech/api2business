@@ -81,6 +81,13 @@ function priceLabel(p) {
   return '输入、输出与缓存重计'
 }
 
+function historyLabel(h) {
+  const direction = h.tokenDifference > 0 ? '多' : '少'
+  const tokens = count(Math.abs(h.tokenDifference))
+  if (h.requestDifference === 0) return `请求数相同，上游${direction}记 ${tokens} Token`
+  return `上游比本地${direction} ${count(Math.abs(h.requestDifference))} 次请求、${tokens} Token`
+}
+
 function reviewBreakdown(w) {
   const r = w.review
   if (!r || !(adjusted(w) || r.rechargeExcluded)) return ''
@@ -89,7 +96,7 @@ function reviewBreakdown(w) {
     <strong>${w.partial ? '可比区间' : '钱包'}原差额 ${signed(r.rawDifference,amount)} → 剩余 ${signed(net,amount)}</strong>
     ${r.rechargeExcluded ? `<p>加回充值段原应扣 ${amount(r.rechargeExcluded)}，该段消费单列。</p>` : ''}
     ${r.prices.map(p=>`<p>#${p.accountId} · ${priceLabel(p)} · 应扣调整 ${signed(p.amountUsd,amount)}</p>`).join('')}
-    ${(r.history || []).map(h=>`<p>#${h.accountId} · ${h.beforeImport ? '接入前上游用量，授权待核' : h.amountUsd < 0 ? '上游少报，客户扣费待核' : '上游额外用量'} · 应扣调整 ${signed(h.amountUsd,amount)} · ${range(h.from,h.at)}。上游比本地${h.requestDifference>0?'多':'少'} ${count(Math.abs(h.requestDifference))} 次请求、${count(Math.abs(h.tokenDifference))} Token。按整段计一次。</p>`).join('')}
+    ${(r.history || []).map(h=>`<p>#${h.accountId} · ${h.requestDifference === 0 ? '用量差异' : h.beforeImport ? '接入前上游用量，授权待核' : h.amountUsd < 0 ? '上游少报，客户扣费待核' : '上游额外用量'} · 应扣调整 ${signed(h.amountUsd,amount)} · ${range(h.from,h.at)}。${historyLabel(h)}。按整段计一次。</p>`).join('')}
     ${r.extras.map(e=>`<p>#${e.accountId} · 上游多报用量估算 ${amount(e.amountUsd)} · ${range(e.from,e.at)}，逐笔归属待确认。</p>`).join('')}
   </div>`
 }
