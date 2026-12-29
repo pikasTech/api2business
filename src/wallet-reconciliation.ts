@@ -7,7 +7,7 @@ type Row = Record<string, unknown>;
 type Point = { at: string; ms: number; balance: number; rates: Map<number, number | null> };
 type Curve = { wallet: string; points: Point[]; accounts: Set<number>; issues: Set<string> };
 type Ledger = { wallet: string; at: string; amountCny: number };
-type Charge = { accountId: number; requests: number; rate: number | null; expected: number | null; missing?: string };
+type Charge = { accountId: number; requests: number; basis: number | null; rate: number | null; expected: number | null; missing?: string };
 // Keep enough guard digits in detail exports for a week of intervals to be
 // independently summed. Only round after adding raw charges to wallet totals.
 const round = (x: number) => Number(x.toFixed(12));
@@ -99,22 +99,28 @@ async function readCharges(curves: Curve[], reads: Pick<Sub2ApiReadClient, "quer
   for (const row of result.rows) {
     const idx = Number(row.idx), bucket = Number(row.bucket), accountId = Number(row.account_id);
     const rate = curves[idx].points[bucket].rates.get(accountId) ?? null;
-    const expected = row.invalid || row.basis == null ? null : providerActualCostUsd(Number(row.basis), rate);
+    const basis = row.invalid || row.basis == null ? null : Number(row.basis);
+    const expected = basis === null ? null : providerActualCostUsd(basis, rate);
     const key = idx + ":" + bucket;
     const list = charges.get(key) ?? [];
     const missing = expected !== null ? undefined
       : row.invalid || row.basis == null ? "本地费用或售卖倍率缺失" : "采样未取得探测倍率";
-    list.push({ accountId, requests: Number(row.requests), rate, expected, missing });
+    list.push({ accountId, requests: Number(row.requests), basis, rate, expected, missing });
     charges.set(key, list);
   }
   return charges;
 }
 
-export async function reconcileWallets(rows: Row[], excluded: string[], ledger: Ledger[],
-  reads: Pick<Sub2ApiReadClient, "query">, details: boolean) {
+export async function readWalletUsage(rows: Row[], excluded: string[], reads: Pick<Sub2ApiReadClient, "query">) {
   const curves = curvesFromSamples(rows, excluded);
-  const charges = await readCharges(curves, reads);
-  return curves.map(({ wallet, points, accounts, issues }, idx) => {
+  return { curves, charges: await readCharges(curves, reads) };
+}
+
+export type WalletUsage = Awaited<ReturnType<typeof readWalletUsage>>;
+
+export function summarizeWallets({curves, charges}: WalletUsage, ledger: Ledger[], details: boolean) {
+  return curves.map(({ wallet, points, accounts, issues: sampleIssues }, idx) => {
+    const issues = new Set(sampleIssues);
     const first = points[0], last = points.at(-1);
     if (points.length < 2) issues.add("有效余额不足两次");
     const ledgerEntries = ledger.filter(e => e.wallet === wallet && first && last

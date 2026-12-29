@@ -1815,6 +1815,12 @@ body[data-page=observability] .slo-pending::before { position: absolute; top: 65
 #reconcile-days button:first-child { border-radius: 4px 0 0 4px; margin: 0; }
 #reconcile-days button:last-child { border-radius: 0 4px 4px 0; }
 #reconcile-days button[aria-pressed=true] { background: var(--signal); color: var(--ink); font-weight: 650; }
+.reconcile-status { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; margin: 12px 0; }
+#reconcile-state { margin: 0; }
+.reconcile-status button { background: none; color: var(--signal); border: 0; padding: 3px 0; font-size: 14px; }
+.reconcile-status button:hover { text-decoration: underline; }
+.reconcile-history { border-left: 2px solid var(--signal); margin: 10px 0; padding-left: 10px; }
+.reconcile-joint { margin: 12px 0; }
 #reconcile-results .table-wrap { max-height: 58vh; }
 #reconcile-results .data-table { min-width: 1060px; font-variant-numeric: tabular-nums; }
 #reconcile-results :is(th,td):not(:first-child) { text-align: right; }
@@ -1841,7 +1847,8 @@ body[data-page=observability] .slo-pending::before { position: absolute; top: 65
   #reconcile-search { width: 100%; grid-column: 2; grid-row: 2; max-width: 140px; }
   #reconcile-days button { flex: 1; padding-inline: 5px; font-size: 13px; }
   #reconcile-refresh { justify-self: end; padding-inline: 10px; }
-  #reconcile-state { font-size: 13px; }
+  #reconcile-state, .reconcile-status button { font-size: 13px; }
+  #reconcile-results .table-wrap:has(.reconcile-evidence) { max-height: 85vh; }
   #reconcile-results .data-table, #reconcile-results .data-table > tbody { display: block; min-width: 0; }
   #reconcile-results .data-table > thead { display: none; }
   #reconcile-results .data-table > tbody > tr {

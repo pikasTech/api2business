@@ -255,7 +255,9 @@
 默认按正差额优先排序。去掉 `--include-records` 时，
 每个钱包的 `intervals` 最多列五个正差区间。充值始终逐笔保留。
 按 `idleDebit` 查看无请求下降，按 `partial` 和 `unpriced` 核对计价覆盖。
-`today` 仅作账号当日对照，`timing` 给出服务端分段耗时（毫秒）。
+`today` 仅作账号当日对照。同钱包的相同上游统计见 `repeatedToday`，
+只用于核对本地合计，不累加单账号差额。
+`rateHistory` 复核当日倍率变化，先确认覆盖再看差额。`timing` 给出服务端分段耗时（毫秒）。
 窗口与辅助证据见[上游钱包对账](../../../docs/specs/operational-observability.md#上游钱包对账)。
 
 ```bash

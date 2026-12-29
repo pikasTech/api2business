@@ -34,6 +34,22 @@ function dailyKey(row: Row, startMs: number, endMs: number) {
   };
 }
 
+type LocalUsage = {
+  requests: number; inputTokens: number | null; outputTokens: number | null;
+  tokens: number | null; basis: number | null; expected: number | null;
+};
+function differences(key: NonNullable<ReturnType<typeof dailyKey>>, local: LocalUsage) {
+  const { requests, inputTokens, outputTokens, tokens, basis, expected } = local;
+  return {
+    requestDifference: difference(key.upstreamRequests, requests),
+    inputDifference: difference(key.upstreamInputTokens, inputTokens),
+    outputDifference: difference(key.upstreamOutputTokens, outputTokens),
+    tokenDifference: difference(key.upstreamTokens, tokens),
+    basisDifference: difference(key.upstreamBasis, basis),
+    costDifference: difference(key.upstreamCost, expected),
+  };
+}
+
 // Independent corroboration only. The rolling balance estimate uses historical
 // rates, whereas this view uses the rate observed at each key's own cutoff.
 export async function compareDailyUsage(cache: Row[], reads: Pick<Sub2ApiReadClient, "query">, end: string) {
@@ -78,14 +94,49 @@ export async function compareDailyUsage(cache: Row[], reads: Pick<Sub2ApiReadCli
       ...key, start, requests, inputTokens, outputTokens, cacheTokens, tokens, basis, expected,
       basisImpact: difference(upstreamAtCurrentRate, expected),
       rateResidual: difference(key.upstreamCost, upstreamAtCurrentRate),
-      requestDifference: difference(key.upstreamRequests, requests),
-      inputDifference: difference(key.upstreamInputTokens, inputTokens),
-      outputDifference: difference(key.upstreamOutputTokens, outputTokens),
-      tokenDifference: difference(key.upstreamTokens, tokens),
-      basisDifference: difference(key.upstreamBasis, basis),
-      costDifference: difference(key.upstreamCost, expected),
+      ...differences(key, {requests, inputTokens, outputTokens, tokens, basis, expected}),
     };
   }).filter(x => x.requests || x.upstreamRequests || x.upstreamCost || x.upstreamTokens
     || x.upstreamInputTokens || x.upstreamOutputTokens || x.upstreamBasis)
     .sort((a,b) => (b.upstreamCost ?? 0) - (a.upstreamCost ?? 0));
+}
+
+type Daily = Awaited<ReturnType<typeof compareDailyUsage>>[number];
+
+// Identical counters can be a wallet-wide report returned for several keys.
+// Keep all individual evidence, and compare the reported values once against
+// the sum of those accounts. Matching numbers do not establish key ownership.
+export function compareRepeatedUsage(wallets: {wallet: string; accountIds: number[]}[], today: Daily[]) {
+  const owners = new Map<number, string | null>();
+  for (const w of wallets) {
+    for (const id of w.accountIds) owners.set(id, owners.has(id) ? null : w.wallet);
+  }
+  const groups = new Map<string, Daily[]>();
+  for (const k of today) {
+    const wallet = owners.get(k.accountId);
+    if (!wallet || !k.reportedToday || !k.upstreamRequests || !k.upstreamTokens) continue;
+    const signature = JSON.stringify([wallet, k.start, k.upstreamRequests, k.upstreamInputTokens,
+      k.upstreamOutputTokens, k.upstreamTokens, k.upstreamBasis, k.upstreamCost]);
+    const entries = groups.get(signature) ?? [];
+    entries.push(k);
+    groups.set(signature, entries);
+  }
+  return [...groups.values()].filter(entries => entries.length > 1).map(entries => {
+    const [k] = entries;
+    const times = entries.map(e => e.at).sort();
+    const sum = (field: "inputTokens" | "outputTokens" | "tokens" | "basis" | "expected") =>
+      entries.some(e => e[field] === null) ? null : entries.reduce((s,e) => s + e[field]!, 0);
+    const requests = entries.reduce((s,e) => s + e.requests, 0);
+    const inputTokens = sum("inputTokens"), outputTokens = sum("outputTokens"), tokens = sum("tokens");
+    const basis = sum("basis"), expected = sum("expected");
+    return {
+      wallet: owners.get(k.accountId)!, accountIds: entries.map(e => e.accountId).sort((a,b) => a-b),
+      start: k.start, firstAt: times[0], lastAt: times[times.length - 1],
+      requests, inputTokens, outputTokens, tokens, basis, expected,
+      upstreamRequests: k.upstreamRequests, upstreamInputTokens: k.upstreamInputTokens,
+      upstreamOutputTokens: k.upstreamOutputTokens, upstreamTokens: k.upstreamTokens,
+      upstreamBasis: k.upstreamBasis, upstreamCost: k.upstreamCost,
+      ...differences(k, {requests, inputTokens, outputTokens, tokens, basis, expected}),
+    };
+  });
 }

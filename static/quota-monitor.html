@@ -14,12 +14,17 @@
         <label>范围 <select id="reconcile-filter">
           <option value="positive">实扣高于应扣</option><option value="all">全部钱包</option>
           <option value="idle">无用量时下降</option><option value="unpriced">计价不全</option>
-          <option value="missing">数据不足</option>
+          <option value="missing">数据不足</option><option value="repeated">同钱包相同统计</option>
+          <option value="history">历史倍率复核</option>
         </select></label>
         <input id="reconcile-search" type="search" aria-label="在当前范围搜索钱包或账号" placeholder="钱包或账号 ID" />
         <button id="reconcile-refresh" class="query-command" type="button">重新对账</button>
       </div>
-      <p role="status" id="reconcile-state"></p>
+      <div class="reconcile-status">
+        <p role="status" id="reconcile-state"></p>
+        <button data-reconcile-filter="repeated" type="button" aria-controls="reconcile-results" hidden></button>
+        <button data-reconcile-filter="history" type="button" aria-controls="reconcile-results" hidden></button>
+      </div>
       <div id="reconcile-results"></div>
       <p class="reconcile-note">金额按上游美元额度显示。余额上涨按净增记充值，同期消费可能让实扣偏低。定价、共享消费和入账延迟都可能产生差额，不能据此认定密钥泄露。点击钱包查看明细。</p>
     </div>
