@@ -132,8 +132,9 @@ export function readRateChanges(sql: SQL, start: string, end: string) {
       -- Emit the last known rate at the window edge so consumers can carry
       -- it across the boundary without needing the full prior history.
       SELECT DISTINCT ON (account_id) account_id,${start}::timestamptz AS at,rate_cny,wallet_rate_cny,wallet_key
-      FROM events WHERE at<${start}
-      ORDER BY account_id,at DESC
+      FROM events AS e WHERE e.at<${start}
+      -- The projected at is the same window boundary for every candidate.
+      ORDER BY e.account_id,e.at DESC
     ), result AS (
       SELECT * FROM carried_before_window
       UNION ALL SELECT * FROM events WHERE at>=${start}

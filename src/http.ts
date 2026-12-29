@@ -308,7 +308,10 @@ export function createHandler(
 ): (request: Request) => Promise<Response> {
   const cacheKey = (request: Request) => {
     const url = new URL(request.url);
-    const policy = url.pathname === "/api/ranking" ? JSON.stringify(["bounded-rates-v2", config.ranking, config.lottery?.eligibility]) : "";
+    const policy = url.pathname === "/api/ranking" ? JSON.stringify([
+      "bounded-rates-v3", config.ranking, config.lottery?.eligibility,
+      config.operations?.upstreamManagement?.quotaMonitor?.walletReviews ?? [],
+    ]) : "";
     return createHash("sha256").update(`${request.method} ${url.pathname}${url.search}${policy}`).digest("hex");
   };
   const firstView = new FirstViewCache(key => operations.getApiCache(key));
