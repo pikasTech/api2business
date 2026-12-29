@@ -103,8 +103,9 @@ export async function reconcileWallets(rows: Row[], excluded: string[], ledger: 
     if (points.length < 2) issues.add("有效余额不足两次");
     const ledgerEntries = ledger.filter(e => e.wallet === wallet && first && last
       && Date.parse(e.at) >= Date.parse(first.at) && Date.parse(e.at) < Date.parse(last.at));
-    let debit = 0, expected = 0, requests = 0, idleDebit = 0, maxGapMs = 0, riseExpected = 0;
-    const rises = [];
+    let debit = 0, expected = 0, requests = 0, idleDebit = 0, maxGapMs = 0, rechargeExpected = 0;
+    let pricedIntervals = 0, pricedDebit = 0;
+    const recharges = [];
     const intervals = [];
     const missing = new Set<number>();
     for (let i = 1; i < points.length; i++) {
@@ -121,10 +122,14 @@ export async function reconcileWallets(rows: Row[], excluded: string[], ledger: 
         } else cost += charge.expected;
       }
       requests += count;
-      expected += cost;
+      if (complete) {
+        expected += cost;
+        pricedIntervals++;
+        pricedDebit += Math.max(-change, 0);
+      }
       if (change > 0) {
-        rises.push({ from: a.at, at: b.at, increase: change });
-        riseExpected += cost;
+        recharges.push({ from: a.at, at: b.at, amountUsd: change });
+        rechargeExpected += cost;
       } else {
         debit -= change;
         if (!count) idleDebit -= change;
@@ -135,19 +140,25 @@ export async function reconcileWallets(rows: Row[], excluded: string[], ledger: 
         difference: complete && change <= 0 ? round(-change - cost) : null, usage,
       });
     }
+    const partial = !issues.size && missing.size && pricedIntervals ? {
+      pricedIntervals, totalIntervals: points.length - 1, expected: round(expected),
+      debit: round(pricedDebit), difference: round(pricedDebit - expected),
+    } : null;
     if (missing.size) issues.add("用量或探测倍率缺失");
     const valid = !issues.size;
     return {
       wallet, accountIds: [...accounts].sort((a,b) => a-b), issues: [...issues], missingAccountIds: [...missing],
       firstAt: first?.at ?? null, lastAt: last?.at ?? null, samples: points.length,
       opening: first?.balance ?? null, closing: last?.balance ?? null,
-      maxGapMinutes: Math.ceil(maxGapMs / 60000), requests, rises,
-      increase: round(rises.reduce((sum, e) => sum + e.increase, 0)), ledgerEntries,
-      expected: valid ? round(expected) : null, riseExpected: valid ? round(riseExpected) : null,
+      maxGapMinutes: Math.ceil(maxGapMs / 60000), requests, recharges,
+      rechargeCount: recharges.length, rechargeUsd: round(recharges.reduce((sum, e) => sum + e.amountUsd, 0)),
+      ledgerEntries, partial,
+      expected: valid ? round(expected) : null, rechargeExpected: valid ? round(rechargeExpected) : null,
       debit: points.length >= 2 ? round(debit) : null, idleDebit: valid ? round(idleDebit) : null,
       difference: valid ? round(debit - expected) : null,
       intervals: details ? intervals : intervals.filter(i => i.difference !== null && i.difference > 0)
         .sort((a,b) => Number(b.difference) - Number(a.difference)).slice(0, 5),
     };
-  }).sort((a,b) => (b.difference ?? -Infinity) - (a.difference ?? -Infinity) || a.wallet.localeCompare(b.wallet));
+  }).sort((a,b) => (b.difference ?? b.partial?.difference ?? -Infinity)
+    - (a.difference ?? a.partial?.difference ?? -Infinity) || a.wallet.localeCompare(b.wallet));
 }

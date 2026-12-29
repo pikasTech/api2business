@@ -15,9 +15,10 @@ function evidence(w, report) {
   const listed = w.ledgerEntries.map(e => time(e.at) + ' ¥' + amount(e.amountCny))
   return `<div class="reconcile-evidence">
     <strong>${label(w)} · 北京时间 ${range(w)}</strong>
+    ${w.partial ? `<p>全期实扣下限 ${amount(w.debit)} · 全期差额未知。表内差额、应扣和实扣仅统计计价完整的 ${w.partial.pricedIntervals}/${w.partial.totalIntervals} 段，充值列为全期。</p>` : ''}
     <p>期初 ${amount(w.opening)} · 期末 ${amount(w.closing)} · ${count(w.samples)} 次有效采样 · 最长间隔 ${w.maxGapMinutes} 分钟 · ${count(w.requests)} 次请求</p>
     <p>账号 ${w.accountIds.map(id => '#' + id).join('、') || '—'} ${w.missingAccountIds.length ? ' · 计价缺失 #' + w.missingAccountIds.join('、#') : ''}</p>
-    <p>疑似充值或退款 ${w.rises.map(r => time(r.at) + ' +' + amount(r.increase)).join('，') || '无净增'} · 上涨段应扣 ${amount(w.riseExpected)}</p>
+    <p>充值记录 ${w.recharges.map(r => time(r.at) + ' +' + amount(r.amountUsd)).join('，') || '无充值'} · 充值段应扣 ${amount(w.rechargeExpected)}</p>
     <p>人民币充值账本 · ${report.ledgerAvailable ? listed.join('，') || '无同期记录' : '暂不可读'}（仅供核对）</p>
     <strong>今日账号对照 · 每项按本地 / 上游排列</strong>
     <p>本地从北京时间零点算至账号采样时刻，按当前倍率估算。上游按其今日统计，时区可能不同。</p>
@@ -27,17 +28,19 @@ function evidence(w, report) {
   </div>`
 }
 
-const titles = ['钱包', '差额', '实扣下限', '应扣', '疑似充值净增', '无请求时下降', '有效采样', '覆盖时间（北京）']
+const titles = ['钱包', '差额', '实扣下限', '应扣', '充值额 · 次数', '无请求时下降', '有效采样', '覆盖时间（北京）']
 export function reconciliationTable(report, filter, expanded) {
   const rows = report.wallets.flatMap((w,index) => {
-    if (filter === 'positive' && !(w.difference > 0)) return []
+    const priced = w.partial ?? w
+    if (filter === 'positive' && !(priced.difference > 0)) return []
     if (filter === 'missing' && !w.issues.length) return []
     const open = expanded === index
     const values = [
       `<button type="button" data-wallet-index="${index}" aria-expanded="${open}">${open ? '−' : '+'} ${label(w)}</button>`,
-      w.issues.length ? escapeHtml(w.issues.join('、')) : w.difference > 0
-        ? `<strong class="reconcile-positive">+${amount(w.difference)}</strong>` : amount(w.difference),
-      amount(w.debit), amount(w.expected), amount(w.increase) + ' · ' + w.rises.length + ' 次',
+      (w.partial ? `<span>仅 ${w.partial.pricedIntervals}/${w.partial.totalIntervals} 段 · </span>` : '') +
+        (priced.difference == null ? escapeHtml(w.issues.join('、')) : priced.difference > 0
+        ? `<strong class="reconcile-positive">+${amount(priced.difference)}</strong>` : amount(priced.difference)),
+      amount(priced.debit), amount(priced.expected), amount(w.rechargeUsd) + ' · ' + w.rechargeCount + ' 次',
       amount(w.idleDebit), count(w.samples), range(w),
     ]
     return [`<tr>${values.map((v,i) => `<td data-label="${titles[i]}">${v}</td>`).join('')}</tr>
@@ -70,7 +73,8 @@ export function bindReconciliation(requestJson) {
       report = await requestJson('/api/upstreams/wallet-reconciliation?days=' + days.value, { refresh: true }, 60000)
       const rows = report.wallets
       const excess = rows.filter(w => w.difference > 0)
-      state.textContent = `截至 ${time(report.end)}（北京） · ${rows.length} 个钱包 · ${excess.length} 个正差额，合计 +${amount(excess.reduce((s,w) => s+w.difference,0))} · ${rows.filter(w => w.issues.length).length} 个数据不足`
+      const partial = rows.filter(w => w.partial?.difference > 0).length
+      state.textContent = `截至 ${time(report.end)}（北京） · ${rows.length} 个钱包 · ${excess.length} 个全期正差额，合计 +${amount(excess.reduce((s,w) => s+w.difference,0))} · ${rows.filter(w => w.issues.length).length} 个数据不足，其中 ${partial} 个部分时段为正`
       render()
     } catch (error) {
       state.textContent = '对账未完成，请重新对账。' + (error instanceof Error ? error.message : '')
