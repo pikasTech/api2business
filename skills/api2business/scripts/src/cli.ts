@@ -98,7 +98,7 @@ interface Parsed {
   burstCount: number | null;
   burstInterval: string | null;
   manifest: string | null;
-  clickSelector: string | null;
+  clickSelectors: string[];
   selector: string | null;
   fullPage: boolean;
   model: string | null;
@@ -401,7 +401,7 @@ export function parseArgs(args: string[]): Parsed {
     burstCount: integer("--burst-count"),
     burstInterval: value(args, "--burst-interval"),
     manifest: value(args, "--manifest"),
-    clickSelector: value(args, "--click-selector"),
+    clickSelectors: args.flatMap((arg,i) => arg === "--click-selector" ? [value(args.slice(i),arg)!] : []),
     selector: value(args, "--selector"),
     fullPage: args.includes("--full-page"),
     model: value(args, "--model"),

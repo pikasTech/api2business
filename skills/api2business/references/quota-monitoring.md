@@ -252,7 +252,10 @@
 ## 上游钱包对账
 
 打开 `/quota-monitor#reconciliation`，或执行以下只读命令。
-默认按正差额优先排序。去掉 `--include-records` 时每个钱包仅返回差额最大的五个正差区间及所有充值。
+默认按正差额优先排序。去掉 `--include-records` 时，
+每个钱包的 `intervals` 最多列五个正差区间。充值始终逐笔保留。
+按 `idleDebit` 查看无请求下降，按 `partial` 和 `unpriced` 核对计价覆盖。
+`today` 仅作账号当日对照，`timing` 给出服务端分段耗时（毫秒）。
 窗口与辅助证据见[上游钱包对账](../../../docs/specs/operational-observability.md#上游钱包对账)。
 
 ```bash

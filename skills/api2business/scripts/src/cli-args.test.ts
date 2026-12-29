@@ -17,11 +17,11 @@ test("historical balance CLI accepts signed USD without consuming the next optio
   }
   expect(() => parseArgs([...args, "--over-api", "--confirm"])).toThrow();
   const screenshot = parseArgs(["--config", "config/api2business.yaml", "web", "screenshot", "--click-selector", "th[data-sort-key=remaining]", "--selector", "#v2-history-table", "--full-page"]);
-  expect(screenshot.clickSelector).toBe("th[data-sort-key=remaining]");
+  expect(screenshot.clickSelectors).toEqual(["th[data-sort-key=remaining]"]);
   expect(screenshot.selector).toBe("#v2-history-table");
   expect(screenshot.fullPage).toBe(true);
   expect(screenshot.command).toEqual(["web", "screenshot"]);
-  expect(webProbeElementArgs(screenshot.clickSelector, screenshot.selector)).toEqual([
+  expect(webProbeElementArgs(screenshot.clickSelectors, screenshot.selector)).toEqual([
     "--click-selector", "th[data-sort-key=remaining]",
     "--selector", "#v2-history-table",
   ]);
@@ -612,4 +612,15 @@ test("missing history timings are distinct from measured zero", () => {
     .toMatchObject({query:"-",snapshotAge:"-"});
   expect(priorityHistoryDiagnostics({score_snapshot_age_seconds:0,score_query_duration_ms:0}))
     .toMatchObject({query:"0.00s",snapshotAge:"0s"});
+});
+
+
+test("wallet evidence opens the panel and account in order, and rejects an incomplete click", () => {
+  const args = ["--config","config/api2business.yaml","web","screenshot",
+    "--click-selector","#reconcile-open","--click-selector","[data-wallet-index]"];
+  const parsed = parseArgs(args);
+  expect(webProbeElementArgs(parsed.clickSelectors,"#reconciliation")).toEqual([
+    "--click-selector","#reconcile-open","--click-selector","[data-wallet-index]","--selector","#reconciliation",
+  ]);
+  expect(() => parseArgs([...args,"--click-selector"])).toThrow("--click-selector requires a value");
 });

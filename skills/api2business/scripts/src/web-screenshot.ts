@@ -24,7 +24,7 @@ export function webScreenshotHelp(): Record<string, unknown> {
       "--burst-interval": "帧间隔 200ms..10s；默认 1s",
       "--manifest": "完整原始事件的绝对文件路径；父目录不存在时自动创建",
       "--selector": "settle 之后按 CSS 裁切元素；折下表格用它取景，不判定业务通过",
-      "--click-selector": "等待前点击排序或分页控件；不能把折下区块留在视口内",
+      "--click-selector": "等待前点击展示控件，可重复传入，按顺序逐个等待并点击。",
       "--full-page": "采集完整页面高度；不展开页面内部的独立滚动容器",
       "--json": "结构化回执；Cookie 和 Secret 不输出",
     },
@@ -45,7 +45,7 @@ export interface ScreenshotOptions {
   id?: string | null; account?: string | null;
   sessionTtlSeconds?: number | null; burstCount?: number | null;
   burstInterval?: string | null; manifest?: string | null;
-  clickSelector?: string | null; selector?: string | null;
+  clickSelectors?: string[]; selector?: string | null;
   fullPage?: boolean; days?: number | null; screen?: string | null;
 }
 
@@ -158,7 +158,7 @@ export async function runWebScreenshot(
     ...(burstCount > 1 ? ["--viewport", initialViewport, "--burst-count", String(burstCount), "--burst-interval", burstInterval]
       : single ? ["--viewport", initialViewport] : ["--viewports", viewports.join(",")]),
     ...(parsed.manifest ? ["--manifest", parsed.manifest] : []),
-    ...webProbeElementArgs(parsed.clickSelector, parsed.selector),
+    ...webProbeElementArgs(parsed.clickSelectors, parsed.selector),
     ...(parsed.fullPage || days !== null ? ["--full-page"] : []),
     "--settle-ms", String(settleMs),
     ...(Number.isSafeInteger(profile.timeout)
@@ -227,9 +227,9 @@ export function captureResult(
   };
 }
 
-export function webProbeElementArgs(clickSelector?: string | null, selector?: string | null): string[] {
+export function webProbeElementArgs(clickSelectors: string[] = [], selector?: string | null): string[] {
   return [
-    ...(clickSelector ? ["--click-selector", clickSelector] : []),
+    ...clickSelectors.flatMap(selector => ["--click-selector", selector]),
     ...(selector ? ["--selector", selector] : []),
   ];
 }

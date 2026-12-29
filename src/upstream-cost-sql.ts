@@ -11,3 +11,9 @@ export function providerActualCostUsd(actualCostUsd: number, effectiveRate: numb
     && Number.isFinite(effectiveRate) && effectiveRate > 0
     ? actualCostUsd * effectiveRate : null;
 }
+
+// Both views compare the same per-request basis. Never silently omit a row
+// with an unknown price from SUM, or turn a missing selling rate into one.
+export const reconciliationBasisSql = `
+  BOOL_OR(u.actual_cost IS NULL OR u.actual_cost < 0 OR u.rate_multiplier IS NULL OR u.rate_multiplier <= 0) AS invalid,
+  SUM(u.actual_cost / NULLIF(u.rate_multiplier, 0)) AS basis`;

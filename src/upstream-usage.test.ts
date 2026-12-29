@@ -821,3 +821,16 @@ test("bounds concurrent upstream requests", async () => {
   expect(results).toHaveLength(7);
   expect(maximum).toBe(3);
 });
+
+test("one-day counters distinguish provider today totals from flat and derived values", async () => {
+  const flat = {input_tokens:10,output_tokens:2};
+  for (const [usage,reportedToday,reportedTotalTokens] of [
+    [flat,false,false], [{today:flat},true,false], [{today:{...flat,total_tokens:200}},true,true],
+  ] as const) {
+    globalThis.fetch = (async (input: RequestInfo | URL) => Response.json(String(input).includes("/v1/usage?")
+      ? {mode:"limited",quota:{remaining:5},usage} : {})) as typeof fetch;
+    const result = await queryUpstreamUsage(target,{timeoutMs:100,days:1});
+    expect(result.window).toMatchObject({days:1,complete:true,reportedToday,reportedTotalTokens});
+    expect(result.usage.totalTokens).toBe(reportedTotalTokens ? 200 : 12);
+  }
+});
