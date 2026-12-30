@@ -8,6 +8,8 @@ description: >-
 # Api2Business
 
 - 本技能遵循 Skill(cli-spec)。
+- 向用户报告上游或号池时，按[报告标识](../../docs/specs/upstream-management.md#上游与号池的报告标识)
+  一起给出名称、URL 和对应编号。核算包月上游先查[用量毛利](../../docs/specs/user-usage.md#用量毛利)。
 
 HWLAB 智商测试已有图但画质变差，或怀疑调度降档慢，直接按
 [画质与调度归因](../../docs/specs/runtime-control.md#画质与调度归因)执行 `pelican audit`。

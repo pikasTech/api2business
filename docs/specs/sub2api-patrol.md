@@ -225,7 +225,8 @@ UltraFast 等报错集中的通道。没有充分证据时写明不改理由，�
   不索要凭据或仅因此建议备付。整体供给不足或公共故障经处置仍需外部动作，才列协助人、动作和时间。
 - 每轮都向默认收件人发一次，主题用北京时间窗口终点。以下为常规通知完整入口，
   在 /root/unidesk 执行，无需为确认格式重读手册。首段写结论与是否需操作，正文不放命令、
-  长回执或裸 ID，不附文件。定期报告与事故收口、审批分开。
+  长回执或裸 ID，不附文件。上游和号池按[报告标识](upstream-management.md#上游与号池的报告标识)逐项列明。
+  定期报告与事故收口、审批分开。
   ```bash
   bun scripts/cli.ts email send --subject '【通知】【两小时巡检】Sub2API 与 Api2Business｜北京时间END' --body-file BODY_ABSOLUTE_PATH --wait --timeout 5m --progress --json
   ```
