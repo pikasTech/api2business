@@ -788,7 +788,7 @@ export function observabilityActionHelp(action: string): Record<string, unknown>
     usage: `${entry} observability margin [--days 7|30] --over-api <absolute-http(s)-URL> [--include-records] [--json]`,
     options: {...common, "--days":"趋势自然日数，默认 7，可选 30", "--include-records":"附每日汇总及按账号、模型、售卖倍率分组的销售毛利，不输出用户明细"},
     behavior: "刷新用量榜单快照和趋势，按面板口径核算销售毛利与自用成本，不修改计价配置或账本。",
-    verification: "先核对查询时间、records、walletRateRecords 与 missingRecords。成本读取失败保留可用结果并非零退出。",
+    verification: "顶层按榜单日期，window 按所选自然日合计。核对 detectedRecords、walletRateRecords 与 missingRecords，sameDayRecords 包含在缺价内。成本读取失败保留可用结果并非零退出。",
   };
   if (action === "costs") return {
     ok: true,

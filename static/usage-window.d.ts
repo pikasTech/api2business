@@ -1,0 +1,8 @@
+import type { UsageTrend } from "../src/user-usage-trend";
+type Point = UsageTrend["points"][number];
+type Field = "records" | "missingRecords" | "priceAdjustmentCny" | "revenueCny" | "costCny" | "profitCny"
+  | "detectedRecords" | "detectedRevenueCny" | "detectedCostCny" | "detectedProfitCny"
+  | "contractRecords" | "contractCostCny" | "fallbackRecords" | "fallbackCostCny"
+  | "walletRateRecords" | "walletRateCostCny" | "sameDayRecords" | "sameDayCostCny"
+  | "pooledRecords" | "estimatedCostCny" | "selfCostCny" | "margin";
+export function usageWindow(points: Point[]): {startDate:string; endDate:string} & Record<Field, number|null>;

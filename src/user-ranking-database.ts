@@ -6,22 +6,31 @@ import { rateEventsSql } from "./observability-sql";
 
 type Row = Record<string, unknown>;
 
-function rateIntervals(review:boolean) {
+function rateIntervals(review:boolean, margin=false) {
   return `
-WITH ${rateEventsSql(review)}, intervals AS MATERIALIZED (
-  SELECT account_id,at,rate_cny,wallet_rate_cny,${review ? "p.*," : ""}
+WITH ${rateEventsSql(review,!margin)}, intervals AS MATERIALIZED (
+  SELECT account_id,at,rate_cny,wallet_rate_cny,${margin ? "" : "cost_source,day_rate,"}${review ? "p.*," : ""}
     LEAD(at) OVER (PARTITION BY account_id ORDER BY at,rate_cny) AS next_at
   FROM rate_events
   ${review ? `LEFT JOIN LATERAL jsonb_to_record(review) AS p(${priceColumns.slice(2)}, unverified boolean) ON true` : ""}
 )`;
 }
 
+const uncoveredWrite = `k.pread IS NOT NULL AND u.model=ANY(k.models) AND u.created_at>=k.since
+    AND (k.expires IS NULL OR u.created_at<k.expires) AND u.cache_creation_tokens>0`;
+
 function pricedRows(start: string, end: string, review:boolean, details:boolean, margin=false) {
   return `SELECT u.created_at,u.user_id,u.request_id,u.id,u.input_tokens,u.output_tokens,u.actual_cost,
     ${details ? "u.account_id,u.model,u.rate_multiplier," : ""}
     ${margin ? `u.group_id,u.cache_read_tokens,u.cache_read_cost,k.rate_cny,
-      (k.unverified OR (k.pread IS NOT NULL AND u.model=ANY(k.models) AND u.created_at>=k.since
-        AND (k.expires IS NULL OR u.created_at<k.expires) AND u.cache_creation_tokens>0)) AS unverified,` : ""}
+      (k.unverified OR (${uncoveredWrite})) AS unverified,` : ""}
+    ${margin ? "" : `CASE WHEN k.day_rate>0 AND u.actual_cost>=0 AND u.rate_multiplier>0
+      THEN (u.actual_cost/NULLIF(u.rate_multiplier,0)${review ? ` + COALESCE(${requestPriceDeltaSql},0)` : ""})*k.day_rate
+      END AS day_cost,
+      CASE WHEN k.rate_cny IS NOT NULL THEN
+        ${review ? `CASE WHEN ${uncoveredWrite}
+          THEN 'fallback' ELSE COALESCE(k.cost_source,'fallback') END` : "COALESCE(k.cost_source,'fallback')"}
+      END AS cost_source,`}
     k.rate_cny IS NULL AND k.wallet_rate_cny>0 AS wallet_only,
     ${review ? `CASE WHEN u.actual_cost>=0 AND u.rate_multiplier>0 THEN (${requestPriceDeltaSql})*k.rate_cny END` : "0::float8"} AS review_delta,
     CASE WHEN k.rate_cny=0 THEN 0
@@ -42,7 +51,7 @@ function pricedRows(start: string, end: string, review:boolean, details:boolean,
 }
 
 export function pricedUsage(review:boolean,details:boolean,margin=false) {
-  return `${rateIntervals(review)}, priced AS (
+  return `${rateIntervals(review,margin)}, priced AS (
     ${pricedRows("$1::timestamptz", "$2::timestamptz",review,details,margin)}
   )`;
 }
@@ -67,6 +76,18 @@ export const usageAggregatesSql = `
     COALESCE(SUM(l.input_tokens + l.output_tokens), 0)::bigint AS tokens
 `;
 
+// Only user reports need the evidence split. The pause query keeps its
+// independent reliability checks and never receives same-day estimates.
+export const rankingAggregatesSql = `${usageAggregatesSql},
+    COUNT(l.day_cost)::int AS day_records, SUM(l.day_cost) AS day_cost,
+    SUM(l.actual_cost) FILTER (WHERE l.day_cost IS NOT NULL) AS day_billed,
+    COUNT(l.cost_cny) FILTER (WHERE l.cost_source='detected')::int AS detected_records,
+    SUM(l.actual_cost) FILTER (WHERE l.cost_source='detected' AND l.cost_cny IS NOT NULL) AS detected_billed,
+    SUM(l.cost_cny + COALESCE(l.review_delta,0)) FILTER (WHERE l.cost_source='detected') AS detected_cost,
+    COUNT(l.cost_cny) FILTER (WHERE l.cost_source='contract')::int AS contract_records,
+    SUM(l.cost_cny) FILTER (WHERE l.cost_source='contract') AS contract_cost
+`;
+
 // With a one-day leaderboard the daily series already contains every metric
 // needed today. Keep admin costs in the daily series only. Multi-day rankings
 // still require a single DISTINCT request count across all of their dates.
@@ -80,12 +101,12 @@ function rankingSql(byDay: boolean,review=false,details=false) {
   ), usage AS (
     SELECT d.local_day, totals.*
     FROM days d CROSS JOIN LATERAL (
-      SELECT l.user_id, ${details ? detailSelect : ""} ${usageAggregatesSql}
+      SELECT l.user_id, ${details ? detailSelect : ""} ${rankingAggregatesSql}
       FROM (${pricedRows("d.local_day::timestamp AT TIME ZONE $6", "(d.local_day+1)::timestamp AT TIME ZONE $6",review,details)}) l
       GROUP BY l.user_id${details ? detailGroup : ""}
     ) totals
   )` : `${pricedUsage(review,false)}, usage AS (
-    SELECT l.user_id, ${usageAggregatesSql}
+    SELECT l.user_id, ${rankingAggregatesSql}
     FROM priced l GROUP BY l.user_id
   )`;
   return `${source}, recharges AS (
@@ -111,7 +132,8 @@ SELECT
   u.status,
   ${byDay ? "CASE WHEN usage.local_day=($4::timestamptz AT TIME ZONE $6)::date THEN u.balance END AS balance" : "u.balance"},
   ${details ? "usage.is_detail,usage.account_id,usage.model,usage.rate_multiplier," : ""}
-  usage.review_delta,usage.actual_cost,
+  usage.review_delta,usage.actual_cost,usage.day_records,usage.day_cost,usage.day_billed,
+  usage.detected_records,usage.detected_billed,usage.detected_cost,usage.contract_records,usage.contract_cost,
   usage.usage_records, usage.missing_billed, usage.matched_records, usage.matched_billed, usage.known_cost,
   usage.requests,
   usage.wallet_rate_records, usage.wallet_rate_cost, usage.tokens,

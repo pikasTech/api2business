@@ -309,7 +309,7 @@ export function createHandler(
   const cacheKey = (request: Request) => {
     const url = new URL(request.url);
     const policy = url.pathname === "/api/ranking" ? JSON.stringify([
-      "bounded-rates-v3", config.ranking, config.lottery?.eligibility,
+      "bounded-rates-v4", config.ranking, config.lottery?.eligibility,
       config.operations?.upstreamManagement?.quotaMonitor?.walletReviews ?? [],
     ]) : "";
     return createHash("sha256").update(`${request.method} ${url.pathname}${url.search}${policy}`).digest("hex");

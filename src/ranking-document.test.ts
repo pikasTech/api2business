@@ -42,6 +42,7 @@ test("summary is scoped to an authorized session and an exact, current cache hit
   expect(a?.html).toContain('id="profit-value" class="profit-positive">¥22.00</strong>');
   expect(a?.html).toContain('data-filled="1"');
   expect(a?.html).toContain('最近 30 天 · 2026-11-20 至 ' + today);
+  expect(a?.html).toContain('id="ranking-window-totals">30 天合计');
   expect(a?.html).toContain('正在准备曲线');
   expect(a?.html).not.toContain("sid=valid");
   expect(a?.html).not.toContain(injection);
