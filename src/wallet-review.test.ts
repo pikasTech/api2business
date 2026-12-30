@@ -101,6 +101,8 @@ test.skipIf(!process.env.TEST_OPERATIONS_POOL)("Postgres reprices only exact sco
   } finally {await db.close();}
 });
 
+import { rankingRates } from "./ranking-rates";
+import { loadConfig } from "./config";
 import { reviewedRates } from "./wallet-review";
 import { collectUserRanking } from "./user-ranking-database";
 import { collectUserUsageTrend } from "./user-usage-trend";
@@ -131,10 +133,34 @@ test.skipIf(!process.env.TEST_OPERATIONS_POOL)("sales, trend and channel details
       for(const rows of [result,undefined]) {
         const trend=await collectUserUsageTrend(reads,new Date(start),"UTC",1,()=>false,rates,0.25,()=>false,[],rows,true);
         expect(trend.points[0]).toMatchObject({records:1,profitCny:1-cost,priceAdjustmentCny:cost-1});
-        expect(trend.routes).toEqual([{date:"2026-02-01",accountId:7,model:"foo",rate:4,records:1,missingRecords:0,
-          revenueCny:1,knownCostCny:cost,profitCny:1-cost,priceAdjustmentCny:cost-1}]);
+        expect(trend.routes).toHaveLength(1);
+        expect(trend.routes![0]).toMatchObject({date:"2026-02-01",accountId:7,model:"foo",rate:4,records:1,missingRecords:0,
+          revenueCny:1,knownCostCny:cost,profitCny:1-cost,priceAdjustmentCny:cost-1,fallbackRecords:1,fallbackCostCny:cost});
       }
     }
+    const config=loadConfig("config/api2business.example.yaml");
+    config.ranking.timezone="UTC";
+    config.ranking.accountCostCnyPerApiUsd={"8":0};
+    config.operations.upstreamManagement.quotaMonitor.walletReviews=[rule];
+    const first={account_id:7,at:tick(2),wallet_key:wallet,rate_cny:0.5,detected:true};
+    const series=rankingRates([first,{...first,at:tick(3),detected:false}],config,start);
+    await db.unsafe(`INSERT INTO usage_logs
+      SELECT account,at::timestamptz,'foo',4,4,1000000,0,0,0,1,0,1,'r',1,null,null
+      FROM (VALUES (7,'2026-02-01T02:02:00Z'),(7,'2026-02-01T02:03:00Z'),(8,'2026-02-01T02:04:00Z')) x(account,at)`);
+    // Source changes at the same price must start a new interval. The mixed day has no backfill.
+    const mixed=await collectUserRanking(reads,start,end,start,"manual",series,[],"UTC");
+    expect(Number(mixed.rows[0].detected_records)).toBe(1);
+    expect(Number(mixed.rows[0].contract_records)).toBe(1);
+    expect(Number(mixed.rows[0].day_records)).toBe(0);
+    const stable=rankingRates([first],config,start);
+    const shared=await collectUserRanking(reads,start,end,start,"manual",stable,[],"UTC",true);
+    for(const rows of [shared,undefined]) {
+      const t=await collectUserUsageTrend(reads,new Date(start),"UTC",1,()=>false,stable,0.25,()=>false,[],rows,true);
+      expect(t.points[0]).toMatchObject({records:4,missingRecords:1,sameDayRecords:1,sameDayCostCny:1,
+        knownCostCny:2,priceAdjustmentCny:1,detectedRecords:2,contractRecords:1,costCny:3,profitCny:1});
+      expect(t.routes!.find(r=>r.accountId===7)).toMatchObject({estimatedCostCny:1,profitCny:0});
+    }
+    await db`DELETE FROM usage_logs WHERE created_at>=${tick(2)}`;
     const zero={...rule,price:{unbilled:true},extras:[]};
     expect(()=>parseWalletReviews([zero])).toThrow();
     const bounded=parseWalletReviews([{...zero,until:tick(2)}]);

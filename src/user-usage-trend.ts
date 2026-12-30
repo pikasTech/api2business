@@ -1,4 +1,4 @@
-import { detailGroup, detailSelect, pricedUsage, usageAggregatesSql } from "./user-ranking-database";
+import { detailGroup, detailSelect, pricedUsage, rankingAggregatesSql } from "./user-ranking-database";
 import { usageAmounts, usageMargin } from "./usage-margin";
 import { DateTime } from "luxon";
 import type { Sub2ApiReadClient } from "./sub2api-read-executor";
@@ -26,7 +26,7 @@ export async function collectUserUsageTrend(
     kind: "users.usage-trend",
     sql: `${pricedUsage(rates.some(r=>r.review),details)}
       SELECT to_char((l.created_at AT TIME ZONE $4)::date, 'YYYY-MM-DD') AS date,
-      u.id, u.username, u.email, u.role, u.status, ${details ? detailSelect : ""} ${usageAggregatesSql}
+      u.id, u.username, u.email, u.role, u.status, ${details ? detailSelect : ""} ${rankingAggregatesSql}
       FROM priced l JOIN users u ON u.id = l.user_id
       WHERE u.deleted_at IS NULL
         AND u.email <> 'monitor-user@sub2api.platform-infra.local'
@@ -44,7 +44,8 @@ export async function collectUserUsageTrend(
   const personal = new Map(points.map(point => [point.date, [] as ReturnType<typeof usageAmounts>[]]));
   const byDate = new Map(points.map((point) => [point.date, point]));
   type Amounts = ReturnType<typeof usageAmounts>;
-  const routes = new Map<string,{date:string;accountId:number|null;model:string;rate:number|null;amounts:Amounts[]}>();
+  const byUser = new Map<string,Amounts>();
+  const routes = new Map<string,{date:string;accountId:number|null;model:string;rate:number|null;amounts:Amounts[];users:string[]}>();
   for (const row of result.rows) {
     const user: Sub2ApiUser = {
       id: Number(row.user_id ?? row.id), username: String(row.username ?? ""), email: String(row.email ?? ""),
@@ -56,7 +57,8 @@ export async function collectUserUsageTrend(
       const accountId=row.account_id==null ? null : Number(row.account_id);
       const rate=row.rate_multiplier==null ? null : Number(row.rate_multiplier);
       const key=JSON.stringify([date,accountId,model,rate]);
-      if (!routes.has(key)) routes.set(key,{date,accountId,model,rate,amounts:[]});
+      if (!routes.has(key)) routes.set(key,{date,accountId,model,rate,amounts:[],users:[]});
+      routes.get(key)!.users.push(date+"/"+user.id);
       routes.get(key)!.amounts.push(usageAmounts(row));
       continue;
     }
@@ -67,22 +69,23 @@ export async function collectUserUsageTrend(
     if (user.role.toLowerCase() === "admin" || excluded(user)) continue;
     const point = byDate.get(String(row.date));
     if (!point) continue;
-    daily.get(point.date)!.push(usageAmounts(row));
+    const amounts = usageAmounts(row);
+    daily.get(point.date)!.push(amounts);
+    if (details) byUser.set(point.date+"/"+user.id, amounts);
     point.actualCost += Number(row.actual_cost ?? 0);
     point.requests += Number(row.requests ?? 0);
     point.tokens += Number(row.tokens ?? 0);
   }
+  const sales = new Map([...daily].map(([date,amounts]) => [date,usageMargin(amounts,unit)]));
   return { days, timezone, reviewVersion:undefined as string|undefined, startDate: points[0]!.date, endDate: points.at(-1)!.date,
-    ...(details ? {routes:[...routes.values()].map(({amounts,...scope})=>{
-      const e=usageMargin(amounts,unit);
-      return {...scope,records:e.records,missingRecords:e.missingRecords,revenueCny:e.revenueCny,
-        priceAdjustmentCny:e.priceAdjustmentCny,knownCostCny:e.knownCostCny,profitCny:e.complete ? e.profitCny : null};
+    ...(details ? {routes:[...routes.values()].map(({amounts,users,...scope})=>{
+      const e=usageMargin(amounts,unit,sales.get(scope.date)!.matchedRate,users.map(id=>byUser.get(id)!));
+      return {...scope,...e};
     })} : {}),
     points: points.map(point => {
-      const { revenueCny, profitCny, margin, priceAdjustmentCny, missingRecords, records, walletRateRecords, walletRateCostCny } = usageMargin(daily.get(point.date)!, unit);
       const self = usageMargin(personal.get(point.date)!);
       return { ...point, selfCostCny:self.costCny, selfRecords:self.records, selfMissingRecords:self.missingRecords,
-        revenueCny, profitCny, margin, priceAdjustmentCny, missingRecords, records, walletRateRecords, walletRateCostCny };
+        ...sales.get(point.date)! };
     }),
     queryCompletedAt: result.queryCompletedAt, databaseQueries: sharedDayRows || ("cached" in result && result.cached) ? 0 : 1 };
 }

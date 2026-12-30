@@ -651,6 +651,8 @@ body[data-page=upstreams] .upstream-row .upstream-muted:is(small) { display: blo
 .chart-legend { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; justify-content: flex-end; }.chart-legend small { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }.chart-legend small::before { width: 16px; height: 2px; content: ""; background: currentColor; }.chart-legend-sample { color: var(--warning) !important; }.chart-legend-rolling { color: var(--signal) !important; }.chart-legend-rolling::before { background: repeating-linear-gradient(90deg, currentColor 0 6px, transparent 6px 10px) !important; }.chart-unit { display: block; margin-top: 3px; color: var(--muted); font: 9px/1.4 var(--mono); }
 .chart-axis-y { font-size: 8px; }
 .ranking-trend { margin: 24px 0; border: 1px solid var(--line); padding: 20px; }
+.trend-summary { margin: 0 0 12px; font-size: 14px; line-height: 1.65; font-variant-numeric: tabular-nums; }
+#ranking-window-evidence { margin: 4px 0 0; color: var(--muted); font-size: 12px; }
 .ranking-trend-toolbar { align-items: center; flex-wrap: wrap; gap: 16px; }
 .ranking-trend h2 { margin: 0 0 8px; font-size: 18px; }
 .ranking-trend-controls, .ranking-trend-ranges { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }

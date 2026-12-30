@@ -1,4 +1,5 @@
-import { salesRates, type RateEvent } from "./sales-rates";
+import { rankingRates } from "./ranking-rates";
+import type { RateEvent } from "./sales-rates";
 import { DateTime } from "luxon";
 import { createHash, randomInt, randomUUID } from "node:crypto";
 import { userExclusion, internalUser, normalized, identityValues } from "./usage-identity";
@@ -139,7 +140,7 @@ export class LotteryService {
         }
       }
       const span = Math.max(this.config.ranking.windowDays, trendDays ?? 1);
-      rates = salesRates(rates, this.config, local.minus({days: span - 1}).startOf("day").toUTC().toISO()!);
+      rates = rankingRates(rates, this.config, local.minus({days: span - 1}).startOf("day").toUTC().toISO()!);
       const combine = trendDays !== undefined && this.config.ranking.windowDays === 1;
       const since = combine ? local.minus({days:trendDays-1}).startOf("day").toUTC().toISO()! : start;
       const query = await collectUserRanking(this.reads, since, end, todayStart, "manual", rates,
@@ -187,8 +188,7 @@ export class LotteryService {
         const actualCost = sales.reduce((sum,row) => sum + row.actualCost, 0);
         const requests = sales.reduce((sum,row) => sum + row.requests, 0);
         const tokens = sales.reduce((sum,row) => sum + row.tokens, 0);
-        const { revenueCny, profitCny, margin, missingRecords, records, walletRateRecords, walletRateCostCny } = economics;
-        Object.assign(today, { actualCost, requests, tokens, revenueCny, profitCny, margin, missingRecords, records, walletRateRecords, walletRateCostCny });
+        Object.assign(today, { actualCost, requests, tokens, ...economics });
       }
       return {
         excludeInternal, trend, costError, economics, totals,

@@ -1,3 +1,4 @@
+import {usageWindow} from "../../../../static/usage-window.js";
 import type { AdminHttpClient } from "../../../../src/admin-http-client";
 import type { usageMargin } from "../../../../src/usage-margin";
 import type { UsageTrend } from "../../../../src/user-usage-trend";
@@ -24,11 +25,12 @@ export async function readMargin(client: Pick<AdminHttpClient,"ranking">, days: 
     throw Error("用量毛利响应缺少汇总、完整趋势或查询时间");
   }
   const e = rank.economics;
-  const error = rank.costError || (e.records && e.profitCny === null ? "缺少计价依据，无法计算毛利" : null);
+  const window = usageWindow(rank.trend.points);
+  const error = rank.costError || ((e.records && e.profitCny === null) || (window.records && window.profitCny === null) ? "缺少计价依据，无法计算毛利" : null);
   return {
     ok: !error, error, queryCompletedAt:rank.queryCompletedAt, timezone:rank.trend.timezone,
     startDate:rank.startDate, endDate:rank.endDate, trendDays:days,
-    priceAdjustmentCny:e.priceAdjustmentCny,
+    window, priceAdjustmentCny:e.priceAdjustmentCny,
     revenueCny:e.revenueCny, costCny:e.costCny, profitCny:e.profitCny, margin:e.margin,
     records:e.records, missingRecords:e.missingRecords, estimatedCostCny:e.estimatedCostCny,
     walletRateRecords:e.walletRateRecords ?? null, walletRateCostCny:e.walletRateCostCny ?? null,

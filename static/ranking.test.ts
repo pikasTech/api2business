@@ -1,3 +1,4 @@
+import { usageWindow } from './usage-window.js'
 import { markSummary } from './display-values.js'
 import { validRanking, rankingToday } from './ranking-summary.js'
 import { coveragePercent, escapeHtml } from "./format.js";
@@ -13,7 +14,7 @@ async function renderer(page = 1) {
   };
   const urls: string[] = []
   const context: any = {
-    $: node, URL, URLSearchParams, coveragePercent, markSummary,
+    $: node, usageWindow, URL, URLSearchParams, coveragePercent, markSummary,
     location: { search: `?page=${page}`, href: `https://api2business.test/ranking?page=${page}` },
     history: { replaceState: (_state:any, _title:string, url:URL) => { urls.push(url.href); context.location.href = url.href } },
     number: String, compact: String, usd: String, cny: String, time: String, escapeHtml,
@@ -319,4 +320,23 @@ test('detail stays on the clicked snapshot through refresh, escapes names and di
   economics.costCny = null
   view.showRankingUser(1)
   expect(view.node('#ranking-detail-note').textContent).toContain('无法估算')
+})
+
+test('ranking labels wallet estimates, same-day estimates and included tariff differences', async () => {
+  const view = await renderer()
+  const data = snapshot(1)
+  const economics = { records:5, missingRecords:1, sameDayRecords:1, sameDayCostCny:2, walletRateRecords:2,
+    walletRateCostCny:4, detectedRecords:2, detectedCostCny:3, priceAdjustmentCny:1,
+    revenueCny:8, costCny:9, profitCny:-1, margin:-0.125 }
+  Object.assign(data.ranking,{economics, trend:{days:7,startDate:'2026-10-12',endDate:'2026-10-18',
+    points:Array(7).fill({...economics,date:'2026-10-18',selfCostCny:1})}})
+  Object.assign(data.ranking.rows[0],{economics})
+  view.node("#ranking-trend-chart").insertAdjacentHTML = () => {}
+  view.renderRanking(data)
+  expect(view.node('#ranking-window-totals').textContent).toContain('毛利 -7')
+  expect(view.node('#ranking-window-evidence').textContent).toContain('同日估算 7 笔 14')
+  expect(view.node('#trend-detail').textContent).toContain('上游成本 9')
+  expect(view.node('#profit-note').textContent).toContain('钱包估值 2 笔 4')
+  expect(view.node('#profit-note').textContent).toContain('已含核查调差 1')
+  expect(view.node('#ranking-body').innerHTML).toContain('同日估算')
 })

@@ -17,3 +17,14 @@ test("margin refresh returns only aggregate evidence and preserves partial resul
   await expect(readMargin(client,8,false)).rejects.toThrow("--days");
   await expect(readMargin({ranking:async()=>({ok:true})},7,false)).rejects.toThrow("缺少");
 });
+
+test("window keeps sales figures separate from today and reports days without a cost basis",async()=>{
+  const points=Array.from({length:7},(_,i)=>({date:"2026-03-0"+(i+1),records:1,revenueCny:2,
+    costCny:1 as number|null,profitCny:1 as number|null,priceAdjustmentCny:0.25}));
+  const ranking={queryCompletedAt:"2026-03-07T10:00:00Z",economics:points[6],trend:{points}};
+  const client={ranking:async()=>({ok:true,ranking})};
+  expect(await readMargin(client,7,false)).toMatchObject({ok:true,profitCny:1,
+    window:{startDate:"2026-03-01",endDate:"2026-03-07",margin:0.5,revenueCny:14,costCny:7,priceAdjustmentCny:1.75}});
+  points[0].costCny=points[0].profitCny=null;
+  expect(await readMargin(client,7,false)).toMatchObject({ok:false,profitCny:1,window:{profitCny:null,margin:null}});
+});

@@ -36,6 +36,9 @@ bun skills/api2business/scripts/api2business-cli.ts observability margin \
   --over-api https://api2business.hwpod.com --json
 ```
 
+顶层金额沿用榜单日期。`window` 给出所选自然日合计，包含未结束的今天。
+`detectedProfitCny` 仅统计有实测倍率的销售。`sameDayCostCny` 已计入缺价估算。
+
 加 `--include-records` 查每日汇总和 `routes`。按账号、模型、售卖倍率分别加总，
 先看缺价笔数再看负毛利。核对长窗口加 `--days 30`。
 成本读取失败时退出非零，先看 `error` 指向的区间和已返回的数据。

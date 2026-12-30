@@ -1,7 +1,7 @@
 import { boot, $, requestJson, refreshIntervals } from './app.js'
 import { escapeHtml, time } from './format.js'
 import { number, usd, compact, cny } from './display-values.js'
-import { marginMoney, marginPercent, profitTone, renderRankingSummary, rankingToday, validRanking } from './ranking-summary.js'
+import { costEvidence, marginMoney, marginPercent, profitTone, renderRankingSummary, rankingToday, validRanking } from './ranking-summary.js'
 import { renderPager } from './pager.js'
 import { historyChartMarkup } from './history-chart.js'
 
@@ -18,8 +18,9 @@ let rankingExcludeInternal = new URLSearchParams(location.search).get('excludeIn
 let rankingPageNumber = Math.max(1, Math.trunc(Number(new URLSearchParams(location.search).get('page')) || 1))
 
 function marginCells(e) {
-  const source = e?.pooledRecords ? '整体估算' : '估算'
-  const gap = e?.missingRecords ? `<br><small class="margin-gap">缺 ${number(e.missingRecords)} 笔 · ${e.costCny == null ? '无法估算' : source}</small>` : ''
+  const source = e?.sameDayRecords === e?.missingRecords ? '同日估算' : e?.pooledRecords ? '整体估算' : '估算'
+  const estimate = e?.walletRateRecords ? '钱包估值' : e?.fallbackRecords ? '备用价' : e?.contractRecords ? '约定价' : ''
+  const gap = e?.missingRecords ? `<br><small class="margin-gap">缺 ${number(e.missingRecords)} 笔 · ${e.costCny == null ? '无法估算' : source}</small>` : estimate ? `<br><small class="margin-gap">${estimate}</small>` : ''
   const tone = profitTone(e?.profitCny)
   return `<td class="ranking-number">${marginMoney(e?.revenueCny)}</td>
     <td class="ranking-number">${marginMoney(e?.costCny)}${gap}</td>
@@ -107,7 +108,8 @@ function showRankingUser(rank) {
   $('#ranking-detail-values').innerHTML = fields.map(([key, value, color]) => `<div><dt>${key}</dt><dd class="${color || ''}">${value}</dd></div>`).join('')
   const notes = []
   if (row.selfUse) notes.push('自用只计上游成本，不计销售收入和毛利。')
-  if (e?.missingRecords) notes.push(e.costCny == null ? '成本数据不足，无法估算。' : e.pooledRecords ? '缺失成本按整体扣费比例估算。' : '缺失成本按本用户的扣费比例估算。')
+  if (costEvidence(e)) notes.push(costEvidence(e) + '。')
+  if (e?.costCny != null && e.missingRecords > (e.sameDayRecords || 0)) notes.push(e.pooledRecords ? '缺失部分按整体扣费比例估算。' : '缺失部分按本用户的扣费比例估算。')
   if (rankingSnapshot.costError) notes.push(rankingSnapshot.costError)
   notes.push('明细保留打开时的数据。')
   $('#ranking-detail-note').textContent = notes.join(' ')
@@ -180,14 +182,14 @@ function renderRankingTrend(ranking) {
     selected = i
     columns?.[i]?.classList.add('selected')
     const p = points[i]
-    const note = p.missingRecords ? (p.profitCny == null ? ' · 成本不足' : ` · 估算 ${number(p.missingRecords)} 笔`) : ''
+    const note = costEvidence(p)
     $('#trend-date').textContent = p.date.slice(5)
     $('#trend-revenue').textContent = marginMoney(p.revenueCny)
     $('#trend-profit').textContent = marginMoney(p.profitCny)
     $('#trend-self').textContent = marginMoney(p.selfCostCny)
     const selfNote = p.selfMissingRecords ? (p.selfCostCny == null ? ' · 自用成本依据不足' : ` · 自用估算 ${number(p.selfMissingRecords)} 笔`) : ''
     $('#trend-rate').textContent = marginPercent(p.margin)
-    $('#trend-detail').textContent = `扣费 $${number(p.actualCost, 3)} · ${compact(p.requests)} 请求 · ${compact(p.tokens)} Token${note} · 自用 ${number(p.selfRecords ?? 0)} 笔${selfNote}`
+    $('#trend-detail').textContent = `上游成本 ${marginMoney(p.costCny)} · 扣费 $${number(p.actualCost, 3)} · ${compact(p.requests)} 请求 · ${compact(p.tokens)} Token · 自用 ${number(p.selfRecords ?? 0)} 笔${selfNote}${note ? ` · ${note}` : ''}`
     chart.setAttribute('aria-valuenow', String(i))
     chart.setAttribute('aria-valuetext', `${p.date} 收入 ${marginMoney(p.revenueCny)} 毛利 ${marginMoney(p.profitCny)} 自用成本 ${marginMoney(p.selfCostCny)}`)
   }
