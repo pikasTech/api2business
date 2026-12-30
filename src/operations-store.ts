@@ -69,6 +69,13 @@ export class OperationsStore {
   private get sql() { return this.pools.get("main"); }
 
   async migrate(): Promise<void> {
+    // Older writers can still add inconsistent rows after an upgrade. Keep
+    // the repair repeatable without scanning every round on each startup.
+    const unreadySuccess = `status = 'succeeded'
+        AND planned_count > 0
+        AND ready_count = 0
+        AND attempted_count = 0
+        AND unready_count > 0`;
     await this.sql.unsafe(`
       ${observationSchema}
       CREATE TABLE IF NOT EXISTS api2business_cash_entries (
@@ -332,14 +339,12 @@ export class OperationsStore {
       ALTER TABLE api2business_idle_probe_rounds
         ADD COLUMN IF NOT EXISTS request_evidence jsonb NOT NULL DEFAULT '[]'::jsonb,
         ADD COLUMN IF NOT EXISTS monitor_balance jsonb;
+      CREATE INDEX IF NOT EXISTS api2business_idle_probe_rounds_unready_success_idx
+        ON api2business_idle_probe_rounds(id) WHERE ${unreadySuccess};
       UPDATE api2business_idle_probe_rounds
       SET status = 'failed',
           error_summary = COALESCE(error_summary, '探活计划存在未就绪账号')
-      WHERE status = 'succeeded'
-        AND planned_count > 0
-        AND ready_count = 0
-        AND attempted_count = 0
-        AND unready_count > 0;
+      WHERE ${unreadySuccess};
       CREATE INDEX IF NOT EXISTS api2business_idle_probe_rounds_scope_started_at_idx
         ON api2business_idle_probe_rounds(scope, started_at DESC);
       -- 分页按时间取记录，精确总数使用可合并重复键的单列索引。
