@@ -90,8 +90,28 @@ func prohibitedModelSyncScope(operation OperationRequest, cfg Config) string {
 	return ""
 }
 
-func startWorkflow(c client.Client, options client.StartWorkflowOptions, workflowName string, input ScheduleInput) error {
-	_, err := c.ExecuteWorkflow(context.Background(), options, workflowName, input)
+func startWorkflow(ctx context.Context, c client.Client, options client.StartWorkflowOptions, workflowName string, input ScheduleInput) error {
+	// Temporal SQL appends the first history node before resolving an ID
+	// conflict. Avoid creating a discarded branch on every watchdog tick.
+	// An explicit replacement must still apply the new schedule immediately.
+	if options.WorkflowIDConflictPolicy == enumspb.WORKFLOW_ID_CONFLICT_POLICY_UNSPECIFIED {
+		readCtx, cancel := context.WithTimeout(ctx, scheduleReadTimeout)
+		current, err := c.DescribeWorkflowExecution(readCtx, options.ID, "")
+		cancel()
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err == nil && current.GetWorkflowExecutionInfo().GetStatus() == enumspb.WORKFLOW_EXECUTION_STATUS_RUNNING {
+			return nil
+		}
+		var missing *serviceerror.NotFound
+		if err != nil && !errors.As(err, &missing) {
+			fmt.Fprintf(os.Stderr, "{\"ok\":false,\"component\":\"schedule-lookup\",\"workflow\":%q,\"reason\":\"%T\",\"action\":\"start-if-missing\",\"valuesPrinted\":false}\n", workflowName, err)
+		}
+	}
+	// The lookup is just an optimization. A failed read or concurrent start
+	// must not prevent recovery or replace an in-flight execution.
+	_, err := c.ExecuteWorkflow(ctx, options, workflowName, input)
 	var already *serviceerror.WorkflowExecutionAlreadyStarted
 	if errors.As(err, &already) {
 		return nil
@@ -99,8 +119,8 @@ func startWorkflow(c client.Client, options client.StartWorkflowOptions, workflo
 	return err
 }
 
-func terminateIfRunning(c client.Client, namespace, workflowID, reason string) error {
-	description, err := c.DescribeWorkflowExecution(context.Background(), workflowID, "")
+func terminateIfRunning(ctx context.Context, c client.Client, workflowID, reason string) error {
+	description, err := c.DescribeWorkflowExecution(ctx, workflowID, "")
 	if err != nil {
 		var notFound *serviceerror.NotFound
 		if errors.As(err, &notFound) {
@@ -109,9 +129,8 @@ func terminateIfRunning(c client.Client, namespace, workflowID, reason string) e
 		return err
 	}
 	if description.WorkflowExecutionInfo.GetStatus() == enumspb.WORKFLOW_EXECUTION_STATUS_RUNNING {
-		return c.TerminateWorkflow(context.Background(), workflowID, description.WorkflowExecutionInfo.GetExecution().GetRunId(), reason)
+		return c.TerminateWorkflow(ctx, workflowID, description.WorkflowExecutionInfo.GetExecution().GetRunId(), reason)
 	}
-	_ = namespace
 	return nil
 }
 
@@ -165,7 +184,7 @@ func v2ModelSyncWorkflowID(base, scope string) string {
 }
 
 // 只终止已退役的历史 execution，不注册或恢复其工作流类型。
-func retireReplacedSchedulingWorkflows(c client.Client, cfg Config) error {
+func retireReplacedSchedulingWorkflows(ctx context.Context, c client.Client, cfg Config) error {
 	base := cfg.ScoreScheduleWorkflowID
 	suffixes := []string{"-idle-account-provision-v1", "-idle-account-probe"}
 	for version := 1; version <= 5; version++ {
@@ -183,7 +202,7 @@ func retireReplacedSchedulingWorkflows(c client.Client, cfg Config) error {
 		suffixes = append(suffixes, fmt.Sprintf("-upstream-scheduling-v2-%s-idle-probe-v4", scope))
 	}
 	for _, suffix := range suffixes {
-		if err := terminateIfRunning(c, cfg.Namespace, base+suffix, "replaced by scoped upstream scheduling V2 workflows"); err != nil {
+		if err := terminateIfRunning(ctx, c, base+suffix, "replaced by scoped upstream scheduling V2 workflows"); err != nil {
 			return err
 		}
 	}
@@ -197,22 +216,22 @@ func cadenceScheduleOptions(id, taskQueue string, replaceRunning bool) client.St
 	return scheduleOptions(id, taskQueue)
 }
 
-func ensureSchedules(c client.Client, cfg Config, replaceRunning bool) error {
+func ensureSchedules(ctx context.Context, c client.Client, cfg Config, replaceRunning bool) error {
 	base := cfg.ScoreScheduleWorkflowID
 	identities := configuredScheduleIdentities(cfg)
 	if cfg.AutomaticRefreshEnabled && cfg.RefreshIntervalMinutes > 0 {
 		for _, legacy := range []string{base, fmt.Sprintf("%s-snapshot-%dm-v1", base, cfg.RefreshIntervalMinutes), fmt.Sprintf("%s-snapshot-%dm-v2", base, cfg.RefreshIntervalMinutes)} {
-			if err := terminateIfRunning(c, cfg.Namespace, legacy, "migrated to Go score snapshot schedule v3"); err != nil {
+			if err := terminateIfRunning(ctx, c, legacy, "migrated to Go score snapshot schedule v3"); err != nil {
 				return err
 			}
 		}
-		if err := startWorkflow(c, scheduleOptions(identities.Score, cfg.TaskQueue), "scoreRefreshScheduleWorkflow", ScheduleInput{IntervalMS: cfg.RefreshIntervalMinutes * 60000, ActivityStartToCloseTimeout: cfg.ActivityTimeout, MaximumAttempts: 1}); err != nil {
+		if err := startWorkflow(ctx, c, scheduleOptions(identities.Score, cfg.TaskQueue), "scoreRefreshScheduleWorkflow", ScheduleInput{IntervalMS: cfg.RefreshIntervalMinutes * 60000, ActivityStartToCloseTimeout: cfg.ActivityTimeout, MaximumAttempts: 1}); err != nil {
 			return err
 		}
 	}
 	if cfg.QuotaIntervalSeconds > 0 {
 		for _, legacy := range []string{base + "-upstream-quota", base + "-upstream-quota-v2", base + "-upstream-quota-v3"} {
-			if err := terminateIfRunning(c, cfg.Namespace, legacy, "migrated to Go upstream sampling schedule v4"); err != nil {
+			if err := terminateIfRunning(ctx, c, legacy, "migrated to Go upstream sampling schedule v4"); err != nil {
 				return err
 			}
 		}
@@ -222,7 +241,7 @@ func ensureSchedules(c client.Client, cfg Config, replaceRunning bool) error {
 		// restores a missing execution; replacing it every 30 seconds would
 		// cancel every in-flight sampling round.
 		quotaOptions := cadenceScheduleOptions(identities.Quota, cfg.TaskQueue, replaceRunning)
-		if err := startWorkflow(c, quotaOptions, "upstreamQuotaScheduleWorkflow", ScheduleInput{IntervalMS: cfg.QuotaIntervalSeconds * 1000, RoundTimeoutMS: cfg.QuotaTimeoutSeconds * 1000, ActivityStartToCloseTimeout: cfg.ActivityTimeout, MaximumAttempts: int32(cfg.MaximumAttempts)}); err != nil {
+		if err := startWorkflow(ctx, c, quotaOptions, "upstreamQuotaScheduleWorkflow", ScheduleInput{IntervalMS: cfg.QuotaIntervalSeconds * 1000, RoundTimeoutMS: cfg.QuotaTimeoutSeconds * 1000, ActivityStartToCloseTimeout: cfg.ActivityTimeout, MaximumAttempts: int32(cfg.MaximumAttempts)}); err != nil {
 			return err
 		}
 	}
@@ -234,7 +253,7 @@ func ensureSchedules(c client.Client, cfg Config, replaceRunning bool) error {
 		if _, active := activeIdleScopes[scope]; active {
 			continue
 		}
-		if err := terminateIfRunning(c, cfg.Namespace, v2IdleProbeWorkflowID(base, scope), "upstream scheduling v2 idle probe disabled by scope configuration"); err != nil {
+		if err := terminateIfRunning(ctx, c, v2IdleProbeWorkflowID(base, scope), "upstream scheduling v2 idle probe disabled by scope configuration"); err != nil {
 			return err
 		}
 	}
@@ -253,18 +272,18 @@ func ensureSchedules(c client.Client, cfg Config, replaceRunning bool) error {
 				Scope:                       scope,
 			}
 			options := probeScheduleOptions(c, cfg, workflowID, input, replaceRunning)
-			if err := startWorkflow(c, options, probeWorkflowName, input); err != nil {
+			if err := startWorkflow(ctx, c, options, probeWorkflowName, input); err != nil {
 				return err
 			}
 		}
 	}
 	if cfg.BugTeamCostMonitorEnabled && cfg.BugTeamCostIntervalSeconds > 0 {
-		if err := startWorkflow(c, scheduleOptions(identities.BugTeamCost, cfg.TaskQueue), "bugTeamCostScheduleWorkflow", ScheduleInput{
+		if err := startWorkflow(ctx, c, scheduleOptions(identities.BugTeamCost, cfg.TaskQueue), "bugTeamCostScheduleWorkflow", ScheduleInput{
 			IntervalMS: cfg.BugTeamCostIntervalSeconds * 1000, ActivityStartToCloseTimeout: cfg.ActivityTimeout, MaximumAttempts: 1,
 		}); err != nil {
 			return err
 		}
-	} else if err := terminateIfRunning(c, cfg.Namespace, identities.BugTeamCost, "BugTeam cost monitor disabled by configuration"); err != nil {
+	} else if err := terminateIfRunning(ctx, c, identities.BugTeamCost, "BugTeam cost monitor disabled by configuration"); err != nil {
 		return err
 	}
 	activeAutomationScopes := make(map[string]struct{}, len(cfg.V2PriorityAutomationScopes))
@@ -275,13 +294,13 @@ func ensureSchedules(c client.Client, cfg Config, replaceRunning bool) error {
 		if _, active := activeAutomationScopes[scope]; active {
 			continue
 		}
-		if err := terminateIfRunning(c, cfg.Namespace, v2PriorityAutomationWorkflowID(base, scope), "upstream scheduling v2 priority automation disabled by scope configuration"); err != nil {
+		if err := terminateIfRunning(ctx, c, v2PriorityAutomationWorkflowID(base, scope), "upstream scheduling v2 priority automation disabled by scope configuration"); err != nil {
 			return err
 		}
 	}
 	for _, scope := range cfg.V2PriorityAutomationScopes {
 		workflowID := v2PriorityAutomationWorkflowID(base, scope)
-		if err := startWorkflow(c, cadenceScheduleOptions(workflowID, cfg.TaskQueue, replaceRunning), "upstreamSchedulingV2PriorityAutomationScheduleWorkflow", ScheduleInput{
+		if err := startWorkflow(ctx, c, cadenceScheduleOptions(workflowID, cfg.TaskQueue, replaceRunning), "upstreamSchedulingV2PriorityAutomationScheduleWorkflow", ScheduleInput{
 			IntervalMS:                  cfg.V2AutomationIntervalSeconds * 1000,
 			ActivityStartToCloseTimeout: cfg.ActivityTimeout,
 			MaximumAttempts:             1,
@@ -299,7 +318,7 @@ func ensureSchedules(c client.Client, cfg Config, replaceRunning bool) error {
 		if _, active := activeModelSyncScopes[scope]; active {
 			continue
 		}
-		if err := terminateIfRunning(c, cfg.Namespace, v2ModelSyncWorkflowID(base, scope), "upstream model sync automation disabled by scope configuration"); err != nil {
+		if err := terminateIfRunning(ctx, c, v2ModelSyncWorkflowID(base, scope), "upstream model sync automation disabled by scope configuration"); err != nil {
 			return err
 		}
 	}
@@ -308,7 +327,7 @@ func ensureSchedules(c client.Client, cfg Config, replaceRunning bool) error {
 		if intervalSeconds < 60 {
 			intervalSeconds = 60
 		}
-		if err := startWorkflow(c, scheduleOptions(v2ModelSyncWorkflowID(base, scope), cfg.TaskQueue), "upstreamSchedulingV2ModelSyncScheduleWorkflow", ScheduleInput{
+		if err := startWorkflow(ctx, c, scheduleOptions(v2ModelSyncWorkflowID(base, scope), cfg.TaskQueue), "upstreamSchedulingV2ModelSyncScheduleWorkflow", ScheduleInput{
 			IntervalMS:                  intervalSeconds * 1000,
 			ActivityStartToCloseTimeout: cfg.ActivityTimeout,
 			MaximumAttempts:             1,
@@ -354,7 +373,7 @@ func watchSchedules(ctx context.Context, c client.Client, cfg Config) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			if err := ensureSchedules(c, cfg, false); err != nil {
+			if err := ensureSchedules(ctx, c, cfg, false); err != nil && ctx.Err() == nil {
 				fmt.Fprintf(os.Stderr, "{\"ok\":false,\"component\":\"schedule-watchdog\",\"error\":%q,\"valuesPrinted\":false}\n", err.Error())
 			}
 		}
@@ -419,22 +438,16 @@ func Run(ctx context.Context, cfg Config) error {
 	if err := terminateLegacyOperationWorkflows(ctx, c, cfg); err != nil {
 		return fmt.Errorf("legacy operation workflow migration: %w", err)
 	}
-	if err := retireReplacedSchedulingWorkflows(c, cfg); err != nil {
+	if err := retireReplacedSchedulingWorkflows(ctx, c, cfg); err != nil {
 		return fmt.Errorf("retire replaced scheduling workflows: %w", err)
 	}
 	if err := w.Start(); err != nil {
 		return err
 	}
 	defer w.Stop()
-	if err := ensureSchedules(c, cfg, true); err != nil {
+	if err := ensureSchedules(ctx, c, cfg, true); err != nil {
 		return err
 	}
-	watchContext, stopWatch := context.WithCancel(ctx)
-	watchDone := make(chan struct{})
-	go func() {
-		defer close(watchDone)
-		watchSchedules(watchContext, c, cfg)
-	}()
 	var ready atomic.Bool
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", func(res http.ResponseWriter, _ *http.Request) {
@@ -455,24 +468,31 @@ func Run(ctx context.Context, cfg Config) error {
 	if err != nil {
 		return fmt.Errorf("worker health listener: %w", err)
 	}
+	watchContext, stopWatch := context.WithCancel(ctx)
+	watchDone := make(chan struct{})
+	go func() {
+		defer close(watchDone)
+		watchSchedules(watchContext, c, cfg)
+	}()
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- server.Serve(listener) }()
 	ready.Store(true)
 	fmt.Printf("{\"ok\":true,\"component\":\"api2business-worker\",\"runtime\":\"go\",\"namespace\":%q,\"taskQueue\":%q,\"healthPort\":%d,\"valuesPrinted\":false}\n", cfg.Namespace, cfg.TaskQueue, cfg.HealthPort)
 	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, syscall.SIGINT, syscall.SIGTERM)
+	defer signal.Stop(signals)
+	var healthErr error
 	select {
 	case <-ctx.Done():
 	case <-signals:
-	case err := <-serveErr:
-		ready.Store(false)
-		if !errors.Is(err, http.ErrServerClosed) {
-			return fmt.Errorf("worker health server: %w", err)
-		}
+	case healthErr = <-serveErr:
 	}
 	ready.Store(false)
 	stopWatch()
 	<-watchDone
+	if healthErr != nil && !errors.Is(healthErr, http.ErrServerClosed) {
+		return fmt.Errorf("worker health server: %w", healthErr)
+	}
 	shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	return server.Shutdown(shutdown)

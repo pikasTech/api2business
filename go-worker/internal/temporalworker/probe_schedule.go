@@ -15,6 +15,7 @@ import (
 	"go.temporal.io/sdk/converter"
 )
 
+const scheduleReadTimeout = 2 * time.Second
 const probeWorkflowName = "upstreamSchedulingV2IdleProbeScheduleWorkflow"
 
 // A restarted worker must not cancel an in-flight probe or reset its timer.
@@ -36,7 +37,7 @@ func probeScheduleOptions(c client.Client, cfg Config, id string, input Schedule
 	if !startup {
 		return keep
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), scheduleReadTimeout)
 	defer cancel()
 	response, err := c.WorkflowService().GetWorkflowExecutionHistory(ctx, &workflowservice.GetWorkflowExecutionHistoryRequest{
 		Namespace: cfg.Namespace, Execution: &commonpb.WorkflowExecution{WorkflowId: id}, MaximumPageSize: 1,
