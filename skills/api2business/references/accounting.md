@@ -30,7 +30,7 @@
 
 ## 毛利复核
 
-在仓库根执行一次。命令刷新榜单快照，默认只返回销售汇总、当日自用成本和缺口。
+在仓库根执行一次。命令刷新榜单快照，默认返回用量毛利、探活成本、个人自用和缺口。
 
 ```bash
 bun skills/api2business/scripts/api2business-cli.ts observability margin \
@@ -50,7 +50,10 @@ bun skills/api2business/scripts/api2business-cli.ts observability margin \
 - [ ] 先对齐业务日、截止时刻、身份筛选、笔数和扣费额。进行中的今天有新增时，
   选同一完整日或固定样本复测。用支付订单核对销售折算价，分别报告现金与用量。
 - [ ] 按[用量毛利](../../../docs/specs/user-usage.md#用量毛利)分清合约价、采样价、
-  钱包估值与缺失估算。自用成本已含探活，不能重复相加或抵扣客户毛利。
+  钱包估值与缺失估算。个人自用排除探活。
+  用折算收入减去供应商成本 `costCny` 和探活成本 `probeCostCny` 核对汇总毛利。
+  IQ Test 的鹈鹕绘图与指纹费用 `iqTestCostCny` 已含在探活内，不重复扣。
+  `routes` 按销售请求计价，不分摊探活。
   核对 `points` 的 `probeCostCny`、`probeRecords` 和 `probeMissingRecords`，
   按[每日趋势与内部账号](../../../docs/specs/user-usage.md#每日趋势与内部账号)区分补余额和采购。
 - [ ] 同一批请求分别跑短窗、长窗和增量。用分界时刻新开钱包、无账号价、

@@ -8,7 +8,8 @@ export function usageWindow(points) {
     'contractRecords', 'contractCostCny', 'fallbackRecords', 'fallbackCostCny',
     'walletRateRecords', 'walletRateCostCny', 'sameDayRecords', 'sameDayCostCny',
     'pooledRecords', 'estimatedCostCny', 'selfCostCny', 'selfRecords', 'selfMissingRecords',
-    'probeCostCny', 'probeRecords', 'probeMissingRecords',
+    'probeCostCny', 'probeRecords', 'probeMissingRecords', 'probeWalletRateRecords',
+    'iqTestCostCny', 'iqTestRecords', 'iqTestMissingRecords',
   ]) {
     sums[field] = points.every(p => Number.isFinite(p[field]))
       ? points.reduce((sum, p) => sum + p[field], 0) : null

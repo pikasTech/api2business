@@ -8,7 +8,7 @@ import { LotteryStore } from "./store";
 import { Sub2ApiClient } from "./sub2api-client";
 import type { DrawRecord, PublicDrawRecord, PublicRankingRow, Sub2ApiUser } from "./types";
 import type { Sub2ApiReadClient } from "./sub2api-read-executor";
-import { usageAmounts, usageMargin } from "./usage-margin";
+import { usageAmounts, usageMargin, reportMargin } from "./usage-margin";
 import type { OperationsStore } from "./operations-store";
 import { collectUserRanking } from "./user-ranking-database";
 import { closedUsageDays, collectUserUsageTrend } from "./user-usage-trend";
@@ -149,8 +149,8 @@ export class LotteryService {
       const since = combine ? local.minus({days:trendDays-1}).startOf("day").toUTC().toISO()! : start;
       const query = await collectUserRanking(this.reads, since, end, todayStart, "manual", rates,
         this.config.ranking.relayApiKeyIds, combine ? this.config.ranking.timezone : undefined, options.details);
-      const leaderboard = combine ? query.rows.filter(row =>
-        !row.is_probe && !row.is_detail && row.date === endDate && String(row.role ?? "").toLowerCase() !== "admin") : query.rows;
+      const summaryRows = query.rows.filter(row => !row.is_detail && (!combine || row.date === endDate));
+      const leaderboard = summaryRows.filter(row => !row.is_probe && String(row.role ?? "").toLowerCase() !== "admin");
       const sourceRows = leaderboard.map((row) => ({
         amounts: usageAmounts(row),
         user: {
@@ -161,7 +161,7 @@ export class LotteryService {
         tokens: Number(row.tokens ?? 0), rechargeCny: Number(row.recharge_cny ?? 0) + Number(row.wechat_units ?? 0) * (unit ?? 0),
       })).filter(({ user }) => !excluded(user));
       const sales = sourceRows.filter(row => !isSelf(row.user));
-      const economics = usageMargin(sales.map(row => row.amounts), unit);
+      const economics = reportMargin(usageMargin(sales.map(row => row.amounts), unit), summaryRows.filter(row => row.is_probe));
       const rows = sourceRows.map((row, index) => ({
         selfUse: isSelf(row.user),
         economics: isSelf(row.user) ? usageMargin([row.amounts]) : usageMargin([row.amounts], unit, economics.matchedRate),

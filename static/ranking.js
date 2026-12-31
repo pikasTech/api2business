@@ -1,7 +1,7 @@
 import { boot, $, requestJson, refreshIntervals } from './app.js'
 import { escapeHtml, time } from './format.js'
 import { number, usd, compact, cny } from './display-values.js'
-import { costEvidence, marginMoney, marginPercent, profitTone, renderRankingSummary, rankingToday, validRanking } from './ranking-summary.js'
+import { probeEvidence, costEvidence, marginMoney, marginPercent, profitTone, renderRankingSummary, rankingToday, validRanking } from './ranking-summary.js'
 import { renderPager } from './pager.js'
 import { historyChartMarkup } from './history-chart.js'
 
@@ -157,11 +157,12 @@ function renderRankingTrend(ranking) {
     series: [
       { key: 'revenueCny', className: 'chart-total', label: '折算收入' },
       { key: 'profitCny', className: 'chart-profit', label: '毛利' },
-      { key: 'selfCostCny', className: 'chart-cost', label: '自用成本' },
+      { key: 'probeCostCny', className: 'chart-probe', label: '探活成本' },
+      { key: 'selfCostCny', className: 'chart-cost', label: '个人自用' },
     ],
     unit: '元', yMin: points.some(p => p.profitCny < 0) ? null : 0,
     chartHeight, chartWidth, plotLeft, plotRight,
-    ariaLabel: `最近 ${trend.days} 天每日扣费折算收入、毛利和自用成本（元）`,
+    ariaLabel: `最近 ${trend.days} 天每日折算收入、毛利、探活成本和个人自用（元）`,
     valueFormatter: value => mobile && Math.abs(value) >= 10000 ? number(value / 10000, 1) + '万' : number(value),
     timeFormatter: date => date.toISOString().slice(5, 10),
   })
@@ -186,15 +187,15 @@ function renderRankingTrend(ranking) {
     $('#trend-date').textContent = p.date.slice(5)
     $('#trend-revenue').textContent = marginMoney(p.revenueCny)
     $('#trend-profit').textContent = marginMoney(p.profitCny)
+    $('#trend-cost').textContent = marginMoney(p.costCny)
+    $('#trend-probe').textContent = marginMoney(p.probeCostCny)
     $('#trend-self').textContent = marginMoney(p.selfCostCny)
     const selfNote = p.selfMissingRecords ? (p.selfCostCny == null ? ' · 自用成本依据不足' : ` · 自用估算 ${number(p.selfMissingRecords)} 笔`) : ''
-    const probeGap = p.probeMissingRecords ? `，${p.probeCostCny == null ? '缺价' : '估算'} ${number(p.probeMissingRecords)} 笔` : ''
-    const wallet = p.probeWalletRateRecords ? `，钱包估值 ${number(p.probeWalletRateRecords)} 笔` : ''
-    const probe = `其中探活 ${marginMoney(p.probeCostCny)}（${number(p.probeRecords)} 笔${wallet}${probeGap}）`
+    const probe = probeEvidence(p)
     $('#trend-rate').textContent = marginPercent(p.margin)
-    $('#trend-detail').textContent = `上游成本 ${marginMoney(p.costCny)} · 扣费 $${number(p.actualCost, 3)} · ${compact(p.requests)} 请求 · ${compact(p.tokens)} Token · 自用 ${number(p.selfRecords ?? 0)} 笔，${probe}${selfNote}${note ? ` · ${note}` : ''}`
+    $('#trend-detail').textContent = `${probe} · 扣费 $${number(p.actualCost, 3)} · ${compact(p.requests)} 请求 · ${compact(p.tokens)} Token · 个人自用 ${number(p.selfRecords ?? 0)} 笔${selfNote}${note ? ` · ${note}` : ''}`
     chart.setAttribute('aria-valuenow', String(i))
-    chart.setAttribute('aria-valuetext', `${p.date} 收入 ${marginMoney(p.revenueCny)} 毛利 ${marginMoney(p.profitCny)} 自用成本 ${marginMoney(p.selfCostCny)}，${probe}`)
+    chart.setAttribute('aria-valuetext', `${p.date} 收入 ${marginMoney(p.revenueCny)} 毛利 ${marginMoney(p.profitCny)} 供应商成本 ${marginMoney(p.costCny)} 探活成本 ${marginMoney(p.probeCostCny)} 个人自用 ${marginMoney(p.selfCostCny)}，${probe}`)
   }
   chart.setAttribute('aria-valuemax', String(last))
   const pick = event => {

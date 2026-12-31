@@ -11,10 +11,10 @@ const injection = "</script><script>window.paid=true</script>&$&";
 function payload(date = today, days = 7) {
   return {ok:true, ranking:{
     activeUsers:19, totals:{actualCost:230.7,balanceUsd:10,rechargeCny:16,requests:12,tokens:300},
-    economics:{records:30,missingRecords:1,revenueCny:25,profitCny:22,margin:.88,costCny:3},
+    economics:{records:30,missingRecords:1,revenueCny:28,profitCny:22,margin:22/28,costCny:3,probeCostCny:3,probeRecords:5,iqTestRecords:4,iqTestCostCny:2},
     startDate:date, endDate:date, excludeInternal:true, costError:injection,
     rows:[{displayName:injection}], queryCompletedAt:new Date().toISOString(),
-    trend:{timezone:zone,days,startDate:"2026-11-20",endDate:date,points:Array.from({length:days},()=>({probeCostCny:0, probeRecords:0, selfCostCny:0,profitCny:1}))},
+    trend:{timezone:zone,days,startDate:"2026-11-20",endDate:date,points:Array.from({length:days},()=>({probeCostCny:0, iqTestCostCny:0, iqTestRecords:0, probeRecords:0, selfCostCny:0,profitCny:1}))},
   }};
 }
 
@@ -40,6 +40,8 @@ test("summary is scoped to an authorized session and an exact, current cache hit
   expect(a?.timing).toContain("html_render;dur=");
   expect(a?.html).toContain('id="ranking-active-users" elementtiming="usage-total">19</strong>');
   expect(a?.html).toContain('id="profit-value" class="profit-positive">¥22.00</strong>');
+  expect(a?.html).toContain('id="profit-probe">¥3.00</strong>');
+  expect(a?.html).toContain('IQ Test（鹈鹕绘图与指纹）¥2.00，4 笔');
   expect(a?.html).toContain('data-filled="1"');
   expect(a?.html).toContain('最近 30 天 · 2026-11-20 至 ' + today);
   expect(a?.html).toContain('id="ranking-window-totals">30 天合计');

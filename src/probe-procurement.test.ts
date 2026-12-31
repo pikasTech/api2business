@@ -5,7 +5,7 @@ import { LotteryService } from "./lottery-service";
 import { MONITOR_EMAIL } from "./probe-identity";
 import type { Sub2ApiReadRequest } from "./sub2api-read-executor";
 
-test.skipIf(!process.env.TEST_OPERATIONS_POOL)("only managed probes enter self procurement, once, at request-time supplier rates", async () => {
+test.skipIf(!process.env.TEST_OPERATIONS_POOL)("managed probes reduce report margin once, including IQ Test, outside personal use", async () => {
   const url = process.env.API2BUSINESS_DATABASE_URL;
   if (!url?.includes("@127.0.0.1:")) throw Error("use isolated PostgreSQL");
   const config = loadConfig("config/api2business.example.yaml");
@@ -57,8 +57,11 @@ test.skipIf(!process.env.TEST_OPERATIONS_POOL)("only managed probes enter self p
         expect(data.totals).toMatchObject({actualCost:8,rechargeCny:0,balanceUsd:2});
         expect(data.trend?.points.at(-1)).toMatchObject({
           probeRecords:4,probeCostCny:7.5,probeMissingRecords:0,probePriceAdjustmentCny:3,probeWalletRateRecords:1,
-          selfRecords:5,selfCostCny:8,records:1,revenueCny:1,profitCny:0.5,
+          iqTestRecords:1,iqTestCostCny:4,iqTestMissingRecords:0,
+          selfRecords:1,selfCostCny:0.5,records:1,revenueCny:1,costCny:0.5,profitCny:-7,margin:-7,
         });
+        expect(data.economics).toMatchObject({probeCostCny:7.5,iqTestCostCny:4,profitCny:-7,margin:-7});
+        expect(data.rows).toContainEqual(expect.objectContaining({selfUse:false, economics:expect.objectContaining({profitCny:0.5})}));
         if (details) expect(data.trend?.routes).toMatchObject([{accountId:8,records:1,profitCny:0.5}]);
       }
     } finally { await db.close(); }
