@@ -284,7 +284,7 @@ export class OperationsService {
       const snapshot = await store.getSnapshot("account-scores");
       if (!Array.isArray(snapshot?.payload?.accounts)) throw new Error("account-scores snapshot missing accounts");
       return records(snapshot.payload.accounts);
-    });
+    }, () => this.recentIdleProbeFacts());
     this.upstreamBenchmark = new UpstreamBenchmarkService(config, store, probeIsolation);
     this.bugTeamCostMonitor = new BugTeamCostMonitor(config, store);
   }
@@ -621,7 +621,8 @@ export class OperationsService {
                   terminalStatus, finishReason, refusal, ttftMs, durationMs, endToEndMs,
                   requestKind, transport, cacheMode, cachePrefixFingerprint, inputTokens, outputTokens,
                   cacheReadTokens, cacheReadField, cacheHit, errorMarker,
-                  ...(requestKind === 'single-tool' ? { mode: response.mode, stage: response.stage, reason: response.reason, requests: response.requests, fingerprint: response.fingerprint } : {}),
+                  ...(requestKind === 'single-tool' ? { mode: response.mode, stage: response.stage, reason: response.reason, requests: response.requests,
+                    fingerprintSampling: response.fingerprintSampling, fingerprint: response.fingerprint } : {}),
                 }] : [];
           }) : [],
         });

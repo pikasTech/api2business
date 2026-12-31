@@ -794,3 +794,38 @@ test("planning exposes only requested bindings, refreshed after repair and scope
   expect(service.bindingLookup([43])(42)).toBeNull();
   expect(service.bindingLookup([42], {platform:"anthropic", eligibleGroupIds:[], bindingGroupIds:[]})(42)).toBeNull();
 });
+
+test("stable auto candy skips only successful checks, escalates same round and respects refusals",async()=>{
+  const {service}=fixture();
+  const scope={platform:"openai" as const,eligibleGroupIds:[2],bindingGroupIds:[]};
+  const original=globalThis.fetch;
+  let mode="pass",sent=0;
+  globalThis.fetch=(async (_input:unknown,init:RequestInit)=>{
+    const body=JSON.parse(String(init.body));
+    const last=body.input.at(-1);
+    if(body.tool_choice==="none"){
+      sent++;
+      return new Response(null,{status:503});
+    }
+    if(mode==="refused") return new Response(null,{status:429});
+    const output=last.output ? [{type:"message",role:"assistant",content:[{type:"output_text",text:last.output}]}]
+      : [{type:"custom_tool_call",name:"exec",call_id:"call",input:`text('${JSON.parse(last.content).challenge}:${mode==="pass"?21:22}')`}];
+    return new Response("data: "+JSON.stringify({type:"response.completed",response:{status:"completed",output}})+"\n\n",
+      {headers:{"x-request-id":last.output?"receipt":"call"}});
+  }) as unknown as typeof fetch;
+  try {
+    await service.ensure(42,scope);
+    const run=()=>service.automaticToolProbe(42,"model","codex-candy",scope,3000,{
+      parallelism:2,roundDeadline:Date.now()+5000,sampling:{reason:"stable",every:10,round:2,scheduled:false}});
+    const pass=await run();
+    expect(pass).toMatchObject({qualityOk:true,ordinaryLogRecorded:true,fingerprintSampling:{scheduled:false}});
+    expect(pass.fingerprint).toBeUndefined();
+    expect(sent).toBe(0);
+    mode="wrong";
+    expect(await run()).toMatchObject({qualityOk:false,fingerprintSampling:{reason:"candy_anomaly",scheduled:true}});
+    expect(sent).toBe(1);
+    mode="refused";
+    expect(await run()).toMatchObject({fingerprint:{reason:"skipped_candy_http_429",requests:[]}});
+    expect(sent).toBe(1);
+  } finally {globalThis.fetch=original;}
+});

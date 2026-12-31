@@ -1,3 +1,4 @@
+import { fingerprintSampler } from "./fingerprint-sampling";
 import { boundedErrorMessage } from "./operation-error";
 import type { AppConfig, UpstreamSchedulingV2Scope } from "./config";
 import type { Sub2ApiReadClient, Sub2ApiReadPriority } from "./sub2api-read-executor";
@@ -209,6 +210,7 @@ export interface IdleProbeCandidate {
   probeCachePlatformHitSamples?: number;
   selection?: "hot" | "recovery" | "rotation";
   hotAccountRequestCount?: number;
+  recovering?: boolean;
 }
 
 // SQL has already filtered bindings/models and ordered the entire eligible pool by rotation.
@@ -218,7 +220,7 @@ export function selectHotProbes(pool: IdleProbeCandidate[], recovering: Set<numb
     for (const row of rows) {
       if (count <= 0 || selected.size >= limit) break;
       if (selected.has(row.accountId)) continue;
-      selected.set(row.accountId, {...row, selection});
+      selected.set(row.accountId, {...row, selection, ...(recovering.has(row.accountId) ? {recovering:true} : {})});
       count--;
     }
   };
@@ -401,6 +403,7 @@ export class IdleAccountProbeService {
     private readonly runtime: Sub2ApiRuntimeService | null,
     private readonly isolation: ProbeIsolationService | null = null,
     private readonly scoreRows?: () => Promise<Record<string, unknown>[]>,
+    private readonly probeFacts?: () => Promise<Record<string, unknown>[]>,
   ) {}
 
   async plan(accountIds: number[] = [], priority: Sub2ApiReadPriority = "manual", scopeName?: string): Promise<Record<string, unknown>> {
@@ -778,6 +781,16 @@ export class IdleAccountProbeService {
             unreadyAccountIds.add(candidate.accountId);
           }
         }
+        let sample: ReturnType<typeof fingerprintSampler> | undefined;
+        if (automatic && candidates.length && scope?.hotAccountProbeSlots && scope.fingerprintHotEvery && scope.fingerprintStableEvery) {
+          try {
+            const facts = this.probeFacts && !plan.scoreWarning ? await this.probeFacts() : null;
+            sample = fingerprintSampler(scope, facts);
+          } catch (error) {
+            console.warn("Fingerprint sampling missing history", boundedErrorMessage(error));
+            sample = fingerprintSampler(scope, null);
+          }
+        }
         // 探活只执行计划中的 active + schedulable 账号，不改变账号运行状态。
         const settled = await Promise.all(candidates.map(async (candidate, position) => {
           const probeModels = candidate.probeModels;
@@ -793,7 +806,8 @@ export class IdleAccountProbeService {
               const attemptResponse = mode !== 'math' && isolationScope
                 ? await this.isolation!.automaticToolProbe(candidate.accountId, model, mode, isolationScope, policy.accountTimeoutMs,
                   automatic && mode === "codex-candy" && position < (scope?.fingerprintBatchSize ?? 0)
-                    ? (candidate.concurrency ?? 1) > 2 ? 2 : 1 : 0, roundDeadline)
+                    ? {parallelism:(candidate.concurrency ?? 1) > 2 ? 2 : 1, roundDeadline, sampling:sample?.(candidate)}
+                    : undefined)
                 : await this.isolation!.probe(
                 candidate.accountId,
                 attemptModel,

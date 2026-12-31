@@ -48,7 +48,7 @@ test("staged fingerprint policy is validated before writing the owning YAML", ()
   });
 });
 
-test("hot slots require full dual checks and leave room for rotation", () => {
+test("hot slots require full eligibility and leave room for rotation", () => {
   withTestConfig((path,root) => {
     const file = join(root,"hot.json");
     writeFileSync(path,readFileSync("config/api2business.example.yaml"));
@@ -63,6 +63,13 @@ test("hot slots require full dual checks and leave room for rotation", () => {
     for (const patch of [{hotAccountProbeSlots:9},{fingerprintBatchSize:3},{hotAccountRecoveryPasses:1}])
       expect(()=>apply(patch)).toThrow();
     expect(loadConfig(path).operations.upstreamSchedulingV2!.scopes.codex).toMatchObject(hot);
+    for (const patch of [{fingerprintHotEvery:5},{fingerprintStableEvery:10},
+        {fingerprintHotEvery:0,fingerprintStableEvery:10},{fingerprintHotEvery:5,fingerprintStableEvery:3},
+        {fingerprintHotEvery:2.5,fingerprintStableEvery:10}]) expect(()=>apply(patch)).toThrow();
+    const intervals={fingerprintHotEvery:5,fingerprintStableEvery:10};
+    expect(apply(intervals).changed).toBeTrue();
+    expect(loadConfig(path).operations.upstreamSchedulingV2!.scopes.codex).toMatchObject({...hot,...intervals});
+    expect(apply(intervals).changed).toBeFalse();
     expect(apply({hotAccountProbeSlots:0}).changed).toBeTrue();
   });
 });

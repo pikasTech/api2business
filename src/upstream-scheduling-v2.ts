@@ -479,6 +479,7 @@ export class UpstreamSchedulingV2Service {
         platform: scope.platform,
         eligibleGroupIds: scope.eligibleGroupIds,
         ...(scope.idleProbeMode === "codex-candy" ? { candyMinimumPasses: scope.candyMinimumPasses,
+          fingerprintHotEvery: scope.fingerprintHotEvery, fingerprintStableEvery: scope.fingerprintStableEvery,
           fingerprintBatchSize: scope.fingerprintBatchSize, fingerprintThresholdPercent: scope.fingerprintThresholdPercent } : {}),
         features: scope.features,
       })),
