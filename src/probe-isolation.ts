@@ -1,3 +1,4 @@
+import { afterCandy, type FingerprintSampling } from "./fingerprint-sampling";
 import { sseLines } from "./probe-sse-lines";
 import {MONITOR_EMAIL, galleryKeyName} from "./probe-identity";
 import { randomBytes } from "node:crypto";
@@ -879,7 +880,10 @@ export class ProbeIsolationService {
       body:JSON.stringify(body)});
   }
 
-  async automaticToolProbe(accountId: number, model: string, mode: 'codex-custom' | 'codex-candy' | 'submit_sum', scope: ProbeIsolationScope, timeoutMs: number, fingerprintParallelism: 0 | 1 | 2 = 0, roundDeadline = Infinity): Promise<Record<string, unknown>> {
+  async automaticToolProbe(accountId: number, model: string, mode: 'codex-custom' | 'codex-candy' | 'submit_sum',
+    scope: ProbeIsolationScope, timeoutMs: number,
+    fingerprint?: {parallelism: 1 | 2; roundDeadline: number; sampling?: FingerprintSampling},
+  ): Promise<Record<string, unknown>> {
     const stored = this.readFile().records[String(accountId)];
     const binding = this.binding(stored, accountId, scope);
     if (!binding || !stored) throw new Error('账号缺少就绪的单账号隔离绑定');
@@ -893,8 +897,11 @@ export class ProbeIsolationService {
     });
     const send = (body: Row) => request(body, signal);
     const result = await runAutomaticToolProbe(accountId, binding.groupId, model, mode, transport, send);
-    if (!fingerprintParallelism || mode !== "codex-candy") return result;
-    return { ...result, fingerprint: await runFingerprint(model, request, result.ordinaryLogRecorded ? fingerprintParallelism : 1,
+    if (!fingerprint || mode !== "codex-candy") return result;
+    const {parallelism, roundDeadline, sampling} = fingerprint;
+    const fingerprintSampling = sampling && afterCandy(sampling, result);
+    if (fingerprintSampling && !fingerprintSampling.scheduled) return {...result, fingerprintSampling};
+    return { ...result, fingerprintSampling, fingerprint: await runFingerprint(model, request, result.ordinaryLogRecorded ? parallelism : 1,
       undefined, {timeoutMs,roundDeadline,candyStatus:result.httpStatus}) };
   }
 

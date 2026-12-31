@@ -47,7 +47,7 @@ test("hot and zero-traffic recovery seats keep full automatic fingerprints and o
     account_status:"active",schedulable:true,platform:"openai",group_ids:[2],hot_account_request_count}));
   const service = new IdleAccountProbeService(settings,{query:async()=>({rows})} as never,null,{
     bindingLookup: () => ()=>({groupId:2}), automaticToolProbe:async (...args:unknown[])=>{
-      calls.push(Number(args[5]));
+      calls.push((args[5] as {parallelism:number}).parallelism);
       return {ordinaryLogRecorded:true,qualityOk:true};
     },
   } as never,async()=>[{accountId:6,hotQuality:{held:true}}]);

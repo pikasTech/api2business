@@ -17,6 +17,9 @@ export class FingerprintReview {
   private valid = 0;
   private low = 0;
   private missing = 0;
+  private scheduled = 0;
+  private skipped = 0;
+  private readonly samplingReasons = new Map<string, number>();
 
   constructor(private readonly threshold?: number) {}
 
@@ -25,8 +28,18 @@ export class FingerprintReview {
     let candy = false;
     for (const x of evidence) {
       if (x.mode !== "codex-candy") continue;
-      candy = true;
       const id = Number(x.accountId);
+      const plan = x.fingerprintSampling;
+      if (row(plan) && typeof plan.reason === "string") {
+        this.samplingReasons.set(plan.reason, (this.samplingReasons.get(plan.reason) ?? 0) + 1);
+        if (plan.scheduled === false && x.fingerprint == null && x.qualityOk === true && x.ordinaryLogRecorded === true) {
+          this.skipped++;
+          continue;
+        }
+        if (plan.scheduled !== true) this.invalid.add(id);
+        else this.scheduled++;
+      }
+      candy = true;
       if (x.fingerprint == null) { this.missing++; continue; }
       this.groups++;
       const fp = x.fingerprint;
@@ -62,7 +75,8 @@ export class FingerprintReview {
   }
 
   summary() {
-    return {groups:this.groups, withoutFingerprint:this.missing, attempted:this.sent, unsent:this.groups-this.sent,
+    return {sampling:{scheduled:this.scheduled, skipped:this.skipped, reasons:Object.fromEntries(this.samplingReasons)},
+      groups:this.groups, withoutFingerprint:this.missing, attempted:this.sent, unsent:this.groups-this.sent,
       attemptedAccounts:this.attempted.size, scored:this.valid, scoredAccounts:this.scored.size,
       threshold:this.threshold ?? null, low:this.threshold == null ? null : this.low,
       reasons:Object.fromEntries(this.reasons), requests:this.cache.hit+this.cache.miss+this.cache.unknown,

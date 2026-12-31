@@ -195,6 +195,8 @@ export interface UpstreamSchedulingV2Scope {
   idleProbeMode?: 'math' | 'codex-custom' | 'codex-candy' | 'submit_sum';
   candyMinimumPasses?: number;
   fingerprintBatchSize?: number;
+  fingerprintHotEvery?: number;
+  fingerprintStableEvery?: number;
   fingerprintThresholdPercent?: number;
   hotAccountWindowSeconds?: number;
   hotAccountMinimumRequests?: number;
@@ -787,6 +789,14 @@ function readUpstreamSchedulingV2(value: unknown, path: string): UpstreamSchedul
       : integerValue(scope, "hotAccountRecoverySlots", scopePath, 1, 1000);
     const hotAccountRecoveryPasses = scope.hotAccountRecoveryPasses === undefined ? undefined
       : integerValue(scope, "hotAccountRecoveryPasses", scopePath, 2, CANDY_WINDOW_SIZE);
+    const fingerprintHotEvery = scope.fingerprintHotEvery === undefined ? undefined
+      : integerValue(scope, "fingerprintHotEvery", scopePath, 1, 1000);
+    const fingerprintStableEvery = scope.fingerprintStableEvery === undefined ? undefined
+      : integerValue(scope, "fingerprintStableEvery", scopePath, 1, 1000);
+    if ((fingerprintHotEvery !== undefined || fingerprintStableEvery !== undefined) &&
+        (!fingerprintHotEvery || !fingerprintStableEvery || fingerprintStableEvery < fingerprintHotEvery)) {
+      throw new Error(`${scopePath} requires fingerprintStableEvery >= fingerprintHotEvery and both intervals`);
+    }
     if (hotAccountProbeSlots && (idleProbeMode !== "codex-candy" || !fingerprintBatchSize ||
         !hotAccountWindowSeconds || !hotAccountMinimumRequests || !hotAccountRecoverySlots || !hotAccountRecoveryPasses)) {
       throw new Error(`${scopePath}.hotAccountProbeSlots requires automatic candy fingerprints, traffic window, minimum requests and recovery slots/passes`);
@@ -809,6 +819,7 @@ function readUpstreamSchedulingV2(value: unknown, path: string): UpstreamSchedul
     scopes[name] = {
       ...(scope.ultraFastGroupIds === undefined ? {} : { ultraFastGroupIds: integers(scope,"ultraFastGroupIds",scopePath,1,Number.MAX_SAFE_INTEGER) }),
       idleProbeMode,
+      ...(fingerprintHotEvery === undefined ? {} : {fingerprintHotEvery, fingerprintStableEvery}),
       ...(fingerprintBatchSize === undefined ? {} : {fingerprintBatchSize}),
       ...(fingerprintThresholdPercent === undefined ? {} : {fingerprintThresholdPercent}),
       ...(hotAccountWindowSeconds === undefined ? {} : {hotAccountWindowSeconds}),
@@ -965,7 +976,7 @@ export function loadConfig(path: string): AppConfig {
   if (codex?.hotAccountProbeSlots) {
     const limit = codex.idleProbeCandidateLimit ?? integerValue(idleProbe, "candidateLimit", "sub2api.idleProbe", 1, 100);
     if (codex.hotAccountProbeSlots + codex.hotAccountRecoverySlots! >= limit || codex.fingerprintBatchSize! < limit)
-      throw new Error("Codex hotAccountProbeSlots requires full fingerprint coverage and room for regular rotation");
+      throw new Error("Codex hotAccountProbeSlots requires full fingerprint eligibility and room for regular rotation");
   }
   const upstreamBenchmark = object(operations.upstreamBenchmark, "operations.upstreamBenchmark");
   const templateFiles = object(upstreamManagement.templateFiles, "operations.upstreamManagement.templateFiles");

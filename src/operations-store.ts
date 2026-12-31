@@ -1173,6 +1173,7 @@ export class OperationsStore {
           r.operation_id AS operation_id,
           evidence->>'model' AS model,
           evidence->'fingerprint' AS fingerprint,
+          evidence#>>'{fingerprintSampling,scheduled}' = 'false' AS fingerprint_skipped,
           COALESCE((evidence->>'qualityOk')::boolean, false) AS quality_ok,
           NULLIF(evidence->>'ttftMs', '')::numeric AS ttft_ms,
           COALESCE(evidence->>'requestKind' = 'single-tool', false)

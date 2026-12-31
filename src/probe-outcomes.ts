@@ -14,7 +14,7 @@ export function candyPasses(candy: Row | null): number {
 
 // An older row may be the only link between two newer copies of the same
 // request. Resolve aliases per account before limiting either scoring window.
-function requestKeys(facts: Row[]) {
+export function requestKeys(facts: Row[]) {
   const parents = new Map<string,string>();
   const keys = new Map<Row,string>();
   function root(key: string) {
@@ -157,7 +157,7 @@ export interface FingerprintScore {
 }
 
 // Each round already contains three independent replies. Never combine models or bank versions.
-function* validFingerprints(facts: Row[]) {
+export function* validFingerprints(facts: Row[]) {
   const seen = new Set<string>();
   for (const fact of facts) {
     if (fact.mode !== "codex-candy" || fact.trigger_type !== "automatic") continue;

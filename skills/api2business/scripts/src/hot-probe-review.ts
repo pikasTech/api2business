@@ -41,7 +41,7 @@ export function hotProbeReview(snapshot:Row, since:number, limit:number, ids:num
         mode:e.mode,model:e.model,fingerprint:e.fingerprint}], threshold).get(accountId);
       return [{accountId,selection:e.selection ?? null,requests:e.hotAccountRequestCount ?? null,
         model:e.model ?? null,httpStatus:e.httpStatus ?? null,candy:e.qualityOk ?? null,error:e.errorMarker ?? null,
-        fingerprint:row(e.fingerprint) ? e.fingerprint.reason : null, confidence:sample?.confidence ?? null,
+        fingerprintSampling:e.fingerprintSampling, fingerprint:row(e.fingerprint) ? e.fingerprint.reason : null, confidence:sample?.confidence ?? null,
         transition:change ? {before:change.before,desired:change.desired,selected:change.selected,
           held:change.held,passes:change.passes,required:change.required,reason:change.reason} : null}];
     });
@@ -49,7 +49,7 @@ export function hotProbeReview(snapshot:Row, since:number, limit:number, ids:num
       attempted:r.attempted,failed:r.failed,counts,accounts,
       errorSummary:r.errorSummary ? boundedErrorMessage(r.errorSummary) : null,
       missingEvidence:typeof r.attempted === "number" ? Math.max(0,r.attempted-evidence.length) : null,
-      fingerprint:{scored:summary.scored,low:summary.low,withoutFingerprint:summary.withoutFingerprint,
+      fingerprint:{sampling:summary.sampling,scored:summary.scored,low:summary.low,withoutFingerprint:summary.withoutFingerprint,
         reasons:summary.reasons,invalidAccountIds:summary.invalidAccountIds,cache:summary.cache},
       priority:plan ? {id:plan.id,status:plan.status,changed:plan.changed_count,verified:plan.verified_count,
         error:plan.score_error ?? plan.failure_reason ?? null,completedAt:plan.completed_at,
