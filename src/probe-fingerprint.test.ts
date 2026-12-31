@@ -3,6 +3,7 @@ import type { Analysis } from "lmfpd-sdk";
 import { runFingerprint, targetConfidence } from "./probe-fingerprint";
 import { fingerprintScores } from "./probe-outcomes";
 import { probeLogFacts, scoreRecentDatabaseRow } from "./account-score-database";
+import { PROBE_CACHE_HISTORY } from "./probe-math";
 import { runToolProbe } from "./probe-tool";
 import { loadConfig } from "./config";
 
@@ -191,4 +192,31 @@ test("detector failure retains stage and safe code but no sample or exception de
     expect(warnings).toEqual([["fingerprint","analysis",3,{type:"unknown",code:"ENOENT"}]]);
     expect(JSON.stringify([warnings,result])).not.toContain("private");
   } finally { console.warn = warn; }
+});
+
+test("candy and independent challenges explicitly write the same reusable history before the varying suffix", async () => {
+  const bodies: Record<string, unknown>[] = [];
+  const send = async (body: Record<string, unknown>) => {
+    bodies.push(structuredClone(body));
+    return reply("answer");
+  };
+  await runToolProbe(model,"codex-candy",send);
+  await runFingerprint(model,send,2,async()=>({bank:"v1",analysis}));
+  expect(bodies).toHaveLength(4);
+  const boundaries = bodies.map(body => {
+    const input = body.input as Record<string, unknown>[];
+    const index = input.findIndex(item => Array.isArray(item.content));
+    expect(index).toBe(PROBE_CACHE_HISTORY.length - 2);
+    expect(input[index]).toEqual({role:"user",content:[{type:"input_text",text:PROBE_CACHE_HISTORY[index].content,
+      prompt_cache_breakpoint:{mode:"explicit"}}]});
+    expect(input[index+1]?.role).toBe("assistant");
+    expect(input[index+2]?.type).toBe("additional_tools");
+    expect(JSON.stringify(body).match(/prompt_cache_breakpoint/g)).toHaveLength(1);
+    return JSON.stringify(input.slice(0,index+1));
+  });
+  expect(new Set(boundaries).size).toBe(1);
+  bodies.length = 0;
+  await runToolProbe("gpt-5.5","codex-candy",send);
+  await runToolProbe(model,"codex-custom",send);
+  expect(JSON.stringify(bodies)).not.toContain("prompt_cache_breakpoint");
 });
