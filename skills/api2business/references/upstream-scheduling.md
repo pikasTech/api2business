@@ -121,9 +121,9 @@
 
 - 用 `config idle-probes --file <json>` 预览，核对后加 `--confirm`。
   例 `{"codex":{"fingerprintBatchSize":2,"fingerprintThresholdPercent":95}}`。
-  批量为每轮就绪账号中的前 N 个，覆盖每轮候选上限即全量。设 0 同时停止采集和扣分。
+  批量为每轮就绪账号中的前 N 个，决定可采集范围。设 0 同时停止采集和扣分。
   只对自动糖果题生效。模型按 `models` 顺序匹配，优先选择有独立参考项的模型。
-- 同一隔离账号、同一模型先跑糖果题，再发送三条独立挑战。
+- 同一隔离账号、同一模型先跑糖果题，需要采集时再发送三条独立挑战。
   糖果题各步骤共用一次 `accountTimeoutMs`，每条指纹流分别从发送时按该值计时。
   每条指纹流同时受本轮剩余时间约束。用尽后不再发下一条，标记 `round_timeout`。
   按[指纹采集规格](../../../docs/specs/account-scoring.md#指纹采集与处置边界)构造请求，校验流式完成事件并逐条核对缓存用量。
@@ -143,9 +143,32 @@
   账号分和动态排序分别从各自基分减去两项扣分。指纹不改变分组、启停和糖果通过次数。
 - 发布与异常复测按[自动探活复盘清单](#自动探活复盘清单)核验。
 
+### 指纹风险分档抽检
+
+- 只调整 Codex 自动糖果题后的指纹频率。保留普通轮转、热门席位、恢复席位和轮次预算。
+  不影响手动探活、IQ Test 鹈鹕绘图、指纹、重试或补采。
+  用 `config idle-probes` 写入 owning YAML，先预览，确认后加 `--confirm`。
+  例 `{"codex":{"fingerprintHotEvery":5,"fingerprintStableEvery":10}}`。
+  两项一起设置，要求已启用热门检测。两项均为 1 恢复每轮采集。未设置沿用原批量策略。
+- 按账号实际参加的自动糖果题计轮，取评分保留期内已持久化的去重结果。
+  同次题目和回执只算一轮，重启不归零。不同模型的稳定记录不能合用。
+  无历史、新接入、模型变更、最近一次指纹不完整或无效、历史读取失败时全测。
+  恢复中、保留期内有有效指纹低于阈值的账号全测。
+  最近连续通过且已落账的普通题不足 `candyMinimumPasses` 次时全测。
+  这里的全测指每次入选均安排一组指纹，不改变排名或调度资格。
+- 达到稳定条件后，热门席位或业务请求数达到热门门槛的账号每 5 轮采一次。
+  最近 5 题连续通过且当前低流量的账号每 10 轮采一次。
+  其余稳定账号按较短间隔采集。自上次有效指纹起计，换档不重置计数。
+  当轮糖果答错、协议异常、未落账等立即追加完整一组，不重复发送。
+  拒绝、限流、不可用及超时仍遵循[原停止条件](#自动指纹与糖果题双评分)。
+- 轮次证据 `fingerprintSampling` 记录原因、适用间隔、距上次有效指纹的轮数和是否安排。
+  计划跳过不制造指纹结果，不算缺样或质量失败，不参与恢复通过计数。
+  [复盘](#自动探活复盘清单)区分计划跳过、已安排未发送、发送失败与有效评分。
+  成本以用户用量的供应商价为准。日均 20 元为优化目标，不能以耗尽预算为由停测。
+
 ### 热门账号加密检测与恢复
 
-- 仅 Codex 自动糖果题启用，沿用全量[缓存流式指纹](#自动指纹与糖果题双评分)和原轮次预算。
+- 仅 Codex 自动糖果题启用，保留全员采集资格和原轮次预算，按[风险分档](#指纹风险分档抽检)决定是否采集。
   用 `config idle-probes --file <策略.json>` 预览，确认后加 `--confirm`。
   配置示例为
   `{"codex":{"hotAccountWindowSeconds":900,"hotAccountMinimumRequests":3,"hotAccountProbeSlots":2,"hotAccountRecoverySlots":1,"hotAccountRecoveryPasses":2}}`。
@@ -215,7 +238,8 @@ bun skills/api2business/scripts/api2business-cli.ts accounts idle-probe review \
   `minimumBeforeUsd` 来自回读，`latest` 为最近一条有检查记录的轮次。
   `failureStages` 分列工具调用、回执和未知阶段的失败，不据阶段推断责任。
 - [ ] 核对 `fingerprint`。每组对应一次轮内指纹记录，`attempted` 为发过请求的组数，
-  `unsent` 为未发请求，`withoutFingerprint` 为糖果题没有指纹记录。后者可能来自灰度或关闭采集。
+  `unsent` 为未发请求，`withoutFingerprint` 为排除计划跳过后没有指纹记录的糖果题。
+  `sampling` 单列安排数、计划跳过数和分档原因。
   `attemptedAccounts` 和 `scoredAccounts` 分别按实际发送和取得有效分数的账号去重。
   `low` 按当前配置阈值复算，阈值缺失时为 null。按 `reasons` 区分跳过、拒绝、超时和不可判分。
   关注 `roundsWithoutScores`，有探活轮次不代表已取得指纹。
