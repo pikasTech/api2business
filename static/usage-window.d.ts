@@ -5,5 +5,6 @@ type Field = "records" | "missingRecords" | "priceAdjustmentCny" | "revenueCny" 
   | "contractRecords" | "contractCostCny" | "fallbackRecords" | "fallbackCostCny"
   | "walletRateRecords" | "walletRateCostCny" | "sameDayRecords" | "sameDayCostCny"
   | "pooledRecords" | "estimatedCostCny" | "selfCostCny" | "selfRecords" | "selfMissingRecords"
-  | "probeCostCny" | "probeRecords" | "probeMissingRecords" | "margin";
+  | "probeCostCny" | "probeRecords" | "probeMissingRecords" | "probeWalletRateRecords"
+  | "iqTestCostCny" | "iqTestRecords" | "iqTestMissingRecords" | "margin";
 export function usageWindow(points: Point[]): {startDate:string; endDate:string} & Record<Field, number|null>;

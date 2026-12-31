@@ -55,10 +55,29 @@ test("probe gaps never borrow ordinary internal or customer prices and preserve 
   const get = () => collectUserUsageTrend({query:async()=>({rows})} as never, new Date("2026-12-01T12:00:00Z"),
     "Asia/Shanghai",7,()=>false,[],0.25,user=>user.id===2);
   const trend = await get();
-  expect(trend.points.at(-1)).toMatchObject({selfCostCny:null,selfRecords:2,selfMissingRecords:1,
-    probeRecords:1,probeCostCny:null,probeMissingRecords:1,profitCny:3});
+  expect(trend.points.at(-1)).toMatchObject({selfCostCny:2,selfRecords:1,selfMissingRecords:0,
+    probeRecords:1,probeCostCny:null,probeMissingRecords:1,profitCny:null,margin:null});
   expect(trend.points[0]).toMatchObject({selfCostCny:0,probeCostCny:0,probeRecords:0});
   rows.push({...row,id:4,is_probe:true,known_cost:3});
-  expect((await get()).points.at(-1)).toMatchObject({selfCostCny:8,probeCostCny:6,
-    probeKnownCostCny:3,probeEstimatedCostCny:3,probeMissingRecords:1,profitCny:3});
+  expect((await get()).points.at(-1)).toMatchObject({selfCostCny:2,probeCostCny:6,
+    probeKnownCostCny:3,probeEstimatedCostCny:3,probeMissingRecords:1,profitCny:-3,margin:-0.6});
+});
+
+test("a probe-only day has a loss, no margin rate, and no personal use", async () => {
+  const rows = [{date:"2026-12-01",is_probe:true,is_iq:true,actual_cost:8,usage_records:2,
+    matched_records:2,matched_billed:8,known_cost:1.75}];
+  const trend = await collectUserUsageTrend({query:async()=>({rows})} as never,
+    new Date("2026-12-01T12:00:00Z"),"Asia/Shanghai",7,()=>false,[],0.25);
+  expect(trend.points.at(-1)).toMatchObject({records:0,revenueCny:0,costCny:0,selfCostCny:0,
+    probeRecords:2,probeCostCny:1.75,iqTestCostCny:1.75,iqTestRecords:2,profitCny:-1.75,margin:null});
+});
+
+test("IQ Test uses the same monitor denominator as total probes when rates are missing", async () => {
+  const base = {date:"2026-12-01",is_probe:true,usage_records:1,actual_cost:10,matched_records:1,matched_billed:10};
+  const rows = [{...base,id:1,known_cost:1},{...base,id:2,known_cost:8},
+    {...base,id:1,is_iq:true,matched_records:0,matched_billed:0}];
+  const trend = await collectUserUsageTrend({query:async()=>({rows})} as never,
+    new Date("2026-12-01T12:00:00Z"),"Asia/Shanghai",7,()=>false,[],0.25);
+  expect(trend.points.at(-1)).toMatchObject({probeCostCny:10,probeMissingRecords:1,iqTestCostCny:1,
+    iqTestMissingRecords:1,complete:false,profitCny:-10});
 });

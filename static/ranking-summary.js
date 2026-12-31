@@ -21,18 +21,27 @@ export function costEvidence(e) {
   return parts.join(' · ')
 }
 
+export function probeEvidence(e) {
+  if (!e || e.probeRecords == null) return ''
+  const wallet = e.probeWalletRateRecords ? `，钱包估值 ${number(e.probeWalletRateRecords)} 笔` : ''
+  const gap = e.probeMissingRecords ? `，${e.probeCostCny == null ? '缺价' : '估算'} ${number(e.probeMissingRecords)} 笔` : ''
+  return `探活 ${number(e.probeRecords)} 笔${wallet}${gap} · 其中 IQ Test（鹈鹕绘图与指纹）${marginMoney(e.iqTestCostCny)}，${number(e.iqTestRecords)} 笔`
+}
+
 function renderMargin($, e, error) {
   const coverage = e?.records ? (e.records - e.missingRecords) / e.records : 1
   $('#profit-title').textContent = coverage < 0.99 ? '用量毛利 · 成本覆盖不足 99%' : '用量毛利'
   $('#profit-revenue').textContent = marginMoney(e?.revenueCny)
   $('#profit-cost').textContent = marginMoney(e?.costCny)
+  $('#profit-probe').textContent = marginMoney(e?.probeCostCny)
+  $('#profit-probe-detail').textContent = probeEvidence(e)
   $('#profit-value').textContent = marginMoney(e?.profitCny)
   $('#profit-rate').textContent = marginPercent(e?.margin)
   for (const id of ['#profit-value', '#profit-rate']) $(id).setAttribute('class', profitTone(e?.profitCny))
-  const matched = e?.walletRateRecords || e?.contractRecords || e?.fallbackRecords ? '成本匹配（含估值）' : '成本已匹配'
+  const matched = e?.walletRateRecords || e?.contractRecords || e?.fallbackRecords ? '供应商成本匹配（含估值）' : '供应商成本已匹配'
   $('#profit-coverage').textContent = e ? `${matched} ${number(e.records - e.missingRecords)} / ${number(e.records)} 笔 · ${e.records ? coveragePercent(coverage * 100, e.missingRecords) : '暂无用量'}` : '等待成本数据'
   const note = [error, e?.balanceUnitCny ? `按每 1 美元扣费余额折合 ¥${e.balanceUnitCny} 计算，未扣支付手续费和运维费用。` : '折算价不可用。']
-  note.unshift(costEvidence(e))
+  note.unshift('毛利 = 折算收入 − 供应商成本 − 探活成本。个人自用单列。', costEvidence(e))
   $('#profit-note').textContent = note.filter(Boolean).join(' ')
 }
 
@@ -55,11 +64,11 @@ export function renderRankingSummary($, ranking, preparing = false, includeTrend
   // from a different cached window while the requested chart is pending.
   if (includeTrend && trend?.startDate && trend.endDate) {
     const window = usageWindow(trend.points)
-    const estimate = window.selfMissingRecords || window.missingRecords || window.walletRateRecords || window.contractRecords || window.fallbackRecords
+    const estimate = window.probeMissingRecords || window.probeWalletRateRecords || window.selfMissingRecords || window.missingRecords || window.walletRateRecords || window.contractRecords || window.fallbackRecords
     const basis = estimate && window.costCny != null ? '（含估算）' : ''
-    $('#ranking-window-totals').textContent = `${trend.days} 天合计${basis} · 折算收入 ${marginMoney(window.revenueCny)} · 上游成本 ${marginMoney(window.costCny)} · 毛利 ${marginMoney(window.profitCny)} · 毛利率 ${marginPercent(window.margin)} · 自用成本 ${marginMoney(window.selfCostCny)}（含探活 ${marginMoney(window.probeCostCny)}）`
-    $('#ranking-window-evidence').textContent = costEvidence(window)
-    $('#ranking-trend-state').textContent = `最近 ${trend.days} 天 · ${trend.startDate} 至 ${trend.endDate} · ${trend.timezone} · 今日尚未结束 · 自用按供应商价计算，不计入收入和毛利 · 列表${ranking.excludeInternal ? '已排除内部测试账号' : '包含内部测试账号'}`
+    $('#ranking-window-totals').textContent = `${trend.days} 天合计${basis} · 折算收入 ${marginMoney(window.revenueCny)} · 供应商成本 ${marginMoney(window.costCny)} · 探活成本 ${marginMoney(window.probeCostCny)} · 毛利 ${marginMoney(window.profitCny)} · 毛利率 ${marginPercent(window.margin)} · 个人自用 ${marginMoney(window.selfCostCny)}`
+    $('#ranking-window-evidence').textContent = [probeEvidence(window), costEvidence(window)].filter(Boolean).join(' · ')
+    $('#ranking-trend-state').textContent = `最近 ${trend.days} 天 · ${trend.startDate} 至 ${trend.endDate} · ${trend.timezone} · 今日尚未结束 · 毛利已扣供应商成本和探活成本，个人自用单列 · 列表${ranking.excludeInternal ? '已排除内部测试账号' : '包含内部测试账号'}`
   }
   markSummary()
 }
@@ -68,4 +77,4 @@ export const rankingToday = trend => new Intl.DateTimeFormat('sv-SE', { timeZone
 export const validRanking = (value, count) => typeof value?.ranking?.activeUsers === 'number'
     && Array.isArray(value.ranking.rows) && Array.isArray(value.ranking.trend?.points)
     && value.ranking.trend.days === count && value.ranking.trend.points.length === count
-    && value.ranking.trend.points.every(point => point?.profitCny !== undefined && point.selfCostCny !== undefined && point.probeCostCny !== undefined)
+    && value.ranking.trend.points.every(point => point?.profitCny !== undefined && point.selfCostCny !== undefined && point.probeCostCny !== undefined && point.iqTestCostCny !== undefined)

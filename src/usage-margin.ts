@@ -76,3 +76,30 @@ export function usageMargin(amounts: Amounts[], unit?: number, poolRate?: number
     matchedRate, estimatedCostCny, pooledRecords, costCny, profitCny, margin,
   };
 }
+
+// Shared monitoring is deducted once at report level. IQ Test is already
+// part of that debit; individual users and sales routes keep direct margins.
+export function reportMargin(sales: ReturnType<typeof usageMargin>, probeRows: Row[]) {
+  const probes = probeRows.map(usageAmounts);
+  // Grouping the IQ subset must not change a monitor user's missing-price denominator.
+  const totals = new Map<string, Amounts>();
+  const users = probes.map((amounts, i) => {
+    const id = String(probeRows[i]!.user_id ?? probeRows[i]!.id);
+    const total = totals.get(id) ?? usageAmounts({});
+    for (const key of columns) total[key] += amounts[key];
+    totals.set(id, total);
+    return total;
+  });
+  const isIq = (_: Amounts, i: number) => probeRows[i]!.is_iq;
+  const probe = usageMargin([...totals.values()]);
+  const iq = usageMargin(probes.filter(isIq), undefined, probe.matchedRate, users.filter(isIq));
+  const profitCny = sales.profitCny === null || probe.costCny === null ? null : sales.profitCny - probe.costCny;
+  return {
+    ...sales, complete:sales.complete && probe.complete, profitCny, margin: profitCny !== null && sales.revenueCny && sales.revenueCny > 0
+      ? profitCny / sales.revenueCny : null,
+    probeCostCny:probe.costCny, probeRecords:probe.records, probeMissingRecords:probe.missingRecords,
+    probeKnownCostCny:probe.knownCostCny, probeEstimatedCostCny:probe.estimatedCostCny,
+    probeWalletRateRecords:probe.walletRateRecords, probePriceAdjustmentCny:probe.priceAdjustmentCny,
+    iqTestCostCny:iq.costCny, iqTestRecords:iq.records, iqTestMissingRecords:iq.missingRecords,
+  };
+}

@@ -1,13 +1,13 @@
 import {usageWindow} from "../../../../static/usage-window.js";
 import type { AdminHttpClient } from "../../../../src/admin-http-client";
-import type { usageMargin } from "../../../../src/usage-margin";
+import type { reportMargin } from "../../../../src/usage-margin";
 import type { UsageTrend } from "../../../../src/user-usage-trend";
 
 type MarginSnapshot = {
   ok: boolean;
   error?: string;
   ranking?: {
-    economics: ReturnType<typeof usageMargin>;
+    economics: ReturnType<typeof reportMargin>;
     trend: UsageTrend;
     queryCompletedAt: string;
     startDate: string;
@@ -26,7 +26,7 @@ export async function readMargin(client: Pick<AdminHttpClient,"ranking">, days: 
   }
   const e = rank.economics;
   const window = usageWindow(rank.trend.points);
-  const error = rank.costError || ((e.records && e.profitCny === null) || (window.records && window.profitCny === null) ? "缺少计价依据，无法计算毛利" : null);
+  const error = rank.costError || (((e.records || e.probeRecords) && e.profitCny === null) || ((window.records || window.probeRecords) && window.profitCny === null) ? "缺少计价依据，无法计算毛利" : null);
   return {
     ok: !error, error, queryCompletedAt:rank.queryCompletedAt, timezone:rank.trend.timezone,
     startDate:rank.startDate, endDate:rank.endDate, trendDays:days,
@@ -34,6 +34,8 @@ export async function readMargin(client: Pick<AdminHttpClient,"ranking">, days: 
     revenueCny:e.revenueCny, costCny:e.costCny, profitCny:e.profitCny, margin:e.margin,
     records:e.records, missingRecords:e.missingRecords, estimatedCostCny:e.estimatedCostCny,
     walletRateRecords:e.walletRateRecords ?? null, walletRateCostCny:e.walletRateCostCny ?? null,
+    probeCostCny:e.probeCostCny, probeRecords:e.probeRecords, probeMissingRecords:e.probeMissingRecords,
+    iqTestCostCny:e.iqTestCostCny, iqTestRecords:e.iqTestRecords, iqTestMissingRecords:e.iqTestMissingRecords,
     todaySelfCostCny:rank.trend.points.at(-1)?.selfCostCny,
     todaySelfMissingRecords:rank.trend.points.at(-1)?.selfMissingRecords,
     ...(includeRecords ? {points:rank.trend.points,routes:rank.trend.routes} : {}),
