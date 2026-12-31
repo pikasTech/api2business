@@ -56,7 +56,7 @@ test('resolved preview keeps page cache policy separate from hash assets and API
         reads++
         if (new Headers(init?.headers).get('cookie') !== 'api2business_session=one') return new Response(null,{status:401})
         return Response.json({ok:true,ranking:{activeUsers:17,endDate:today,startDate:today,excludeInternal:true,
-          totals:{},rows:[],trend:{timezone:'UTC',days:7,endDate:today,points:Array(7).fill({profitCny:0,selfCostCny:0})}}},
+          totals:{},rows:[],trend:{timezone:'UTC',days:7,endDate:today,points:Array(7).fill({profitCny:0,probeCostCny:0, probeRecords:0, selfCostCny:0})}}},
           {headers:{'x-api2business-cache':'hit'}})
       }, {preconnect:previous.preconnect}) as typeof fetch
       await Reflect.apply(configure, {}, [{config:{root:temp},middlewares:{use:(fn:typeof handle) => {handle=fn}}}])

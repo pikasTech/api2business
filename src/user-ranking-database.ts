@@ -1,3 +1,4 @@
+import { MONITOR_EMAIL } from "./probe-identity";
 import { wechatRevenueSql } from "./wechat-revenue";
 import type { Sub2ApiReadClient, Sub2ApiReadPriority } from "./sub2api-read-executor";
 
@@ -19,7 +20,14 @@ WITH ${rateEventsSql(review,!margin)}, intervals AS MATERIALIZED (
 const uncoveredWrite = `k.pread IS NOT NULL AND u.model=ANY(k.models) AND u.created_at>=k.since
     AND (k.expires IS NULL OR u.created_at<k.expires) AND u.cache_creation_tokens>0`;
 
-function pricedRows(start: string, end: string, review:boolean, details:boolean, margin=false) {
+// Only managed identities own probe costs. A key name alone must never
+// transfer a customer's debit to internal procurement.
+export const probeUserSql = `(LOWER(u.email) = '${MONITOR_EMAIL}'
+  OR LOWER(u.email) LIKE 'api2business-probe-%@sub2api.platform-infra.local')`;
+type UsageScope = "ranking" | "trend" | "margin";
+
+function pricedRows(start: string, end: string, review:boolean, details:boolean, scope:UsageScope) {
+  const margin = scope === "margin";
   return `SELECT u.created_at,u.user_id,u.request_id,u.id,u.input_tokens,u.output_tokens,u.actual_cost,
     ${details ? "u.account_id,u.model,u.rate_multiplier," : ""}
     ${margin ? `u.group_id,u.cache_read_tokens,u.cache_read_cost,k.rate_cny,
@@ -46,13 +54,14 @@ function pricedRows(start: string, end: string, review:boolean, details:boolean,
   WHERE u.created_at >= ${start} AND u.created_at < ${end}
     AND u.user_id IS NOT NULL
     AND (u.api_key_id IS NULL OR u.api_key_id NOT IN (SELECT value::bigint FROM jsonb_array_elements_text($5::text::jsonb)))
-    AND LOWER(COALESCE(a.name,'')) NOT LIKE 'api2business-probe-%'
-    AND LOWER(COALESCE(g.name,'')) NOT LIKE 'api2business-probe-%'`;
+    AND ((LOWER(COALESCE(a.name,'')) NOT LIKE 'api2business-probe-%'
+      AND LOWER(COALESCE(g.name,'')) NOT LIKE 'api2business-probe-%')
+      ${scope === "trend" ? `OR u.user_id IN (SELECT u.id FROM users u WHERE ${probeUserSql})` : ""})`;
 }
 
-export function pricedUsage(review:boolean,details:boolean,margin=false) {
-  return `${rateIntervals(review,margin)}, priced AS (
-    ${pricedRows("$1::timestamptz", "$2::timestamptz",review,details,margin)}
+export function pricedUsage(review:boolean,details:boolean,scope:UsageScope="ranking") {
+  return `${rateIntervals(review,scope === "margin")}, priced AS (
+    ${pricedRows("$1::timestamptz", "$2::timestamptz",review,details,scope)}
   )`;
 }
 export const pricedUsageSql = pricedUsage(false,false);
@@ -102,7 +111,7 @@ function rankingSql(byDay: boolean,review=false,details=false) {
     SELECT d.local_day, totals.*
     FROM days d CROSS JOIN LATERAL (
       SELECT l.user_id, ${details ? detailSelect : ""} ${rankingAggregatesSql}
-      FROM (${pricedRows("d.local_day::timestamp AT TIME ZONE $6", "(d.local_day+1)::timestamp AT TIME ZONE $6",review,details)}) l
+      FROM (${pricedRows("d.local_day::timestamp AT TIME ZONE $6", "(d.local_day+1)::timestamp AT TIME ZONE $6",review,details,"trend")}) l
       GROUP BY l.user_id${details ? detailGroup : ""}
     ) totals
   )` : `${pricedUsage(review,false)}, usage AS (
@@ -125,6 +134,7 @@ function rankingSql(byDay: boolean,review=false,details=false) {
 )
 SELECT
   ${byDay ? "to_char(usage.local_day,'YYYY-MM-DD') AS date," : ""}
+  ${byDay ? `${probeUserSql} AS is_probe,` : ""}
   u.id AS user_id,
   u.username,
   u.email,
@@ -147,8 +157,7 @@ LEFT JOIN recharges ON recharges.user_id = u.id
   ${byDay ? "AND usage.local_day=($4::timestamptz AT TIME ZONE $6)::date" : ""}
 WHERE u.deleted_at IS NULL
   ${byDay ? "" : "AND LOWER(COALESCE(u.role, '')) <> 'admin'"}
-  AND u.email <> 'monitor-user@sub2api.platform-infra.local'
-  AND u.email NOT LIKE 'api2business-probe-%@sub2api.platform-infra.local'
+  ${byDay ? "" : `AND NOT ${probeUserSql}`}
 ORDER BY usage.actual_cost DESC, u.id
 `;
 }

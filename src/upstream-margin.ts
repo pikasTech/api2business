@@ -12,7 +12,7 @@ type Row = Record<string, unknown>;
 
 // Count distinct requests independently in the two overlapping windows.
 // Keep accounts with no traffic so an existing pause survives window expiry.
-export const marginSql = `${pricedUsage(true,true,true)}, totals AS (
+export const marginSql = `${pricedUsage(true,true,"margin")}, totals AS (
   SELECT l.account_id,l.user_id,w.recent,${usageAggregatesSql},
     COUNT(*) FILTER (WHERE l.unverified)::int AS unverified,
     SUM((l.cost_cny+COALESCE(l.review_delta,0))/NULLIF(l.rate_cny,0)) AS basis

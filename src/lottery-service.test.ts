@@ -166,13 +166,13 @@ test("automatic refresh reads one local day, retains self costs and gaps, and re
   const {trend} = await service.ranking(now, {trendDays:30});
   if (!trend) throw new Error("missing full trend");
   expect(starts).toHaveLength(5);
-  Object.assign(trend.points[0]!, {selfCostCny:5, missingRecords:1});
+  Object.assign(trend.points[0]!, {selfCostCny:5, probeCostCny:2, missingRecords:1});
   starts.length = 0;
   const fresh = await service.ranking(now, {trendDays:30,history:trend});
   expect(windows.at(-1)).toBe("2026-12-17T16:00:00.000Z");
   expect(starts).toEqual(["2026-12-11T16:00:00.000Z"]);
   expect(fresh.trend?.points).toHaveLength(30);
-  expect(fresh.trend?.points[0]).toMatchObject({selfCostCny:5, missingRecords:1});
+  expect(fresh.trend?.points[0]).toMatchObject({selfCostCny:5, probeCostCny:2, missingRecords:1});
   starts.length = 0;
   const rolled = await service.ranking(new Date("2026-12-18T16:00:00Z"), {trendDays:30,history:trend});
   expect(starts).toEqual(["2026-12-12T16:00:00.000Z"]);
@@ -181,6 +181,11 @@ test("automatic refresh reads one local day, retains self costs and gaps, and re
   expect(rolled.trend?.endDate).toBe("2026-12-19");
   expect(windows.at(-1)).toBe("2026-12-17T16:00:00.000Z");
   starts.length = 0;
+  Reflect.deleteProperty(trend.points[5]!, "probeCostCny");
+  await service.ranking(now, {trendDays:30, history:trend});
+  expect(starts).toHaveLength(5);
+  starts.length = 0;
+  trend.points[5]!.probeCostCny = 0;
   trend.points[5]!.date = "2026-01-01";
   await service.ranking(new Date("2026-12-18T16:00:00Z"), {trendDays:30,history:trend});
   expect(starts).toHaveLength(5);

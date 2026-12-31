@@ -80,14 +80,16 @@ test("ranking shows the daily trend window and internal-account filter state", a
     totals: { actualCost: 5, balanceUsd: 2, rechargeCny: 0, requests: 3, tokens: 30 },
     rows: [{ rank: 1, displayName: "normal@example.test" }], excludeInternal: true,
     trend: { days: 7, timezone: "Asia/Shanghai", startDate: "2026-11-25", endDate: "2026-12-01", points: [
-      { date: "2026-11-24", actualCost: 2, revenueCny: 0.5, profitCny: 0.1, selfCostCny:0, margin: 0.2, requests: 1, tokens: 10 },
-      { date: "2026-11-25", actualCost: 5, revenueCny: 1.25, profitCny: -0.5, selfCostCny:3.75, margin: -0.4, requests: 3, tokens: 30 },
+      { date: "2026-11-24", actualCost: 2, revenueCny: 0.5, profitCny: 0.1, probeCostCny:0, probeRecords:0, selfCostCny:0, margin: 0.2, requests: 1, tokens: 10 },
+      { date: "2026-11-25", actualCost: 5, revenueCny: 1.25, profitCny: -0.5, probeCostCny:2, probeRecords:3, probeWalletRateRecords:1, probeMissingRecords:1, selfRecords:5, selfMissingRecords:1, selfCostCny:3.75, margin: -0.4, requests: 3, tokens: 30 },
     ] },
   } });
   expect(view.node('#ranking-trend-state').textContent).toContain('最近 7 天');
   expect(view.node('#ranking-trend-state').textContent).toContain('已排除内部测试账号');
   expect(view.node('#trend-profit').textContent).toBe('-0.5');
   expect(view.node('#trend-self').textContent).toBe('3.75');
+  expect(view.node('#trend-detail').textContent).toContain('自用 5 笔，其中探活 2（3 笔，钱包估值 1 笔，估算 1 笔）');
+  expect(view.node('#ranking-window-totals').textContent).toContain('自用成本 3.75（含探活 2）');
   expect(view.node('#trend-rate').textContent).toBe('-40%');
   const chart = view.node('#ranking-trend-chart');
   chart.getBoundingClientRect = () => ({left:0,width:360});
@@ -132,7 +134,10 @@ test("ranking refreshes an obsolete window once, accepts missing profit, and sur
   const source = await Bun.file(new URL("./ranking.js", import.meta.url)).text();
   const fn = source.slice(source.indexOf("async function rankingResponse"), source.indexOf("async function refreshRankingPage"));
   const calls: boolean[] = [];
-  const snapshot = (days:number) => ({ranking:{activeUsers:0,rows:[],trend:{days,points:Array.from({length:days},()=>({profitCny:null,selfCostCny:null}))}}});
+  const snapshot = (days:number) => ({ranking:{activeUsers:0,rows:[],trend:{days,points:Array.from({length:days},()=>({profitCny:null,probeCostCny:0, probeRecords:0, selfCostCny:null}))}}});
+  const obsolete = snapshot(30);
+  Reflect.deleteProperty(obsolete.ranking.trend.points[0], 'probeCostCny');
+  expect(validRanking(obsolete,30)).toBeFalse();
   const read = runInNewContext(fn + "\nrankingResponse", {validRanking, rankingToday, rankingWindows: new Map(), requestJson: async (_:string, opts:{refresh:boolean}) => {
     calls.push(opts.refresh);
     return snapshot(opts.refresh ? 30 : 7);
@@ -162,7 +167,7 @@ test("December 12 stays selected through refresh, resize and switching to 30 day
     const data = snapshot(1, "2026-12-18");
     const points = Array.from({length:days}, (_, i) => ({
       date:new Date(Date.UTC(2026,11,19-days+i)).toISOString().slice(0,10),
-      profitCny:i, selfCostCny:0, revenueCny:i,
+      profitCny:i, probeCostCny:0, probeRecords:0, selfCostCny:0, revenueCny:i,
     }));
     Object.assign(data.ranking,{trend:{days,points,timezone:"Asia/Shanghai"}});
     view.renderRanking(data);
@@ -196,7 +201,7 @@ test('a same-day month supplies the shorter window without mixing filters, chang
   const now = new Date()
   const endDate = now.toISOString().slice(0, 10)
   const points = Array.from({length: 30}, (_, i) => ({
-    date: new Date(+now - (29-i)*86400000).toISOString().slice(0,10), profitCny: i-2, selfCostCny: i,
+    date: new Date(+now - (29-i)*86400000).toISOString().slice(0,10), profitCny: i-2, probeCostCny:0, probeRecords:0, selfCostCny: i,
   }))
   const month = {ranking:{activeUsers:1, rows:[], queryCompletedAt:now.toISOString(), costError:'',
     trend:{timezone:'UTC', days:30, startDate:points[0].date, endDate, points}}}
@@ -225,7 +230,7 @@ test('a cold month can show verified daily totals from the other window without 
   const source = await Bun.file(new URL('ranking.js',import.meta.url)).text()
   const code = source.slice(source.indexOf('async function rankingResponse'),source.indexOf('async function refreshRankingPage'))
   const endDate = new Date().toISOString().slice(0,10)
-  const points = (count:number)=>Array.from({length:count},()=>({profitCny:100,selfCostCny:2}))
+  const points = (count:number)=>Array.from({length:count},()=>({profitCny:100,probeCostCny:0, probeRecords:0, selfCostCny:2}))
   const rank = (days:number)=>({activeUsers:1,excludeInternal:true,rows:[],totals:{requests:3},endDate,
     trend:{timezone:'UTC',days,endDate,points:points(days)}})
   const url='/api/ranking?days=30&excludeInternal=true'
@@ -329,7 +334,7 @@ test('ranking labels wallet estimates, same-day estimates and included tariff di
     walletRateCostCny:4, detectedRecords:2, detectedCostCny:3, priceAdjustmentCny:1,
     revenueCny:8, costCny:9, profitCny:-1, margin:-0.125 }
   Object.assign(data.ranking,{economics, trend:{days:7,startDate:'2026-10-12',endDate:'2026-10-18',
-    points:Array(7).fill({...economics,date:'2026-10-18',selfCostCny:1})}})
+    points:Array(7).fill({...economics,date:'2026-10-18',probeCostCny:0, probeRecords:0, selfCostCny:1})}})
   Object.assign(data.ranking.rows[0],{economics})
   view.node("#ranking-trend-chart").insertAdjacentHTML = () => {}
   view.renderRanking(data)
