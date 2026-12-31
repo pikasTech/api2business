@@ -119,7 +119,10 @@ export class LotteryService {
             const span = Math.min(days, offset + 7);
             const since = local.minus({ days: span - 1 }).startOf("day").toUTC().toISO()!;
             failedWindow = {start:since,end:until};
-            const batch: RateEvent[] = await this.costStore.observedCostRates(since, until);
+            const observations = await this.costStore.observedCostRates(since, until);
+            // Resolve same-day gaps before older wallets or boundary markers
+            // can hide this segment's first observation. Contracts span all segments.
+            const batch = rankingRates(observations, this.config, since).filter(row => row.cost_source !== "contract");
             // An older segment cannot supply evidence missing in the newer one.
             if (offset > 0) {
               const accounts = new Set(batch.map(row => String(row.account_id)));
@@ -140,7 +143,8 @@ export class LotteryService {
         }
       }
       const span = Math.max(this.config.ranking.windowDays, trendDays ?? 1);
-      rates = rankingRates(rates, this.config, local.minus({days: span - 1}).startOf("day").toUTC().toISO()!);
+      const windowStart = local.minus({days: span - 1}).startOf("day").toUTC().toISO()!;
+      rates = rates.concat(rankingRates([], this.config, windowStart));
       const combine = trendDays !== undefined && this.config.ranking.windowDays === 1;
       const since = combine ? local.minus({days:trendDays-1}).startOf("day").toUTC().toISO()! : start;
       const query = await collectUserRanking(this.reads, since, end, todayStart, "manual", rates,

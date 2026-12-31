@@ -120,6 +120,34 @@ test("older cost intervals end at a missing recent anchor", async () => {
   await service.ranking(new Date("2026-10-18T11:00:00Z"), {trendDays:30});
 });
 
+test("older wallets cannot suppress same-day estimates or duplicate a midnight boundary", async () => {
+  const config = loadConfig("config/api2business.example.yaml");
+  config.ranking.timezone = "Asia/Shanghai";
+  config.ranking.windowDays = 1;
+  const recent = "2026-12-11T16:00:00.000Z";
+  const first = {wallet_key:"https://wallet", rate_cny:0.1, detected:true};
+  const rates = {observedCostRates: async (since: string) => since === recent ? [
+    {...first, account_id:7, at:"2026-12-11T17:00:00Z"},
+    {...first, account_id:8, at:"2026-12-18T02:00:00Z"},
+  ] : [7,8].map(account_id => ({account_id, at:since, wallet_key:"https://old", wallet_rate_cny:0.3}))};
+  for (const trendDays of [7,30] as const) {
+    const reads = {query: async ({parameters}: {parameters:unknown[]}) => {
+      const events = JSON.parse(String(parameters[2])) as {account_id:number|string; at:string; day_rate?:number}[];
+      const boundary = (id:number) => events.filter(e => Number(e.account_id) === id && e.at === recent);
+      expect(boundary(7)).toHaveLength(1);
+      expect(boundary(7)[0]?.day_rate).toBe(0.1);
+      expect(boundary(8)).toHaveLength(trendDays === 7 ? 0 : 1);
+      if (trendDays === 30) expect(boundary(8)[0]).toMatchObject({rate_cny:null,wallet_rate_cny:null});
+      expect(events.filter(e => e.account_id === 8 && e.day_rate)).toEqual([
+        expect.objectContaining({at:"2026-12-17T16:00:00.000Z",day_rate:0.1}),
+      ]);
+      return {rows:[]};
+    }};
+    const service = new LotteryService(config, {} as LotteryStore, {} as Sub2ApiClient, reads as never, rates as never);
+    await service.ranking(new Date("2026-12-18T12:21:00Z"), {trendDays});
+  }
+});
+
 test("relay estimates replace wallet rates once across the ranking and the entire trend", async () => {
   const config = loadConfig("config/api2business.example.yaml");
   config.ranking.timezone = "Asia/Shanghai";
