@@ -1,5 +1,6 @@
 import {failureInfo} from "./probe-failure";
 import { generateChallenges, loadDetector, type Analysis, type Output } from "lmfpd-sdk";
+import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { candyCachePrefix } from "./probe-tool";
 import { probeCacheUsage } from "./probe-cache-usage";
@@ -53,6 +54,9 @@ export async function runFingerprint(model: string, send: Send, parallelism: 1 |
   if (status === 401 || status === 403 || status === 429 || status === 502 || status === 503) return finish(`skipped_candy_http_${status}`);
   let stage = "challenges";
   try {
+    // Implicit caching writes through the last user turn. Only SDK-generated text follows it.
+    const task = readFileSync(new URL("../skills/api2business/references/fingerprint-task.md", import.meta.url), "utf8").trim();
+    const shared = [...prefix, {role:"user",content:task}];
     const challenges = generateChallenges(3);
     stage = "requests";
     for (let i = 0; i < challenges.length;) {
@@ -69,7 +73,7 @@ export async function runFingerprint(model: string, send: Send, parallelism: 1 |
         requests.push(hop);
         try {
           const response = await send({...base, stream:true, tool_choice:"none", reasoning:{effort:"low"},
-            input:[...prefix,{role:"user",content:prompt}]},signal);
+            input:[...shared,{role:"developer",content:prompt}]},signal);
           hop.requestId = response.headers.get("x-request-id");
           hop.clientRequestId = response.headers.get("x-client-request-id");
           hop.httpStatus = response.status;
