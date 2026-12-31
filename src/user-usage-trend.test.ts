@@ -48,3 +48,17 @@ test("self procurement is isolated from sales, including selected admin and unpr
   expect(trend.points.at(-2)).toMatchObject({selfCostCny:null,selfMissingRecords:1});
   expect(trend.points[0]?.selfCostCny).toBe(0);
 });
+
+test("probe gaps never borrow ordinary internal or customer prices and preserve unknown totals", async () => {
+  const row = {date:"2026-12-01", usage_records:1, actual_cost:20, matched_records:1, matched_billed:20, known_cost:2};
+  const rows = [{...row,id:1}, {...row,id:2}, {...row,id:3,is_probe:true,matched_records:0,matched_billed:0,known_cost:0}];
+  const get = () => collectUserUsageTrend({query:async()=>({rows})} as never, new Date("2026-12-01T12:00:00Z"),
+    "Asia/Shanghai",7,()=>false,[],0.25,user=>user.id===2);
+  const trend = await get();
+  expect(trend.points.at(-1)).toMatchObject({selfCostCny:null,selfRecords:2,selfMissingRecords:1,
+    probeRecords:1,probeCostCny:null,probeMissingRecords:1,profitCny:3});
+  expect(trend.points[0]).toMatchObject({selfCostCny:0,probeCostCny:0,probeRecords:0});
+  rows.push({...row,id:4,is_probe:true,known_cost:3});
+  expect((await get()).points.at(-1)).toMatchObject({selfCostCny:8,probeCostCny:6,
+    probeKnownCostCny:3,probeEstimatedCostCny:3,probeMissingRecords:1,profitCny:3});
+});

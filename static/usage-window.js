@@ -7,7 +7,8 @@ export function usageWindow(points) {
     'detectedRecords', 'detectedRevenueCny', 'detectedCostCny', 'detectedProfitCny',
     'contractRecords', 'contractCostCny', 'fallbackRecords', 'fallbackCostCny',
     'walletRateRecords', 'walletRateCostCny', 'sameDayRecords', 'sameDayCostCny',
-    'pooledRecords', 'estimatedCostCny', 'selfCostCny',
+    'pooledRecords', 'estimatedCostCny', 'selfCostCny', 'selfRecords', 'selfMissingRecords',
+    'probeCostCny', 'probeRecords', 'probeMissingRecords',
   ]) {
     sums[field] = points.every(p => Number.isFinite(p[field]))
       ? points.reduce((sum, p) => sum + p[field], 0) : null

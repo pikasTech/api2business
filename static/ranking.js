@@ -188,10 +188,13 @@ function renderRankingTrend(ranking) {
     $('#trend-profit').textContent = marginMoney(p.profitCny)
     $('#trend-self').textContent = marginMoney(p.selfCostCny)
     const selfNote = p.selfMissingRecords ? (p.selfCostCny == null ? ' · 自用成本依据不足' : ` · 自用估算 ${number(p.selfMissingRecords)} 笔`) : ''
+    const probeGap = p.probeMissingRecords ? `，${p.probeCostCny == null ? '缺价' : '估算'} ${number(p.probeMissingRecords)} 笔` : ''
+    const wallet = p.probeWalletRateRecords ? `，钱包估值 ${number(p.probeWalletRateRecords)} 笔` : ''
+    const probe = `其中探活 ${marginMoney(p.probeCostCny)}（${number(p.probeRecords)} 笔${wallet}${probeGap}）`
     $('#trend-rate').textContent = marginPercent(p.margin)
-    $('#trend-detail').textContent = `上游成本 ${marginMoney(p.costCny)} · 扣费 $${number(p.actualCost, 3)} · ${compact(p.requests)} 请求 · ${compact(p.tokens)} Token · 自用 ${number(p.selfRecords ?? 0)} 笔${selfNote}${note ? ` · ${note}` : ''}`
+    $('#trend-detail').textContent = `上游成本 ${marginMoney(p.costCny)} · 扣费 $${number(p.actualCost, 3)} · ${compact(p.requests)} 请求 · ${compact(p.tokens)} Token · 自用 ${number(p.selfRecords ?? 0)} 笔，${probe}${selfNote}${note ? ` · ${note}` : ''}`
     chart.setAttribute('aria-valuenow', String(i))
-    chart.setAttribute('aria-valuetext', `${p.date} 收入 ${marginMoney(p.revenueCny)} 毛利 ${marginMoney(p.profitCny)} 自用成本 ${marginMoney(p.selfCostCny)}`)
+    chart.setAttribute('aria-valuetext', `${p.date} 收入 ${marginMoney(p.revenueCny)} 毛利 ${marginMoney(p.profitCny)} 自用成本 ${marginMoney(p.selfCostCny)}，${probe}`)
   }
   chart.setAttribute('aria-valuemax', String(last))
   const pick = event => {

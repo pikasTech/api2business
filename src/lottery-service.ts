@@ -146,7 +146,7 @@ export class LotteryService {
       const query = await collectUserRanking(this.reads, since, end, todayStart, "manual", rates,
         this.config.ranking.relayApiKeyIds, combine ? this.config.ranking.timezone : undefined, options.details);
       const leaderboard = combine ? query.rows.filter(row =>
-        !row.is_detail && row.date === endDate && String(row.role ?? "").toLowerCase() !== "admin") : query.rows;
+        !row.is_probe && !row.is_detail && row.date === endDate && String(row.role ?? "").toLowerCase() !== "admin") : query.rows;
       const sourceRows = leaderboard.map((row) => ({
         amounts: usageAmounts(row),
         user: {

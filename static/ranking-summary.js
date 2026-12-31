@@ -55,11 +55,11 @@ export function renderRankingSummary($, ranking, preparing = false, includeTrend
   // from a different cached window while the requested chart is pending.
   if (includeTrend && trend?.startDate && trend.endDate) {
     const window = usageWindow(trend.points)
-    const estimate = window.missingRecords || window.walletRateRecords || window.contractRecords || window.fallbackRecords
+    const estimate = window.selfMissingRecords || window.missingRecords || window.walletRateRecords || window.contractRecords || window.fallbackRecords
     const basis = estimate && window.costCny != null ? '（含估算）' : ''
-    $('#ranking-window-totals').textContent = `${trend.days} 天合计${basis} · 折算收入 ${marginMoney(window.revenueCny)} · 上游成本 ${marginMoney(window.costCny)} · 毛利 ${marginMoney(window.profitCny)} · 毛利率 ${marginPercent(window.margin)}`
+    $('#ranking-window-totals').textContent = `${trend.days} 天合计${basis} · 折算收入 ${marginMoney(window.revenueCny)} · 上游成本 ${marginMoney(window.costCny)} · 毛利 ${marginMoney(window.profitCny)} · 毛利率 ${marginPercent(window.margin)} · 自用成本 ${marginMoney(window.selfCostCny)}（含探活 ${marginMoney(window.probeCostCny)}）`
     $('#ranking-window-evidence').textContent = costEvidence(window)
-    $('#ranking-trend-state').textContent = `最近 ${trend.days} 天 · ${trend.startDate} 至 ${trend.endDate} · ${trend.timezone} · 今日尚未结束 · 自用不计入收入和毛利 · 列表${ranking.excludeInternal ? '已排除内部测试账号' : '包含内部测试账号'}`
+    $('#ranking-trend-state').textContent = `最近 ${trend.days} 天 · ${trend.startDate} 至 ${trend.endDate} · ${trend.timezone} · 今日尚未结束 · 自用按供应商价计算，不计入收入和毛利 · 列表${ranking.excludeInternal ? '已排除内部测试账号' : '包含内部测试账号'}`
   }
   markSummary()
 }
@@ -68,4 +68,4 @@ export const rankingToday = trend => new Intl.DateTimeFormat('sv-SE', { timeZone
 export const validRanking = (value, count) => typeof value?.ranking?.activeUsers === 'number'
     && Array.isArray(value.ranking.rows) && Array.isArray(value.ranking.trend?.points)
     && value.ranking.trend.days === count && value.ranking.trend.points.length === count
-    && value.ranking.trend.points.every(point => point?.profitCny !== undefined && point.selfCostCny !== undefined)
+    && value.ranking.trend.points.every(point => point?.profitCny !== undefined && point.selfCostCny !== undefined && point.probeCostCny !== undefined)
