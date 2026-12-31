@@ -3,7 +3,6 @@ import type { Analysis } from "lmfpd-sdk";
 import { runFingerprint, targetConfidence } from "./probe-fingerprint";
 import { fingerprintScores } from "./probe-outcomes";
 import { probeLogFacts, scoreRecentDatabaseRow } from "./account-score-database";
-import { PROBE_CACHE_HISTORY } from "./probe-math";
 import { runToolProbe } from "./probe-tool";
 import { loadConfig } from "./config";
 
@@ -40,7 +39,8 @@ test("only the target probability from a complete calibrated batch counts", asyn
     expect(body).not.toHaveProperty("include");
     expect(body.prompt_cache_key).toMatch(/^[0-9a-f]{64}$/);
     expect(body.prompt_cache_key).toBe(candy.cachePrefixFingerprint);
-    expect(body.input).toEqual([...prefix,{role:"user",content:expect.any(String)}]);
+    expect(body.input).toEqual([...prefix,{role:"user",content:expect.any(String)},{role:"developer",content:expect.any(String)}]);
+    expect(JSON.stringify(body)).not.toContain("prompt_cache_breakpoint");
   }
   expect(result).toMatchObject({reason:"scored",confidence:0.01,prediction:"other",completed:3});
   expect(result.requests.every(r => r.cacheHit && r.cacheReadTokens === 1024)).toBeTrue();
@@ -95,13 +95,18 @@ test("parallel transport records all launched requests, even when one fails earl
 test("cache key is stable across independent streamed challenges, missing usage stays unknown", async () => {
   const keys = new Set<string>();
   const prompts = new Set<string>();
+  const writes = new Set<string>();
   const result = await runFingerprint(model,async body => {
     keys.add(String(body.prompt_cache_key));
-    prompts.add(JSON.stringify((body.input as unknown[]).at(-1)));
+    const input = body.input as {role:string;content:unknown}[];
+    const boundary = input.findLastIndex(item => item.role === "user");
+    writes.add(JSON.stringify(input.slice(0,boundary+1)));
+    prompts.add(JSON.stringify(input.at(-1)));
     return reply("answer",keys.size && prompts.size === 1 ? 0 : undefined);
   },1,async()=>({bank:"v1",analysis}));
   expect(keys).toEqual(new Set([result.cachePrefixFingerprint]));
   expect(prompts.size).toBe(3);
+  expect(writes.size).toBe(1);
   expect(result.requests.map(r=>r.cacheHit)).toEqual([false,null,null]);
   expect(result).toMatchObject({stream:true,cacheMode:"full"});
 });
@@ -192,31 +197,4 @@ test("detector failure retains stage and safe code but no sample or exception de
     expect(warnings).toEqual([["fingerprint","analysis",3,{type:"unknown",code:"ENOENT"}]]);
     expect(JSON.stringify([warnings,result])).not.toContain("private");
   } finally { console.warn = warn; }
-});
-
-test("candy and independent challenges explicitly write the same reusable history before the varying suffix", async () => {
-  const bodies: Record<string, unknown>[] = [];
-  const send = async (body: Record<string, unknown>) => {
-    bodies.push(structuredClone(body));
-    return reply("answer");
-  };
-  await runToolProbe(model,"codex-candy",send);
-  await runFingerprint(model,send,2,async()=>({bank:"v1",analysis}));
-  expect(bodies).toHaveLength(4);
-  const boundaries = bodies.map(body => {
-    const input = body.input as Record<string, unknown>[];
-    const index = input.findIndex(item => Array.isArray(item.content));
-    expect(index).toBe(PROBE_CACHE_HISTORY.length - 2);
-    expect(input[index]).toEqual({role:"user",content:[{type:"input_text",text:PROBE_CACHE_HISTORY[index].content,
-      prompt_cache_breakpoint:{mode:"explicit"}}]});
-    expect(input[index+1]?.role).toBe("assistant");
-    expect(input[index+2]?.type).toBe("additional_tools");
-    expect(JSON.stringify(body).match(/prompt_cache_breakpoint/g)).toHaveLength(1);
-    return JSON.stringify(input.slice(0,index+1));
-  });
-  expect(new Set(boundaries).size).toBe(1);
-  bodies.length = 0;
-  await runToolProbe("gpt-5.5","codex-candy",send);
-  await runToolProbe(model,"codex-custom",send);
-  expect(JSON.stringify(bodies)).not.toContain("prompt_cache_breakpoint");
 });

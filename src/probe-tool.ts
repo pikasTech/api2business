@@ -35,9 +35,7 @@ function prepareToolProbe(model: string, mode: ToolProbeMode) {
     base.tools = [{ type: "function", name: "probe_receipt", description, strict: true,
       parameters: { type: "object", properties: { challenge: { type: "string" } }, required: ["challenge"], additionalProperties: false } }];
   }
-  const version = /^gpt-(\d+)(?:\.(\d+))?(?:-|$)/u.exec(model);
-  const explicitHistory = candy && !!version && (Number(version[1]) >= 6 || (version[1] === "5" && Number(version[2]) >= 6));
-  const { input, cachePrefixFingerprint } = buildToolProbeInput(prompt, values, { tools: base.tools }, fixedItems, explicitHistory);
+  const { input, cachePrefixFingerprint } = buildToolProbeInput(prompt, values, { tools: base.tools }, fixedItems);
   base.prompt_cache_key = cachePrefixFingerprint;
   return {base, input, cachePrefixFingerprint, expected, custom, candy, challenge};
 }
