@@ -395,8 +395,9 @@ test('network loss never automatically regenerates a report, only the failed sec
     const heading = env.$('observability-state')
     const probe = env.$('ob-probe-state')
     const refresh = env.$('ob-refresh')
-    let retry:any, previous:any, reports = 0, costs = 0
-    heading.append = (element:any) => {retry=element}
+    let reports = 0, costs = 0
+    // Await the rendered control, independent of how many cross-realm microtasks run.
+    const rendered = new Promise<{textContent:string, onclick:()=>void}>(resolve => { heading.append = resolve })
     env.$('ob-cards').replaceChildren = noop
     let finish!:Function
     const waiting = new Promise(resolve=>{finish=resolve})
@@ -412,14 +413,16 @@ test('network loss never automatically regenerates a report, only the failed sec
       loadProbe:async()=>{costs++;await waiting},
     })
     const task = start()
-    await Promise.resolve()
-    await Promise.resolve()
+    const retry = await rendered
     expect(reports).toBe(1)
     expect(heading.textContent).toContain('网络连接中断')
     expect(retry.textContent).toBe(frozen?'重读原报告':'重新生成报告')
-    previous=retry
-    retry.onclick(); previous.onclick()
-    await Bun.sleep(0)
+    const completed = new Promise<void>(resolve => {
+      heading.removeAttribute = (name:string) => { if (name === 'aria-busy') resolve() }
+    })
+    retry.onclick()
+    retry.onclick()
+    await completed
     expect([reports,costs]).toEqual([2,1])
     expect(heading.dataset.ready).toBe('true')
     expect(refresh.disabled).toBeTrue()
