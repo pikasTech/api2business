@@ -1,32 +1,11 @@
-import { configureWalletReviews, configureUpstreamMargin } from "./configure-wallet-reviews";
-import { cliHelp } from "./cli-help";
-export { isRootHelpRequest } from "./cli-help";
-import {configurePelican} from "./configure-pelican";
-import { configureWebProfiles } from './configure-web-profiles';
-import { samplePoolQuality } from "./sample-workflow";
+import { emit } from "./cli-output";
 import {formatPatrolBrief} from "./patrol-brief";
-import {summarizeWorkflowStatus, upstreamStatus} from "./workflow-status-summary";
-export {summarizeWorkflowStatus};
-import { addSchedulingScope } from "./configure-scope";
-import { collectPatrol } from "./patrol";
-import { readMargin } from "./usage-margin";
-import { configureObservability, compactObservation, checkObservability } from "./observability";
-import { configureEconomics } from "./configure-economics";
-import { configureIdleProbes } from './configure-idle-probes';
-import { configureRetirements } from "./configure-retirements";
-import { configureRankingInternalUsers } from './configure-ranking-internal-users';
 import { printWebPerformance, webPerformanceSummary } from "./web-performance-summary";
-import { measureQuotaMonitor } from './quota-monitor-measure';
-import { sampleQuotaMonitor } from './quota-monitor-sample';
-import { readSnapshotAwaitingBackgroundRefresh } from "./snapshot-read";
-import { summarizeUpstreamSchedulingSnapshot, verifyScheduling } from "./upstream-scheduling-snapshot-summary";
 import { summarizeScoreRanking } from "./score-ranking-summary";
 import { randomUUID } from "node:crypto";
 import { AdminHttpClient } from "../../../../src/admin-http-client";
 import { existsSync, readFileSync } from "node:fs";
-import { mergeAccountScores } from "../../../../src/account-score-aggregation";
 import { loadConfig, type HttpCliTarget, type NativeServiceId } from "../../../../src/config";
-import { boundedNativeLogs, nativeAll, nativeLogs, nativeStart, nativeStatus, nativeStop } from "../../../../src/native-services";
 import { emitUserImpact } from "./user-impact-output";
 import { emitErrorAggregate } from "./error-aggregate-output";
 import { emitErrorDiagnosis, emitErrorInspection } from "./error-diagnose-output";
@@ -36,13 +15,9 @@ import { emitAccountEconomics, emitAccountImportEconomics } from "./account-econ
 import { emitOAuthEconomics } from "./oauth-economics-output";
 import { emitDailyProfit } from "./daily-profit-output";
 import { parseAccountIdSelector } from "../../../../src/account-batch-economics";
-import { upstreamCreate } from "./upstream-create";
 import { printProbeVerification, verifyIdleProbes } from "./verify-idle-probes";
 import { balanceNumber } from "../../../../static/balance-format.js";
-import { BugTeamClient } from "./bugteam-client";
-import { PublicRecoveryClient } from "./public-recovery-client";
 import type { RecoveryStage } from "./public-recovery-job";
-import { readRechargeWalletSnapshot, validateRechargeIdempotencyKey, verifyRechargeWorkflow } from "./upstream-recharge";
 
 type Row = Record<string, unknown>;
 
@@ -444,6 +419,7 @@ async function bugTeamCommand(parsed: Parsed, config: ReturnType<typeof loadConf
     if (directActions.has(action ?? "") && (action !== "status" || parsed.baseUrl !== null)) {
       if (!parsed.baseUrl) throw new Error("bugteam public-recovery requires --base-url");
       if (!parsed.codeStdin) throw new Error("bugteam public-recovery requires --card-code-stdin; the redemption code is never accepted in argv");
+      const { PublicRecoveryClient } = await import("./public-recovery-client");
       const cardCode = await readSecretLine("--card-code-stdin");
       const client = new PublicRecoveryClient(parsed.baseUrl, config.bugTeam.requestTimeoutMs);
       if (action === "health") return await client.health(cardCode);
@@ -509,6 +485,7 @@ async function bugTeamCommand(parsed: Parsed, config: ReturnType<typeof loadConf
     }
     throw new Error("bugteam public-recovery requires health, status, reclaim, download, start, logs, continue, retry, or worker");
   }
+  const { BugTeamClient } = await import("./bugteam-client");
   const client = new BugTeamClient(config);
   const [group, action, subaction] = parsed.command;
   if (group === "bugteam" && action === "login") {
@@ -755,21 +732,6 @@ function bindRuntimeCommands<T>(value: T, canonicalUrl: string): T {
   ])) as T;
 }
 
-function emit(value: Record<string, unknown>, json: boolean): void {
-  if (value.ok === false) process.exitCode = 1;
-  if (json) {
-    console.log(JSON.stringify(value, null, 2));
-    return;
-  }
-  console.log("API2BUSINESS RESULT");
-  console.log("FIELD                 VALUE");
-  console.log("--------------------  ------------------------------------------------------------");
-  for (const [key, item] of Object.entries(value)) {
-    const rendered = item === null || item === undefined ? "-" : typeof item === "object" ? JSON.stringify(item) : String(item);
-    console.log(`${key.padEnd(20)}  ${rendered}`);
-  }
-}
-
 function renderUsageCacheRow(row: Record<string, unknown>): string {
   const quota = row.quota && typeof row.quota === "object" ? row.quota as Record<string, unknown> : {};
   const remaining = quota.remaining === null || quota.remaining === undefined ? "unknown" : String(quota.remaining);
@@ -943,6 +905,7 @@ async function remote(parsed: Parsed, config: ReturnType<typeof loadConfig>, tar
     return auditPelican(client, config, parsed.id);
   }
   if (parsed.command[0] === "observability") {
+    const { compactObservation, checkObservability } = await import("./observability");
     if (["report", "consumption-stalls", "costs", "web-performance"].includes(parsed.command[1] ?? "")) {
       assertObservabilityWindowPair(parsed.start, parsed.end);
     }
@@ -968,6 +931,7 @@ async function remote(parsed: Parsed, config: ReturnType<typeof loadConfig>, tar
     if (parsed.command[1] === "patrol") {
       if (parsed.id) throw new Error("已有报告请用 observability get --id");
       const scopes = [...new Set((parsed.scope ?? "").split(",").map(s=>s.trim()).filter(Boolean))];
+      const { collectPatrol } = await import("./patrol");
       return collectPatrol(client, scopes, parsed.start, parsed.end);
     }
     if (parsed.command[1] === "report") return compactObservation(await client.observationReport(parsed.start,parsed.end),parsed.includeRecords);
@@ -978,6 +942,7 @@ async function remote(parsed: Parsed, config: ReturnType<typeof loadConfig>, tar
     }
     if (parsed.command.join(" ") === "observability margin") {
       if (parsed.start || parsed.end) throw Error("observability margin 使用 --days 7|30，不接受 --start 或 --end");
+      const { readMargin } = await import("./usage-margin");
       return readMargin(client, parsed.days ?? 7, parsed.includeRecords);
     }
     if (parsed.command[1] === "costs") return compactObservation(await client.observationCosts(parsed.start,parsed.end),parsed.includeRecords);
@@ -1105,6 +1070,7 @@ async function remote(parsed: Parsed, config: ReturnType<typeof loadConfig>, tar
       };
       const timeoutMs = (config.operations.upstreamManagement.quotaSampleTimeoutSeconds + 60) * 1000;
       let lastProgressAt = 0;
+      const { sampleQuotaMonitor } = await import("./quota-monitor-sample");
       return await sampleQuotaMonitor(client, {
         baseUrl:target.baseUrl,
         timeoutMs,
@@ -1117,7 +1083,7 @@ async function remote(parsed: Parsed, config: ReturnType<typeof loadConfig>, tar
         },
       });
     }
-    if (parsed.command[2] === "measure") return await measureQuotaMonitor(client, parsed.mode ?? "snapshot", parsed.rounds ?? 1);
+    if (parsed.command[2] === "measure") return (await import("./quota-monitor-measure")).measureQuotaMonitor(client, parsed.mode ?? "snapshot", parsed.rounds ?? 1);
     throw new Error("upstreams quota-monitor requires reconcile, flow, snapshot, sample, or measure");
   }
   if (group === "upstreams" && action === "quota-summary") return await client.upstreamQuotaSummary();
@@ -1171,13 +1137,16 @@ async function remote(parsed: Parsed, config: ReturnType<typeof loadConfig>, tar
   }
   if (group === "upstreams" && action === "status") {
     if (!parsed.id) throw new Error("upstreams status requires --id");
+    const { upstreamStatus } = await import("./workflow-status-summary");
     return upstreamStatus(await client.upstreamJob(parsed.id));
   }
   if (group === "upstreams" && action === "recharge-status") {
     if (!parsed.id) throw new Error("upstreams recharge-status requires --id");
+    const { verifyRechargeWorkflow } = await import("./upstream-recharge");
     return await verifyRechargeWorkflow(client, { workflowId: parsed.id });
   }
   if (group === "upstreams" && action === "create") {
+    const { upstreamCreate } = await import("./upstream-create");
     return await upstreamCreate(client, config, parsed, readSecretLine);
   }
   if (group === "upstreams" && action === "group-sync") {
@@ -1205,6 +1174,7 @@ async function remote(parsed: Parsed, config: ReturnType<typeof loadConfig>, tar
       throw new Error("upstreams recharge requires --base-url and --recharge-cny");
     }
     if (parsed.id) throw new Error("upstreams recharge accepts --base-url, not --id");
+    const { readRechargeWalletSnapshot, validateRechargeIdempotencyKey, verifyRechargeWorkflow } = await import("./upstream-recharge");
     const walletSnapshot = await readRechargeWalletSnapshot(client, parsed.baseUrl);
     const walletAccountIds = walletSnapshot.accountIds;
     if (walletAccountIds.length === 0) throw new Error(`upstreams recharge found no API-key accounts for wallet ${walletSnapshot.baseUrl}`);
@@ -1496,13 +1466,15 @@ async function remote(parsed: Parsed, config: ReturnType<typeof loadConfig>, tar
       return reviewScheduling(client, config, parsed.scope, parsed.since,
         parsed.rounds ?? 2, parsed.accounts ? parseAccountIdSelector(parsed.accounts) : [], parsed.summary);
     }
-    if (action === "verify") return verifyScheduling(client, parsed.scope, parsed.since, parsed.rounds ?? 2);
+    if (action === "verify") return (await import("./upstream-scheduling-snapshot-summary")).verifyScheduling(client, parsed.scope, parsed.since, parsed.rounds ?? 2);
     if (action === "scopes") return await client.upstreamSchedulingV2Scopes();
     if (action === "snapshot") {
+      const { summarizeUpstreamSchedulingSnapshot } = await import("./upstream-scheduling-snapshot-summary");
       let snapshot: Row;
       if (parsed.refresh || parsed.cacheOnly) {
         snapshot = await client.upstreamSchedulingV2Snapshot(parsed.scope, parsed.refresh && !parsed.cacheOnly);
       } else {
+        const { readSnapshotAwaitingBackgroundRefresh } = await import("./snapshot-read");
         snapshot = await readSnapshotAwaitingBackgroundRefresh({
           read: () => client.upstreamSchedulingV2Snapshot(parsed.scope, false),
         });
@@ -1553,6 +1525,7 @@ async function remote(parsed: Parsed, config: ReturnType<typeof loadConfig>, tar
   if (group === "scores" && action === "pool-quality-refresh") {
     if (!parsed.wait) return await client.workflowSubmit({ kind: "pool.quality.sample" });
     const scope = poolQualityScope(parsed.platform, parsed.scope);
+    const { samplePoolQuality } = await import("./sample-workflow");
     return samplePoolQuality(client, scope, {
       timeoutMs:config.monitor.cli.timeoutMs,
       onProgress: event => process.stderr.write(`pool-quality ${event.workflowId} ${event.state} ${event.elapsedMs}ms\n`),
@@ -1687,7 +1660,8 @@ async function remote(parsed: Parsed, config: ReturnType<typeof loadConfig>, tar
 }
 
 
-function aggregateSmoke(): Record<string, unknown> {
+async function aggregateSmoke(): Promise<Record<string, unknown>> {
+  const { mergeAccountScores } = await import("../../../../src/account-score-aggregation");
   const account = (groupId: number, groupName: string, successRequests: number, failureRequests: number, ttftP95Ms: number, apiAmountUsd: number) => ({
     accountId: 15, accountName: "lyon9801 0.0", groupId, groupName, status: "active", currentlyAvailable: true, priority: 1,
     successRequests, failureRequests, observedAttempts: successRequests + failureRequests, streamSuccessRequests: successRequests,
@@ -1706,220 +1680,224 @@ function aggregateSmoke(): Record<string, unknown> {
   return { ok: Object.values(checks).every(Boolean), action: "account-score-aggregate-smoke", checks, mutation: false };
 }
 
-export async function runCli(args: string[]): Promise<void> {
-  const wantsJson = args.includes("--json");
-  const wantsHelp = args.includes("--help") || args.includes("-h");
-  try {
-    if (wantsHelp || !args.length) {
-      return emit(await cliHelp(args), wantsJson);
-    }
-    const defaultConfigPath = existsSync("config/api2business.yaml") ? "config/api2business.yaml" : null;
-    const parsed = parseArgs(normalizeCliArgs(args, defaultConfigPath));
-    if (parsed.command.join(" ") === "accounts idle-probe history" && parsed.limit !== null)
-      throw new Error("accounts idle-probe history 不支持 --limit，请用 --page N 分页");
-    if (parsed.cacheOnly && parsed.refresh) throw new Error("--refresh 与 --cache-only 不能同时使用");
-    if ((parsed.cacheOnly || parsed.refresh) && !(parsed.command[0] === "upstream-scheduling-v2" && parsed.command[1] === "snapshot")) {
-      throw new Error("--refresh/--cache-only 只适用于 upstream-scheduling-v2 snapshot");
-    }
-    const summaryCommand = parsed.command.join(" ");
-    if (parsed.summary && !["accounts idle-probe review","upstream-scheduling-v2 review","upstream-scheduling-v2 snapshot","scores rank","upstreams status","upstreams usage-cache","observability followup","observability web-performance"].includes(summaryCommand)) {
-      throw new Error("--summary 只适用于 accounts idle-probe review、upstream-scheduling-v2 review、upstream-scheduling-v2 snapshot、scores rank、upstreams usage-cache、upstreams status、observability followup 或 observability web-performance");
-    }
-    if (parsed.command.join(" ") === "observability configure") {
-      if (!parsed.file) throw new Error("observability configure requires --file");
-      return emit(configureObservability(parsed.configPath,parsed.file,parsed.confirm),parsed.json);
-    }
-    if (summaryCommand === "config subscription-retirements") {
-      if (!parsed.file || parsed.overApiUrl) throw new Error("config subscription-retirements requires local --file");
-      return emit(configureRetirements(parsed.configPath,parsed.file,parsed.confirm),parsed.json);
-    }
-    if (summaryCommand === 'pelican inspect') {
-      const slot=parsed.id===null?undefined:Number(parsed.id);
-      if(parsed.overApiUrl) throw Error('pelican inspect uses the local sampler');
-      if(slot!==undefined && (!Number.isSafeInteger(slot) || slot<=0)) throw Error('pelican inspect expects --id <positive slot>');
-      const {inspectPelican}=await import('./collect-pelican');
-      return emit(inspectPelican(loadConfig(parsed.configPath),slot),parsed.json);
-    }
-    if (summaryCommand === 'pelican collect' || summaryCommand === 'pelican fingerprint') {
-      const slot=summaryCommand === 'pelican fingerprint' ? Number(parsed.id) : undefined;
-      if(slot!==undefined && (!Number.isSafeInteger(slot)||slot<=0)) throw Error('pelican fingerprint requires --id <slot>');
-      if (parsed.overApiUrl) throw Error(summaryCommand+' uses the local sampler');
-      const {collectPelican}=await import('./collect-pelican');
-      const result=await collectPelican(loadConfig(parsed.configPath),parsed.confirm,slot);
-      if (!result.ok) process.exitCode=1;
-      return emit(result,parsed.json);
-    }
-    if (summaryCommand === 'config pelican') {
-      if (!parsed.file || parsed.overApiUrl) throw Error('config pelican requires --file and targets local YAML');
-      return emit(configurePelican(parsed.configPath,parsed.file,parsed.confirm),parsed.json);
-    }
-    if (summaryCommand === "config upstream-margin") {
-      if (!parsed.file || parsed.overApiUrl) throw Error("config upstream-margin requires local --file");
-      return emit(configureUpstreamMargin(parsed.configPath,parsed.file,parsed.confirm),parsed.json);
-    }
-    if (summaryCommand === "config wallet-reviews") {
-      if (!parsed.file || parsed.overApiUrl) throw Error("config wallet-reviews requires local --file");
-      return emit(configureWalletReviews(parsed.configPath,parsed.file,parsed.confirm),parsed.json);
-    }
-    if (summaryCommand === 'config idle-probes') {
-      if (!parsed.file || parsed.overApiUrl) throw new Error('config idle-probes requires --file and targets the local owning YAML');
-      return emit(configureIdleProbes(parsed.configPath,parsed.file,parsed.confirm),parsed.json);
-    }
-    const config = loadConfig(parsed.configPath);
-    if (parsed.command.join(" ") === "config web-profiles") {
-      if (parsed.overApiUrl) throw new Error("config web-profiles targets the local owning YAML");
-      return emit(configureWebProfiles(parsed.configPath, parsed.confirm), parsed.json);
-    }
-    if (parsed.command.join(" ") === "config add-scope") {
-      if (!parsed.file || !parsed.scope || parsed.overApiUrl) throw new Error("config add-scope requires --scope and --file and targets the local owning YAML");
-      return emit(addSchedulingScope(parsed.configPath, parsed.file, parsed.scope, parsed.confirm), parsed.json);
-    }
-    if (parsed.command.join(" ") === "config economics") {
-      if (!parsed.file || parsed.overApiUrl) throw new Error("config economics requires local --file");
-      return emit(configureEconomics(parsed.configPath, parsed.file, parsed.confirm), parsed.json);
-    }
-    if (parsed.command.join(' ') === 'config ranking-internal-users') {
-      if (!parsed.file || parsed.overApiUrl) throw new Error('config ranking-internal-users requires --file and targets the local owning YAML');
-      return emit(configureRankingInternalUsers(parsed.configPath, parsed.file, parsed.confirm), parsed.json);
-    }
-    if (parsed.command.join(" ") === "config validate") return emit({
-      ok: true, configPath: config.configPath, kind: config.kind, service: config.metadata.name,
-      temporalNamespace: config.temporal.namespace,
-      temporalTaskQueue: config.temporal.taskQueue,
-      cliTargets: Object.fromEntries(Object.entries(config.runtime.cliTargets).map(([id, target]) => [id, target.mode === "embedded" ? { mode: target.mode, temporalTaskQueue: target.temporalTaskQueue } : { mode: target.mode }])),
-      serverTargets: Object.fromEntries(Object.entries(config.runtime.serverTargets).map(([id, target]) => [id, { temporalTaskQueue: target.temporalTaskQueue, scoreScheduleWorkflowId: target.scoreScheduleWorkflowId }])),
-      refreshIntervalMinutes: config.monitor.refreshIntervalMinutes, recentCallLimit: config.monitor.recentCallLimit,
-      automaticCreditEnabled: config.lottery.automaticCredit.enabled, valuesPrinted: false,
-    }, parsed.json);
-    if (["accounts math-probe", "accounts tool-probe", "accounts combo-probe"].includes(parsed.command.join(" "))) {
-      const { runAccountProbeL0 } = await import("./account-probe-l0");
-      const result = await runAccountProbeL0(parsed, config);
-      if (!result.ok) process.exitCode = 1;
-      return emit(result, parsed.json);
-    }
-    if (parsed.command[0] === "bugteam" && !["purchase-import", "cost-monitor"].includes(parsed.command[1] ?? "")) {
-      return emit(await bugTeamCommand(parsed, config), parsed.json);
-    }
-    if (parsed.command.join(" ") === "scores aggregate-smoke") return emit(aggregateSmoke(), parsed.json);
-    if (parsed.command[0] === "native") {
-      const action = parsed.command[1];
-      const noBuild = args.includes('--no-build');
-      if (noBuild && action !== 'start') throw new Error('--no-build requires native start');
-      if (action !== "start" && action !== "stop" && action !== "status" && action !== "logs") {
-        throw new Error(`unknown native action ${action ?? ""}`);
-      }
-      if (parsed.component === null || parsed.component === "all") {
-        const all = nativeAll(config, action, parsed.tail ?? 40, noBuild);
-        if (action === "logs" && !parsed.json && Array.isArray(all.components))
-          all.components = all.components.map(row => boundedNativeLogs(row));
-        return emit(all, parsed.json);
-      }
-      const result = action === "start" ? nativeStart(config, parsed.component, undefined, noBuild)
-        : action === "stop" ? nativeStop(config, parsed.component)
-        : action === "status" ? nativeStatus(config, parsed.component)
-        : nativeLogs(config, parsed.component, parsed.tail ?? 40);
-      return emit(action === "logs" && !parsed.json ? boundedNativeLogs(result) : result, parsed.json);
-    }
-    const nativeReadCommand = (
-      summaryCommand === "pelican audit" ||
-      parsed.command[0] === "web" ||
-      parsed.command[0] === "gateway" ||
-      parsed.command.join(' ') === 'accounts idle-probe verify' ||
-      parsed.command.join(' ') === 'accounts idle-probe review' ||
-      parsed.command.join(" ") === "scores rank"
-      || parsed.command[0] === "upstream-scheduling-v2"
-      || parsed.command[0] === "observability"
-      || parsed.command[0] === "reads"
-      || parsed.command[0] === "errors"
-      || parsed.command.join(" ") === "users impact"
-      || parsed.command.join(" ") === "users balance-liability"
-      || parsed.command.join(" ") === "profit daily-facts"
-      || parsed.command.join(" ") === "profit daily"
-      || parsed.command.join(" ") === "accounts economics"
-      || parsed.command.join(" ") === "accounts import-economics"
-      || parsed.command.join(" ") === "accounts oauth-economics"
-      || parsed.command.join(" ") === "accounts inspect"
-      || parsed.command.join(" ") === "upstreams recharge-candidates"
-      || parsed.command.join(" ") === "upstreams recharge-status"
-      || (parsed.command[0] === "accounts" && parsed.command[1] === "lifecycle")
-      || parsed.command.join(" ") === "payments alipay-revenue"
-    );
-    let targetId: string;
-    if (parsed.overApiUrl) {
-      const selected = new URL(parsed.overApiUrl);
-      const matches = Object.entries(config.runtime.cliTargets).filter(([, candidate]) =>
-        candidate.mode === "http" && new URL(candidate.baseUrl).href.replace(/\/$/u, "") === selected.href.replace(/\/$/u, ""));
-      if (matches.length !== 1) throw new Error("--over-api URL 必须唯一匹配 owning YAML 的 HTTP target");
-      targetId = matches[0]![0];
-    } else {
-      if (nativeReadCommand) throw new Error("业务查询必须提供 --over-api <绝对 http(s) URL>");
-      targetId = config.runtime.defaultCliTarget;
-    }
-    const target = config.runtime.cliTargets[targetId];
-    if (!target) throw new Error(`runtime.cliTargets.${targetId} does not exist`);
-    if (target.mode === "http" && !parsed.overApiUrl) throw new Error("HTTP 操作必须提供 --over-api <绝对 http(s) URL>");
-    const result = target.mode === "embedded"
-      ? await (await import("./embedded")).embedded(parsed, config, target)
-      : await remote(parsed, config, target);
-    const routedResult = target.mode === "http" ? bindRuntimeCommands(result, target.baseUrl) : result;
-    const output: Record<string, unknown> = { target: targetId, canonicalUrl: target.mode === "http" ? target.baseUrl : null, transport: target.mode === "embedded" ? "local-dispatcher" : "http", ...routedResult as Record<string, unknown> };
-    if (output.ok === false) process.exitCode = 1;
-    if (!parsed.json && summaryCommand === "pelican audit") {
-      const {printAudit} = await import("./pelican-audit");
-      printAudit(result as Parameters<typeof printAudit>[0],String(output.canonicalUrl));
-    }
-    else if (!parsed.json && summaryCommand === "web review") {
-      const { printReview } = await import("./web-review");
-      printReview(result as Parameters<typeof printReview>[0]);
-    }
-    else if (!parsed.json && summaryCommand === "observability web-performance" && !parsed.profile) printWebPerformance(result as ReturnType<typeof webPerformanceSummary>);
-    else if (parsed.json && ["observability patrol","observability followup"].includes(summaryCommand)) console.log(parsed.brief?formatPatrolBrief(output):JSON.stringify(output));
-    else if (parsed.command.join(" ") === "scores rank") emitScoreRanking(output, parsed.json, parsed.summary);
-    else if (parsed.command.join(' ') === 'accounts idle-probe verify' && !parsed.json) printProbeVerification(output);
-    else if (["upstream-scheduling-v2 verify","upstream-scheduling-v2 review"].includes(summaryCommand) && !parsed.json) {
-      console.log(output.canonicalUrl, "since", output.since, "required", output.required);
-      for (const item of output.results as Row[]) {
-        const rounds = (item.rounds as Row[] | undefined)?.map(r =>
-          [r.created_at, r.status, r.verified_count ?? "?", "/", r.changed_count ?? "?", r.failure_reason, r.score_error].join(" ")).join(" | ");
-        console.log(item.scope, item.ok ? "PASS" : "FAIL", (item.probeHealth as Row | undefined)?.state ?? "unknown",
-          rounds ?? "", (item.errors as string[] | undefined)?.join(",") ?? "", item.error ?? "", item.failedSections ?? "", item.sectionErrors ?? "");
-      }
-      if (output.error) console.error(output.error);
-      if (output.hotProbes) console.log("Codex 自动探活",JSON.stringify(output.hotProbes));
-      if (output.promotion) {
-        const { accounts, ...summary } = output.promotion as Row;
-        console.log("Codex", JSON.stringify(summary));
-        if (parsed.accounts && Array.isArray(accounts)) for (const row of accounts) console.log(JSON.stringify(row));
-      }
-    }
-    else if (parsed.command.join(" ") === "priority history") emitPriorityHistory(output, parsed.json, parsed.scope);
-    else if (output.ok !== false && (summaryCommand === "scores pool-quality" || (summaryCommand === "scores pool-quality-refresh" && parsed.wait))) emitPoolQuality(output, parsed.json);
-    else if (parsed.command.join(" ") === "errors aggregate") emitErrorAggregate(output, parsed.json);
-    else if (parsed.command.join(" ") === "errors diagnose") emitErrorDiagnosis(output, parsed.json);
-    else if (parsed.command.join(" ") === "errors cooldowns") emitCooldownDiagnosis(output, parsed.json);
-    else if (parsed.command.join(" ") === "errors inspect") emitErrorInspection(output, parsed.json);
-    else if (parsed.command.join(" ") === "users impact") emitUserImpact(output, parsed.json);
-    else if (parsed.command.join(" ") === "accounts economics") emitAccountEconomics(output, parsed.json);
-    else if (parsed.command.join(" ") === "accounts import-economics") emitAccountImportEconomics(output, parsed.json);
-    else if (parsed.command.join(" ") === "accounts oauth-economics") emitOAuthEconomics(output, parsed.json);
-    else if (parsed.command.join(" ") === "profit daily") emitDailyProfit(output, parsed.json);
-    else if (parsed.command.join(" ") === "upstreams recharge-candidates") emitRechargeCandidates(output, parsed.json);
-    else if (parsed.command.join(" ") === "upstreams usage-cache" && parsed.summary) emit(summarizeUsageCache(output), parsed.json);
-    else if (parsed.command.join(" ") === "upstreams usage-cache" && !parsed.json) emitUsageCache(output);
-    else if (parsed.command[0] === "accounts" && parsed.command[1] === "lifecycle" && !parsed.json) emit(bindRuntimeCommands(summarizeLifecycleResponse(output), target.mode === "http" ? target.baseUrl : "") as Record<string, unknown>, false);
-    else if (parsed.command.join(" ") === "reads query" && !parsed.json) emitReadQuery(output);
-    else if (parsed.command.join(" ") === "gateway service-policy" && !parsed.json) {
-      const groups = Array.isArray(output.groups) ? output.groups as Array<Record<string, unknown>> : [];
-      emit({ ...output, groups: undefined, platforms: [...new Set(groups.map((row) => String(row.platform)))].map((platform) => ({
-        platform, groups: groups.filter((row) => row.platform === platform).length,
-        changed: groups.filter((row) => row.platform === platform && row.changed).length,
-      })) }, false);
-    }
-    else emit(["workflow status", "upstreams status"].includes(parsed.command.join(" ")) && (parsed.summary || !parsed.json) ? summarizeWorkflowStatus(output) : output, parsed.json);
-  } catch (error) {
-    emit({ ok: false, error: error instanceof Error ? error.message : String(error), valuesPrinted: false }, wantsJson);
-    process.exitCode = 1;
+export async function runCommand(args: string[]): Promise<void> {
+  const defaultConfigPath = existsSync("config/api2business.yaml") ? "config/api2business.yaml" : null;
+  const parsed = parseArgs(normalizeCliArgs(args, defaultConfigPath));
+  if (parsed.command.join(" ") === "accounts idle-probe history" && parsed.limit !== null)
+    throw new Error("accounts idle-probe history 不支持 --limit，请用 --page N 分页");
+  if (parsed.cacheOnly && parsed.refresh) throw new Error("--refresh 与 --cache-only 不能同时使用");
+  if ((parsed.cacheOnly || parsed.refresh) && !(parsed.command[0] === "upstream-scheduling-v2" && parsed.command[1] === "snapshot")) {
+    throw new Error("--refresh/--cache-only 只适用于 upstream-scheduling-v2 snapshot");
   }
+  const summaryCommand = parsed.command.join(" ");
+  if (parsed.summary && !["accounts idle-probe review","upstream-scheduling-v2 review","upstream-scheduling-v2 snapshot","scores rank","upstreams status","upstreams usage-cache","observability followup","observability web-performance"].includes(summaryCommand)) {
+    throw new Error("--summary 只适用于 accounts idle-probe review、upstream-scheduling-v2 review、upstream-scheduling-v2 snapshot、scores rank、upstreams usage-cache、upstreams status、observability followup 或 observability web-performance");
+  }
+  if (parsed.command.join(" ") === "observability configure") {
+    if (!parsed.file) throw new Error("observability configure requires --file");
+    const { configureObservability } = await import("./observability");
+    return emit(configureObservability(parsed.configPath,parsed.file,parsed.confirm),parsed.json);
+  }
+  if (summaryCommand === "config subscription-retirements") {
+    if (!parsed.file || parsed.overApiUrl) throw new Error("config subscription-retirements requires local --file");
+    const { configureRetirements } = await import("./configure-retirements");
+    return emit(configureRetirements(parsed.configPath,parsed.file,parsed.confirm),parsed.json);
+  }
+  if (summaryCommand === 'pelican inspect') {
+    const slot=parsed.id===null?undefined:Number(parsed.id);
+    if(parsed.overApiUrl) throw Error('pelican inspect uses the local sampler');
+    if(slot!==undefined && (!Number.isSafeInteger(slot) || slot<=0)) throw Error('pelican inspect expects --id <positive slot>');
+    const {inspectPelican}=await import('./collect-pelican');
+    return emit(inspectPelican(loadConfig(parsed.configPath),slot),parsed.json);
+  }
+  if (summaryCommand === 'pelican collect' || summaryCommand === 'pelican fingerprint') {
+    const slot=summaryCommand === 'pelican fingerprint' ? Number(parsed.id) : undefined;
+    if(slot!==undefined && (!Number.isSafeInteger(slot)||slot<=0)) throw Error('pelican fingerprint requires --id <slot>');
+    if (parsed.overApiUrl) throw Error(summaryCommand+' uses the local sampler');
+    const {collectPelican}=await import('./collect-pelican');
+    const result=await collectPelican(loadConfig(parsed.configPath),parsed.confirm,slot);
+    if (!result.ok) process.exitCode=1;
+    return emit(result,parsed.json);
+  }
+  if (summaryCommand === 'config pelican') {
+    if (!parsed.file || parsed.overApiUrl) throw Error('config pelican requires --file and targets local YAML');
+    const { configurePelican } = await import("./configure-pelican");
+    return emit(configurePelican(parsed.configPath,parsed.file,parsed.confirm),parsed.json);
+  }
+  if (summaryCommand === "config upstream-margin") {
+    if (!parsed.file || parsed.overApiUrl) throw Error("config upstream-margin requires local --file");
+    const { configureUpstreamMargin } = await import("./configure-wallet-reviews");
+    return emit(configureUpstreamMargin(parsed.configPath,parsed.file,parsed.confirm),parsed.json);
+  }
+  if (summaryCommand === "config wallet-reviews") {
+    if (!parsed.file || parsed.overApiUrl) throw Error("config wallet-reviews requires local --file");
+    const { configureWalletReviews } = await import("./configure-wallet-reviews");
+    return emit(configureWalletReviews(parsed.configPath,parsed.file,parsed.confirm),parsed.json);
+  }
+  if (summaryCommand === 'config idle-probes') {
+    if (!parsed.file || parsed.overApiUrl) throw new Error('config idle-probes requires --file and targets the local owning YAML');
+    const { configureIdleProbes } = await import("./configure-idle-probes");
+    return emit(configureIdleProbes(parsed.configPath,parsed.file,parsed.confirm),parsed.json);
+  }
+  const config = loadConfig(parsed.configPath);
+  if (parsed.command.join(" ") === "config web-profiles") {
+    if (parsed.overApiUrl) throw new Error("config web-profiles targets the local owning YAML");
+    const { configureWebProfiles } = await import("./configure-web-profiles");
+    return emit(configureWebProfiles(parsed.configPath, parsed.confirm), parsed.json);
+  }
+  if (parsed.command.join(" ") === "config add-scope") {
+    if (!parsed.file || !parsed.scope || parsed.overApiUrl) throw new Error("config add-scope requires --scope and --file and targets the local owning YAML");
+    const { addSchedulingScope } = await import("./configure-scope");
+    return emit(addSchedulingScope(parsed.configPath, parsed.file, parsed.scope, parsed.confirm), parsed.json);
+  }
+  if (parsed.command.join(" ") === "config economics") {
+    if (!parsed.file || parsed.overApiUrl) throw new Error("config economics requires local --file");
+    const { configureEconomics } = await import("./configure-economics");
+    return emit(configureEconomics(parsed.configPath, parsed.file, parsed.confirm), parsed.json);
+  }
+  if (parsed.command.join(' ') === 'config ranking-internal-users') {
+    if (!parsed.file || parsed.overApiUrl) throw new Error('config ranking-internal-users requires --file and targets the local owning YAML');
+    const { configureRankingInternalUsers } = await import("./configure-ranking-internal-users");
+    return emit(configureRankingInternalUsers(parsed.configPath, parsed.file, parsed.confirm), parsed.json);
+  }
+  if (parsed.command.join(" ") === "config validate") return emit({
+    ok: true, configPath: config.configPath, kind: config.kind, service: config.metadata.name,
+    temporalNamespace: config.temporal.namespace,
+    temporalTaskQueue: config.temporal.taskQueue,
+    cliTargets: Object.fromEntries(Object.entries(config.runtime.cliTargets).map(([id, target]) => [id, target.mode === "embedded" ? { mode: target.mode, temporalTaskQueue: target.temporalTaskQueue } : { mode: target.mode }])),
+    serverTargets: Object.fromEntries(Object.entries(config.runtime.serverTargets).map(([id, target]) => [id, { temporalTaskQueue: target.temporalTaskQueue, scoreScheduleWorkflowId: target.scoreScheduleWorkflowId }])),
+    refreshIntervalMinutes: config.monitor.refreshIntervalMinutes, recentCallLimit: config.monitor.recentCallLimit,
+    automaticCreditEnabled: config.lottery.automaticCredit.enabled, valuesPrinted: false,
+  }, parsed.json);
+  if (["accounts math-probe", "accounts tool-probe", "accounts combo-probe"].includes(parsed.command.join(" "))) {
+    const { runAccountProbeL0 } = await import("./account-probe-l0");
+    const result = await runAccountProbeL0(parsed, config);
+    if (!result.ok) process.exitCode = 1;
+    return emit(result, parsed.json);
+  }
+  if (parsed.command[0] === "bugteam" && !["purchase-import", "cost-monitor"].includes(parsed.command[1] ?? "")) {
+    return emit(await bugTeamCommand(parsed, config), parsed.json);
+  }
+  if (parsed.command.join(" ") === "scores aggregate-smoke") return emit(await aggregateSmoke(), parsed.json);
+  if (parsed.command[0] === "native") {
+    const action = parsed.command[1];
+    const noBuild = args.includes('--no-build');
+    if (noBuild && action !== 'start') throw new Error('--no-build requires native start');
+    if (action !== "start" && action !== "stop" && action !== "status" && action !== "logs") {
+      throw new Error(`unknown native action ${action ?? ""}`);
+    }
+    const { boundedNativeLogs, nativeAll, nativeLogs, nativeStart, nativeStatus, nativeStop } = await import("../../../../src/native-services");
+    if (parsed.component === null || parsed.component === "all") {
+      const all = nativeAll(config, action, parsed.tail ?? 40, noBuild);
+      if (action === "logs" && !parsed.json && Array.isArray(all.components))
+        all.components = all.components.map(row => boundedNativeLogs(row));
+      return emit(all, parsed.json);
+    }
+    const result = action === "start" ? nativeStart(config, parsed.component, undefined, noBuild)
+      : action === "stop" ? nativeStop(config, parsed.component)
+      : action === "status" ? nativeStatus(config, parsed.component)
+      : nativeLogs(config, parsed.component, parsed.tail ?? 40);
+    return emit(action === "logs" && !parsed.json ? boundedNativeLogs(result) : result, parsed.json);
+  }
+  const nativeReadCommand = (
+    summaryCommand === "pelican audit" ||
+    parsed.command[0] === "web" ||
+    parsed.command[0] === "gateway" ||
+    parsed.command.join(' ') === 'accounts idle-probe verify' ||
+    parsed.command.join(' ') === 'accounts idle-probe review' ||
+    parsed.command.join(" ") === "scores rank"
+    || parsed.command[0] === "upstream-scheduling-v2"
+    || parsed.command[0] === "observability"
+    || parsed.command[0] === "reads"
+    || parsed.command[0] === "errors"
+    || parsed.command.join(" ") === "users impact"
+    || parsed.command.join(" ") === "users balance-liability"
+    || parsed.command.join(" ") === "profit daily-facts"
+    || parsed.command.join(" ") === "profit daily"
+    || parsed.command.join(" ") === "accounts economics"
+    || parsed.command.join(" ") === "accounts import-economics"
+    || parsed.command.join(" ") === "accounts oauth-economics"
+    || parsed.command.join(" ") === "accounts inspect"
+    || parsed.command.join(" ") === "upstreams recharge-candidates"
+    || parsed.command.join(" ") === "upstreams recharge-status"
+    || (parsed.command[0] === "accounts" && parsed.command[1] === "lifecycle")
+    || parsed.command.join(" ") === "payments alipay-revenue"
+  );
+  let targetId: string;
+  if (parsed.overApiUrl) {
+    const selected = new URL(parsed.overApiUrl);
+    const matches = Object.entries(config.runtime.cliTargets).filter(([, candidate]) =>
+      candidate.mode === "http" && new URL(candidate.baseUrl).href.replace(/\/$/u, "") === selected.href.replace(/\/$/u, ""));
+    if (matches.length !== 1) throw new Error("--over-api URL 必须唯一匹配 owning YAML 的 HTTP target");
+    targetId = matches[0]![0];
+  } else {
+    if (nativeReadCommand) throw new Error("业务查询必须提供 --over-api <绝对 http(s) URL>");
+    targetId = config.runtime.defaultCliTarget;
+  }
+  const target = config.runtime.cliTargets[targetId];
+  if (!target) throw new Error(`runtime.cliTargets.${targetId} does not exist`);
+  if (target.mode === "http" && !parsed.overApiUrl) throw new Error("HTTP 操作必须提供 --over-api <绝对 http(s) URL>");
+  const result = target.mode === "embedded"
+    ? await (await import("./embedded")).embedded(parsed, config, target)
+    : await remote(parsed, config, target);
+  const routedResult = target.mode === "http" ? bindRuntimeCommands(result, target.baseUrl) : result;
+  const output: Record<string, unknown> = { target: targetId, canonicalUrl: target.mode === "http" ? target.baseUrl : null, transport: target.mode === "embedded" ? "local-dispatcher" : "http", ...routedResult as Record<string, unknown> };
+  if (output.ok === false) process.exitCode = 1;
+  if (!parsed.json && summaryCommand === "pelican audit") {
+    const {printAudit} = await import("./pelican-audit");
+    printAudit(result as Parameters<typeof printAudit>[0],String(output.canonicalUrl));
+  }
+  else if (!parsed.json && summaryCommand === "web review") {
+    const { printReview } = await import("./web-review");
+    printReview(result as Parameters<typeof printReview>[0]);
+  }
+  else if (!parsed.json && summaryCommand === "observability web-performance" && !parsed.profile) printWebPerformance(result as ReturnType<typeof webPerformanceSummary>);
+  else if (parsed.json && ["observability patrol","observability followup"].includes(summaryCommand)) console.log(parsed.brief?formatPatrolBrief(output):JSON.stringify(output));
+  else if (parsed.command.join(" ") === "scores rank") emitScoreRanking(output, parsed.json, parsed.summary);
+  else if (parsed.command.join(' ') === 'accounts idle-probe verify' && !parsed.json) printProbeVerification(output);
+  else if (["upstream-scheduling-v2 verify","upstream-scheduling-v2 review"].includes(summaryCommand) && !parsed.json) {
+    console.log(output.canonicalUrl, "since", output.since, "required", output.required);
+    for (const item of output.results as Row[]) {
+      const rounds = (item.rounds as Row[] | undefined)?.map(r =>
+        [r.created_at, r.status, r.verified_count ?? "?", "/", r.changed_count ?? "?", r.failure_reason, r.score_error].join(" ")).join(" | ");
+      console.log(item.scope, item.ok ? "PASS" : "FAIL", (item.probeHealth as Row | undefined)?.state ?? "unknown",
+        rounds ?? "", (item.errors as string[] | undefined)?.join(",") ?? "", item.error ?? "", item.failedSections ?? "", item.sectionErrors ?? "");
+    }
+    if (output.error) console.error(output.error);
+    if (output.hotProbes) console.log("Codex 自动探活",JSON.stringify(output.hotProbes));
+    if (output.promotion) {
+      const { accounts, ...summary } = output.promotion as Row;
+      console.log("Codex", JSON.stringify(summary));
+      if (parsed.accounts && Array.isArray(accounts)) for (const row of accounts) console.log(JSON.stringify(row));
+    }
+  }
+  else if (parsed.command.join(" ") === "priority history") emitPriorityHistory(output, parsed.json, parsed.scope);
+  else if (output.ok !== false && (summaryCommand === "scores pool-quality" || (summaryCommand === "scores pool-quality-refresh" && parsed.wait))) emitPoolQuality(output, parsed.json);
+  else if (parsed.command.join(" ") === "errors aggregate") emitErrorAggregate(output, parsed.json);
+  else if (parsed.command.join(" ") === "errors diagnose") emitErrorDiagnosis(output, parsed.json);
+  else if (parsed.command.join(" ") === "errors cooldowns") emitCooldownDiagnosis(output, parsed.json);
+  else if (parsed.command.join(" ") === "errors inspect") emitErrorInspection(output, parsed.json);
+  else if (parsed.command.join(" ") === "users impact") emitUserImpact(output, parsed.json);
+  else if (parsed.command.join(" ") === "accounts economics") emitAccountEconomics(output, parsed.json);
+  else if (parsed.command.join(" ") === "accounts import-economics") emitAccountImportEconomics(output, parsed.json);
+  else if (parsed.command.join(" ") === "accounts oauth-economics") emitOAuthEconomics(output, parsed.json);
+  else if (parsed.command.join(" ") === "profit daily") emitDailyProfit(output, parsed.json);
+  else if (parsed.command.join(" ") === "upstreams recharge-candidates") emitRechargeCandidates(output, parsed.json);
+  else if (parsed.command.join(" ") === "upstreams usage-cache" && parsed.summary) emit(summarizeUsageCache(output), parsed.json);
+  else if (parsed.command.join(" ") === "upstreams usage-cache" && !parsed.json) emitUsageCache(output);
+  else if (parsed.command[0] === "accounts" && parsed.command[1] === "lifecycle" && !parsed.json) emit(bindRuntimeCommands(summarizeLifecycleResponse(output), target.mode === "http" ? target.baseUrl : "") as Record<string, unknown>, false);
+  else if (parsed.command.join(" ") === "reads query" && !parsed.json) emitReadQuery(output);
+  else if (parsed.command.join(" ") === "gateway service-policy" && !parsed.json) {
+    const groups = Array.isArray(output.groups) ? output.groups as Array<Record<string, unknown>> : [];
+    emit({ ...output, groups: undefined, platforms: [...new Set(groups.map((row) => String(row.platform)))].map((platform) => ({
+      platform, groups: groups.filter((row) => row.platform === platform).length,
+      changed: groups.filter((row) => row.platform === platform && row.changed).length,
+    })) }, false);
+  }
+  else if (["workflow status", "upstreams status"].includes(summaryCommand) && (parsed.summary || !parsed.json)) {
+    const { summarizeWorkflowStatus } = await import("./workflow-status-summary");
+    emit(summarizeWorkflowStatus(output), parsed.json);
+  } else emit(output, parsed.json);
 }
 
 const readQueryRowLimit = 50;

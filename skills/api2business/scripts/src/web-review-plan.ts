@@ -78,22 +78,3 @@ export function reviewPlan(input: ReviewSelection, catalog: WebCatalog, config: 
   if (!plan.length) throw new Error("没有可采集的 webProbe 页面");
   return plan;
 }
-
-export function webReviewHelp() {
-  return {
-    ok: true, command: "web review",
-    usage: "bun skills/api2business/scripts/api2business-cli.ts web review --over-api <absolute-http(s)-URL> [--profile NAME[,NAME...]] [--screen mobile|desktop] [--rounds N] [--output DIR] [--json]",
-    options: {
-      "--profile": "默认按 YAML 路径和片段去重后覆盖全站。可指定多个页面。",
-      "--screen": "默认分别从桌面和手机尺寸导航，桌面兼采附加布局。指定一种尺寸只测该尺寸。",
-      "--scope": "逗号分隔的已启用作用域，省略页面时只测上游调度。",
-      "--days": "直接打开用户用量的 7 或 30 天曲线，等待对应时间窗。省略页面时只测用户用量。",
-      "--rounds": "每个组合独立导航的次数，默认 1，范围 1 到 30。单页连拍用 web screenshot。",
-      "--output": "新建本次采集的绝对目录，省略时自动分配。进度及报告见目录内 review.json。",
-      "--resume": "搭配 --output 原目录，核验中断后完成的报告和截图，只补缺失、失败或损坏项。",
-      "--json": "返回逐项记录、汇总、异常和时窗遥测。默认显示简表。",
-    },
-    behavior: "只读正式入口。依次采集，临时登录仅在内存中复用。每次落盘，最后读取同窗网页遥测。不会提交业务操作或发邮件。",
-    verification: "先核对未完成、失败、异常和缺失指标，再按路径核图。捕获成功与业务可用分开判断，窗口遥测不等于本批访问。",
-  };
-}
