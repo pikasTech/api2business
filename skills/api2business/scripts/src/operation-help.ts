@@ -1,5 +1,4 @@
-import { webReviewHelp } from "./web-review-plan";
-import { webScreenshotHelp } from "./web-screenshot";
+import { webReviewHelp, webScreenshotHelp } from "./web-help";
 
 const entry = "bun skills/api2business/scripts/api2business-cli.ts";
 

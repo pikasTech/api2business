@@ -8,32 +8,6 @@ import { captureTarget, readWebCatalog, screenshotFile, screenshotLabel, type We
 import { pageDiagnostics, readCapture, record, type Row, type WebMeasurement } from "./web-capture-evidence";
 export { viewportList, rankingScreenshotDays } from "./web-capture-profile";
 
-export function webScreenshotHelp(): Record<string, unknown> {
-  return {
-    ok: true, command: "web screenshot",
-    usage: "bun skills/api2business/scripts/api2business-cli.ts --over-api <absolute-http(s)-URL> web screenshot [options]",
-    options: {
-      "--days": "ranking 专用，7 或 30。直达对应趋势，等待该窗口渲染并自动采集完整页面，按天数分开保留。",
-      "--screen": "mobile 或 desktop，在目标尺寸直接导航并测量首屏。省略时采集全部尺寸。",
-      "--profile": "使用 YAML 配置的桌面、紧凑桌面与手机视口。省略时使用 defaultSmokeProfile",
-      "--id": "巡检页读取冻结报告 ID；用于复验同一窗口",
-      "--account": "巡检页筛选包含此账号的钱包",
-      "--scope": "owning YAML 中已启用的作用域（含自定义 scope）",
-      "--session-ttl-seconds": "独立验收会话的正整数期限，必须短于部署配置；省略时使用正式登录会话",
-      "--burst-count": "同页截图 1..30 帧；多帧使用 --screen 指定尺寸，默认桌面",
-      "--burst-interval": "帧间隔 200ms..10s；默认 1s",
-      "--manifest": "完整原始事件的绝对文件路径；父目录不存在时自动创建",
-      "--selector": "settle 之后按 CSS 裁切元素；折下表格用它取景，不判定业务通过",
-      "--click-selector": "等待前点击展示控件，可重复传入，按顺序逐个等待并点击。",
-      "--full-page": "采集完整页面高度；不展开页面内部的独立滚动容器",
-      "--json": "结构化回执；Cookie 和 Secret 不输出",
-    },
-    behavior: "从目标尺寸直接导航。登录页使用未登录浏览器，业务页使用独立临时会话。每次采集使用独立目录。",
-    verification: "先看 process、diagnostics 和 measurement，再核对 retainedScreenshots。批量采集用 web review。",
-    evidence: "默认回执保留有界失败请求；retainedScreenshots 按 profile 和 scope 保留 PNG。截图与原始事件不自动判定业务成功",
-  };
-}
-
 export function ensureManifestParent(manifest: string): void {
   if (!isAbsolute(manifest)) throw new Error("--manifest must be an absolute file path");
   mkdirSync(dirname(manifest), { recursive: true });

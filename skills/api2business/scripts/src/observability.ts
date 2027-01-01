@@ -4,21 +4,6 @@ import type { AdminHttpClient } from '../../../../src/admin-http-client';
 import { parseObservabilityConfig } from '../../../../src/observability-config';
 
 type Row=Record<string,any>;
-export const observabilityHelp={ok:true,commands:[
-  'observability configure --file settings.json [--confirm] (合并所给字段，默认预览；--confirm 写入后重启 API)',
-  'observability followup --id UUID --scope NAME[,NAME...] [--resume] [--workflow-id ID] [--only SOURCE[,SOURCE...]] [--summary] --over-api <absolute-http(s)-URL> --json [--brief] (复用报告 ID 补查)',
-  'observability patrol --scope NAME[,NAME...] --start ISO --end ISO --over-api <absolute-http(s)-URL> --json [--brief] (固定窗口报告、渠道告警、Codex 下的 UltraFast 分组、快照和七日探活成本)',
-  'observability report [--start ISO --end ISO] --over-api <absolute-http(s)-URL> [--include-records] (default: last 2 hours)',
-  'observability web-performance --help (按来源、版本查看首屏与实绘时间，支持 --summary)',
-  'observability consumption-stalls [--start ISO --end ISO] --over-api <absolute-http(s)-URL> (只读两窗消耗停滞与独立告警读模型)',
-  'observability upstream-margin --over-api <absolute-http(s)-URL> (只读上游自动核算、停调和恢复评估)',
-  'observability margin [--days 7|30] --over-api <absolute-http(s)-URL> [--include-records] (刷新销售用量毛利与自用成本)',
-  'observability costs [--start ISO --end ISO] --over-api <absolute-http(s)-URL> [--include-records] (默认过去七天逐日实际成本、共享钱包余额及缺失记录)',
-  'observability probe-costs [--days 1..90] [--end ISO] --over-api <absolute-http(s)-URL> [--json] (默认七天；按配置时区统计探活额度、成本覆盖和分布)',
-  'observability verify --over-api <absolute-http(s)-URL> (read-only SQL fixtures, no business records)',
-  'observability get --id UUID --over-api <absolute-http(s)-URL> [--include-records] (frozen report)',
-  'observability check [--rounds 3] --over-api <absolute-http(s)-URL> (read-only quota/recharge/broker sampling)',
-], output:'Default report bounds wallet/cost details to 10 rows, with total and omitted counts. Full report remains available by id. For service-quality attribution, inspect businessLimitBreakdown for identifiable downstream balance limits and ttftBreakdown for model/account TTFT before judging the global SLO.'};
 export function configureObservability(configPath:string,file:string,confirm:boolean) {
   const input=JSON.parse(readFileSync(file,'utf8'));
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('settings must be a non-null object');
