@@ -7,7 +7,7 @@ RUN --mount=type=bind,source=go-worker,target=/src/go-worker \
     --mount=type=cache,id=api2business-go-build,target=/root/.cache/go-build \
     CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o /out/api2business-temporal-worker ./cmd/api2business-temporal-worker
 
-FROM oven/bun:1.3.13-slim AS runtime
+FROM oven/bun:1.5.0-slim AS runtime
 
 WORKDIR /app
 
