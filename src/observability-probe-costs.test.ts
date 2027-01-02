@@ -25,7 +25,6 @@ const report=(facts:Record<string,unknown>,cache:Record<string,unknown>[]=[])=>p
 
 test('wallet valuation prices accounts whose provider multiplier is unknown',()=>{
   expect(probeCostSql).toContain('wallet_rate_cny');
-  expect(probeCostSql).toContain('COALESCE(rate.rate_cny,u.rate_multiplier*rate.wallet_rate_cny)');
   expect(dailyCostSql).toContain('COALESCE(rate.rate_cny,u.rate_multiplier*rate.wallet_rate_cny)');
   const data=report({probeCosts:[cost('2026-11-14',1,2,'gpt-probe',{historical_records:1,
     historical_cost_cny:2,wallet_rate_records:1})]});
@@ -35,7 +34,7 @@ test('wallet valuation prices accounts whose provider multiplier is unknown',()=
 test('probe costs resolve rates through bounded intervals instead of per-row rescans',()=>{
   expect(probeCostSql).toContain("rate_intervals AS MATERIALIZED");
   expect(probeCostSql).toContain("LEAD(at) OVER (PARTITION BY account_id ORDER BY at,rate_cny)");
-  expect(probeCostSql).toContain("AND (rate.next_at IS NULL OR u.created_at<rate.next_at)");
+  expect(probeCostSql).toContain("AND (k.next_at IS NULL OR u.created_at<k.next_at)");
   expect(probeCostSql).not.toContain("LEFT JOIN LATERAL");
 });
 

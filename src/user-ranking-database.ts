@@ -2,7 +2,7 @@ import { galleryKeyName, probeUserSql } from "./probe-identity";
 import { fundingSql, fundingParameter, type WechatPricing } from "./wechat-revenue";
 import type { Sub2ApiReadClient, Sub2ApiReadPriority } from "./sub2api-read-executor";
 
-import { priceColumns, requestPriceDeltaSql } from "./wallet-review";
+import { requestCostsSql, priceColumns, requestPriceDeltaSql } from "./wallet-review";
 import { rateEventsSql } from "./observability-sql";
 
 type Row = Record<string, unknown>;
@@ -42,12 +42,7 @@ function pricedRows(start: string, end: string, review:boolean, details:boolean,
           THEN 'fallback' ELSE COALESCE(k.cost_source,'fallback') END` : "COALESCE(k.cost_source,'fallback')"}
       END AS cost_source,`}
     k.rate_cny IS NULL AND k.wallet_rate_cny>0 AS wallet_only,
-    ${review ? `CASE WHEN u.actual_cost>=0 AND u.rate_multiplier>0 THEN (${requestPriceDeltaSql})*k.rate_cny END` : "0::float8"} AS review_delta,
-    CASE WHEN k.rate_cny=0 THEN 0
-      WHEN u.actual_cost>=0 AND u.rate_multiplier>0
-      AND COALESCE(k.rate_cny,u.rate_multiplier*k.wallet_rate_cny)>0
-      THEN u.actual_cost / NULLIF(u.rate_multiplier,0)*COALESCE(k.rate_cny,u.rate_multiplier*k.wallet_rate_cny)
-    END AS cost_cny
+    ${requestCostsSql(review)}
   FROM usage_logs u
   ${!needsFunding(scope) ? "" : `LEFT JOIN funding_rates f ON f.user_id=u.user_id AND f.delta<>0 AND u.created_at>=f.used_at
     AND (f.next_at IS NULL OR u.created_at<f.next_at)`}

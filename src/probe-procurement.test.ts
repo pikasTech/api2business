@@ -1,3 +1,5 @@
+import { salesRates } from "./sales-rates";
+import { probeCostSql,probeRequestCostSql } from "./observability-probe-costs";
 import { expect, test } from "bun:test";
 import { SQL } from "bun";
 import { loadConfig } from "./config";
@@ -27,12 +29,13 @@ test.skipIf(!process.env.TEST_OPERATIONS_POOL)("managed probes reduce report mar
     const db = new SQL(url,{prepare,max:1});
     try {
       await db.unsafe(`
+        CREATE TEMP TABLE accounts(id bigint,name text,platform text,type text,credentials jsonb,deleted_at timestamptz);
         CREATE TEMP TABLE api_keys(id bigint, name text);
         CREATE TEMP TABLE groups(id bigint, name text);
         CREATE TEMP TABLE users(id bigint PRIMARY KEY,username text,email text,role text,status text,balance numeric,deleted_at timestamptz);
         CREATE TEMP TABLE redeem_codes(used_by bigint,status text,type text,used_at timestamptz,code text,value numeric,id serial,notes text);
         CREATE TEMP TABLE payment_orders(user_id bigint,status text,provider_key text,payment_type text,recharge_code text,pay_amount numeric,paid_at timestamptz,completed_at timestamptz,created_at timestamptz);
-        CREATE TEMP TABLE usage_logs(account_id bigint,created_at timestamptz,model text,actual_cost numeric,
+        CREATE TEMP TABLE usage_logs(account_id bigint,created_at timestamptz,requested_model text,model text,actual_cost numeric,
           rate_multiplier numeric,input_tokens int,output_tokens int,cache_read_tokens int,cache_creation_tokens int,
           total_cost numeric, output_cost numeric,user_id bigint, request_id text,id serial,api_key_id bigint,group_id bigint);
         INSERT INTO users VALUES
@@ -48,6 +51,14 @@ test.skipIf(!process.env.TEST_OPERATIONS_POOL)("managed probes reduce report mar
         SELECT account,'2026-02-01T00:00:00Z'::timestamptz + h * interval '1 hour','foo',4,4,1000000,0,0,0,1,0,uid,keyid,gid
         FROM (VALUES (7,1,2,10,20),(7,2,2,11,21),(8,1,3,null,20),(9,2,2,null,21),
           (7,1,2,99,20),(7,1,1,10,21),(8,1,1,null,21),(8,1,4,null,21)) x(account,h,uid,keyid,gid)`);
+      const args=[at,"2026-02-02T00:00:00Z",JSON.stringify(salesRates(await rates.observedCostRates(),config,at)),"UTC","[99]"];
+      const daily=(await db.unsafe(probeCostSql,args))[0].facts.probeCosts;
+      const fixed=await db.unsafe(probeRequestCostSql,args);
+      for (const rows of [daily,fixed]) {
+        expect(rows.reduce((n:number,r:any)=>n+r.historical_cost_cny,0)).toBe(7.5);
+        expect(rows.reduce((n:number,r:any)=>n+r.wallet_rate_records,0)).toBe(1);
+      }
+      expect(fixed.filter((r:any)=>r.is_iq)).toMatchObject([{historical_cost_cny:4}]);
       const reads = {query:async (q:Sub2ApiReadRequest) => ({rows:await db.unsafe(q.sql,q.parameters)})};
       const service = new LotteryService(config,{} as never,{} as never,reads as never,rates as never);
       for (const windowDays of [1,2]) for (const details of [true,false]) {

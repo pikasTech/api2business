@@ -109,6 +109,10 @@ bun skills/api2business/scripts/api2business-cli.ts observability margin --days 
 - [ ] 按[用量毛利](../../../docs/specs/user-usage.md#用量毛利)看缺价和估算。
   `detectedProfitCny` 仅含实测倍率的销售。`sameDayCostCny` 已计入缺价估算。
   核对通过不代表所有单价都已实证。
+- [ ] 对比巡检和毛利时，以同一天的 `knownCostCny` 对 `probeKnownCostCny`。
+  汇总看 `window`。计入毛利的 `probeCostCny` 已含 `probeEstimatedCostCny`，
+  核查调差 `probePriceAdjustmentCny` 也已入账，不另加。
+  笔数相同仍有差额时，先查合约价、钱包估值笔数和核查规则。
 - [ ] 仅在修改计价、缓存或分段逻辑时，用同一批请求对比短窗、长窗和增量。
   用真实数据库驱动覆盖预编译开关、冷暖缓存、失败区间、零成本和降价边界。
   保留负毛利，核对失败退出码、可用结果和下一步定位信息。

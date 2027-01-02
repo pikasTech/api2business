@@ -42,6 +42,8 @@ export async function readMargin(client: Pick<AdminHttpClient,"ranking">, days: 
     records:e.records, missingRecords:e.missingRecords, estimatedCostCny:e.estimatedCostCny,
     walletRateRecords:e.walletRateRecords ?? null, walletRateCostCny:e.walletRateCostCny ?? null,
     probeCostCny:e.probeCostCny, probeRecords:e.probeRecords, probeMissingRecords:e.probeMissingRecords,
+    probeKnownCostCny:e.probeKnownCostCny, probeEstimatedCostCny:e.probeEstimatedCostCny,
+    probePriceAdjustmentCny:e.probePriceAdjustmentCny, probeWalletRateRecords:e.probeWalletRateRecords,
     iqTestCostCny:e.iqTestCostCny, iqTestRecords:e.iqTestRecords, iqTestMissingRecords:e.iqTestMissingRecords,
     todaySelfCostCny:rank.trend.points.at(-1)?.selfCostCny,
     todaySelfMissingRecords:rank.trend.points.at(-1)?.selfMissingRecords,
