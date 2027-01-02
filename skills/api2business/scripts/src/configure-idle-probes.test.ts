@@ -70,6 +70,16 @@ test("hot slots require full eligibility and leave room for rotation", () => {
     expect(apply(intervals).changed).toBeTrue();
     expect(loadConfig(path).operations.upstreamSchedulingV2!.scopes.codex).toMatchObject({...hot,...intervals});
     expect(apply(intervals).changed).toBeFalse();
+    const idle={fingerprintIdleWindowSeconds:86400,fingerprintIdleIntervalSeconds:3600};
+    for (const patch of [{fingerprintIdleIntervalSeconds:3600},{...idle,fingerprintIdleWindowSeconds:0},
+        {...idle,fingerprintIdleIntervalSeconds:-1},{...idle,fingerprintIdleIntervalSeconds:1.5}])
+      expect(()=>apply(patch)).toThrow();
+    writeFileSync(file,JSON.stringify({codex:idle}));
+    expect(configureIdleProbes(path,file,false)).toMatchObject({applied:false,changed:true});
+    expect(apply(idle).changed).toBeTrue();
+    expect(loadConfig(path).operations.upstreamSchedulingV2!.scopes.codex).toMatchObject({...hot,...intervals,...idle});
+    expect(apply(idle).changed).toBeFalse();
+    expect(apply({fingerprintIdleIntervalSeconds:0}).changed).toBeTrue();
     expect(apply({hotAccountProbeSlots:0}).changed).toBeTrue();
   });
 });

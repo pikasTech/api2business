@@ -613,7 +613,7 @@ export class OperationsService {
               ? [{
                   accountId,
                   accountName: typeof item?.accountName === "string" ? item.accountName.slice(0, 300) : null,
-                  ...(item.selection ? {selection:item.selection, hotAccountRequestCount:item.hotAccountRequestCount} : {}),
+                  ...(item.selection ? {selection:item.selection, hotAccountRequestCount:item.hotAccountRequestCount, businessIdle:item.businessIdle} : {}),
                   groupId, model, startedAt, completedAt, clientRequestId, requestId,
                   qualityOk, ordinaryLogRecorded, answerClassification,
                   answerRaw: typeof answerRaw === "string" ? answerRaw.slice(0, 512) : null,

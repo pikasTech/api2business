@@ -83,8 +83,20 @@ test.skipIf(!process.env.TEST_OPERATIONS_POOL)("business heat includes other gro
       INSERT INTO usage_logs(account_id,group_id,user_id,request_id,created_at) VALUES
         (2,132,7,'a',now()),(2,132,7,'a',now()),(2,2,7,'b',now()),(2,42,7,'c',now()),(2,2,9,'d',now()),(2,2,7,'e',now()-interval '1 hour');
     `).simple();
-    const query = (window:number)=>sql.unsafe(idleProbeCandidatesSql,["openai","2",60,1,null,false,false,"[]",true,"{}",window,"13"]);
+    const query = (window:number,idle=0)=>sql.unsafe(idleProbeCandidatesSql,["openai","2",60,1,null,false,false,"[]",true,"{}",window,"13",idle]);
     expect(await query(0)).toHaveLength(1);
+    expect((await query(900))[0].business_idle).toBeNull();
+    await sql.unsafe(`
+      INSERT INTO usage_logs(account_id,group_id,user_id,request_id,created_at) VALUES
+        (1,2,9,'monitor',now()),(1,42,7,'isolated',now()),(1,2,7,'old',now()-interval '25 hours');
+      INSERT INTO usage_logs(account_id,group_id,api_key_id,request_id,created_at) VALUES
+        (1,2,11,'key',now()),(1,2,12,'owner',now()),(1,2,13,'relay',now());
+    `).simple();
+    const [idle,active] = await query(900,86400);
+    expect(idle).toMatchObject({account_id:1,business_idle:true,hot_account_request_count:0});
+    expect(active).toMatchObject({account_id:2,business_idle:false,hot_account_request_count:2});
+    await sql.unsafe("INSERT INTO usage_logs(account_id,group_id,user_id,request_id,created_at) VALUES (1,132,7,'business',now()-interval '23 hours')");
+    expect((await query(900,86400))[0]).toMatchObject({business_idle:false,hot_account_request_count:0});
     expect((await query(900)).map((r:{account_id:number;hot_account_request_count:number}) => [r.account_id,r.hot_account_request_count])).toEqual([[1,0],[2,2]]);
   } finally {await sql.close();}
 });
