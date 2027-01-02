@@ -48,10 +48,12 @@ function renderMargin($, e, error) {
   for (const id of ['#profit-value', '#profit-rate']) $(id).setAttribute('class', profitTone(e?.profitCny))
   const matched = e?.walletRateRecords || e?.contractRecords || e?.fallbackRecords ? '供应商成本匹配（含估值）' : '供应商成本已匹配'
   $('#profit-coverage').textContent = e ? `${matched} ${number(e.records - e.missingRecords)} / ${number(e.records)} 笔 · ${e.records ? coveragePercent(coverage * 100, e.missingRecords) : '暂无用量'}` : '等待成本数据'
-  const note = [error, e?.balanceUnitCny ? `按用户充值金额和含赠到账额度折算，未核实部分按每美元 ¥${e.balanceUnitCny} 估算。未扣支付手续费和运维费用。` : '折算价不可用。']
+  $('#profit-warning').textContent = error || (!e ? '等待成本数据' : !e.balanceUnitCny ? '折算价不可用' :
+    e.costCny == null ? '供应商成本不完整' : e.probeCostCny == null ? '探活成本不完整' : '')
+  const note = [e?.balanceUnitCny ? `按用户充值金额和含赠到账额度折算，未核实部分按每美元 ¥${e.balanceUnitCny} 估算。未扣支付手续费和运维费用。` : '']
   if (Number.isFinite(e?.salesAdjustmentCny)) note.unshift(`相对基准价，收入调整 ${marginMoney(e.salesAdjustmentCny)}。`)
   note.unshift('毛利 = 折算收入 − 供应商成本 − 探活成本。个人自用单列。', resetEvidence(e), costEvidence(e))
-  $('#profit-note').textContent = note.filter(Boolean).join(' ')
+  $('#profit-note').textContent = note.filter(Boolean).join('\n')
 }
 
 export function renderRankingSummary($, ranking, preparing = false, includeTrend = true) {
@@ -76,8 +78,9 @@ export function renderRankingSummary($, ranking, preparing = false, includeTrend
     const estimate = window.resetFallbackRecords || window.probeMissingRecords || window.probeWalletRateRecords || window.selfMissingRecords || window.missingRecords || window.walletRateRecords || window.contractRecords || window.fallbackRecords
     const basis = estimate && window.costCny != null ? '（含估算）' : ''
     $('#ranking-window-totals').textContent = `${trend.days} 天合计${basis} · 折算收入 ${marginMoney(window.revenueCny)} · 供应商成本 ${marginMoney(window.costCny)} · 探活成本 ${marginMoney(window.probeCostCny)} · 毛利 ${marginMoney(window.profitCny)} · 毛利率 ${marginPercent(window.margin)} · 个人自用 ${marginMoney(window.selfCostCny)}`
-    $('#ranking-window-evidence').textContent = [resetEvidence(window), Number.isFinite(window.salesAdjustmentCny) ? `较基准价净调整 ${marginMoney(window.salesAdjustmentCny)}` : null, probeEvidence(window), costEvidence(window)].filter(Boolean).join(' · ')
-    $('#ranking-trend-state').textContent = `最近 ${trend.days} 天 · ${trend.startDate} 至 ${trend.endDate} · ${trend.timezone} · 今日尚未结束 · 毛利已扣供应商成本和探活成本，个人自用单列 · 列表${ranking.excludeInternal ? '已排除内部测试账号' : '包含内部测试账号'}`
+    $('#ranking-window-evidence').textContent = [resetEvidence(window), Number.isFinite(window.salesAdjustmentCny) ? `较基准价净调整 ${marginMoney(window.salesAdjustmentCny)}` : null, probeEvidence(window), costEvidence(window),
+      `毛利已扣供应商成本和探活成本，个人自用单列。列表${ranking.excludeInternal ? '已排除内部测试账号' : '包含内部测试账号'}。`].filter(Boolean).join('\n')
+    $('#ranking-trend-state').textContent = `最近 ${trend.days} 天 · ${trend.startDate} 至 ${trend.endDate} · ${trend.timezone} · 今日尚未结束`
   }
   markSummary()
 }

@@ -87,7 +87,8 @@ test("ranking shows the daily trend window and internal-account filter state", a
     ] },
   } });
   expect(view.node('#ranking-trend-state').textContent).toContain('最近 7 天');
-  expect(view.node('#ranking-trend-state').textContent).toContain('已排除内部测试账号');
+  expect(view.node('#ranking-trend-state').textContent).not.toContain('已排除内部测试账号');
+  expect(view.node('#ranking-window-evidence').textContent).toContain('已排除内部测试账号');
   expect(view.node('#trend-profit').textContent).toBe('-0.5');
   expect(view.node('#trend-self').textContent).toBe('3.75');
   expect(view.node('#trend-probe').textContent).toBe('2');
@@ -103,7 +104,11 @@ test("ranking shows the daily trend window and internal-account filter state", a
   chart.onpointermove({clientX:348,buttons:0});
   view.redraw();
   expect(view.node('#trend-date').textContent).toBe('11-24');
+  expect(view.node('#trend-detail-date').textContent).toBe('11-24');
+  expect(view.node('#trend-detail').textContent).toContain('扣费 $2');
   chart.onkeydown({key:'ArrowRight',preventDefault() {}});
+  expect(view.node('#trend-detail-date').textContent).toBe('11-25');
+  expect(view.node('#trend-detail').textContent).toContain('扣费 $5');
   expect(view.node('#trend-profit').textContent).toBe('-0.5');
   expect(view.node('#ranking-trend-chart').innerHTML).toContain('<polyline class="chart-profit"');
 });
@@ -120,6 +125,7 @@ test("ranking distinguishes losses from unknown margins and refreshes all amount
   Object.assign(economics,{complete:false,missingRecords:1,costCny:null,profitCny:null,margin:null});
   view.renderRanking(data);
   expect(view.node("#profit-note").textContent).toContain("缺少 1 笔");
+  expect(view.node("#profit-warning").textContent).toBe("供应商成本不完整");
   expect(view.node("#ranking-body").innerHTML).toContain("缺 1 笔");
   expect(view.node("#profit-rate").textContent).toBe("—");
   Object.assign(economics,{records:100,costCny:0.5,profitCny:0.5,margin:0.5});
