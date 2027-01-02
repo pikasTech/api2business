@@ -1,5 +1,6 @@
+import { readLedgerLines } from "./ledger-lines";
 import { createHash } from "node:crypto";
-import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { appendFileSync, chmodSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 
 export interface UpstreamRechargeCostEntry {
@@ -48,17 +49,7 @@ function parseEntry(value: unknown, line: number): UpstreamRechargeCostEntry {
 }
 
 export function readUpstreamRechargeCosts(path: string): UpstreamRechargeCostEntry[] {
-  if (!existsSync(path)) return [];
-  const content = readFileSync(path, "utf8");
-  if (!content.trim()) return [];
-  return content.trimEnd().split("\n").map((line, index) => {
-    try {
-      return parseEntry(JSON.parse(line), index + 1);
-    } catch (error) {
-      if (error instanceof SyntaxError) throw new Error(`上游充值账本第 ${index + 1} 行 JSON 无效`);
-      throw error;
-    }
-  });
+  return readLedgerLines(path,"上游充值账本",parseEntry);
 }
 
 function entryId(operationId: string): string {

@@ -1,3 +1,4 @@
+import { dailyEntries } from "./accounting-aggregate";
 import { dailyWalletCosts } from "./daily-wallet-costs";
 import { boundedErrorMessage } from "./operation-error";
 import type { AppConfig, UpstreamSchedulingV2Scope } from "./config";
@@ -865,20 +866,24 @@ export class OperationsService {
         return result;
       },
     };
+    const warnings:string[] = [];
     let ledger = null;
     try {
       ledger = readUpstreamRechargeCosts(this.config.operations.upstreamRechargeLedgerPath)
         .map(row => ({ at: row.occurredAt, wallet: configuredWalletKey(row.baseUrl, this.config.sub2api.newApiCredentials),
           amountCny: row.amountCny }));
-    } catch {
-      // The independent CNY ledger is optional evidence, never a USD credit.
+    } catch (error) {
+      warnings.push("人民币充值账本读取失败，"+boundedErrorMessage(error));
     }
     const usage = await readWalletUsage(records(rows), excluded, reads, this.config.operations.upstreamManagement.quotaMonitor?.walletReviews);
     const wallets = summarizeWallets(usage, ledger ?? [], details);
     const reconciled = performance.now();
     const ids = [...new Set(wallets.flatMap(w => w.accountIds))];
     const keys = ids.length ? await this.store.getUpstreamUsageCache(ids)
-      .then(rows => compareDailyUsage(records(rows), reads, end, usage.rules)).catch(() => null) : [];
+      .then(rows => compareDailyUsage(records(rows), reads, end, usage.rules)).catch(error => {
+        warnings.push("今日用量对照失败，"+boundedErrorMessage(error));
+        return null;
+      }) : [];
     const rateHistory = keys === null ? null : compareRateHistory(usage, keys);
     const daily = keys === null ? {today:null,repeatedToday:null,dailyTotals:null} : reviewDaily(wallets,keys,rateHistory ?? []);
     const finished = performance.now();
@@ -887,7 +892,7 @@ export class OperationsService {
       todayMs: Math.round(finished - reconciled), totalMs: Math.round(finished - started),
       queueMs: Math.round(queueMs), queryMs: Math.round(queryMs),
     };
-    return { ok: true, start, end, ledgerAvailable: ledger !== null, wallets, walletTotals:walletTotals(wallets), ...daily, rateHistory, timing, mutation: false };
+    return { ok: true, start, end, ledgerAvailable: ledger !== null, warnings, wallets, walletTotals:walletTotals(wallets), ...daily, rateHistory, timing, mutation: false };
   }
 
   async walletFlow(days: number, details: boolean) {
@@ -1153,38 +1158,34 @@ export class OperationsService {
 
   async dailyProfit(day: string) {
     const facts = await this.dailyProfitFacts(day);
-    const cash = await this.store.cashDaySummary(day) as Record<string, unknown>;
+    const cash = await this.store.cashDaySummary(day);
     const profit = readLedgerPeriods(this.config.operations.ledgerYamlPath);
-    const revenues = records(profit.periodRevenues);
-    const costs = records(profit.periodCosts);
+    const {entries:dayRevenues,undated:undatedIncome} = dailyEntries(profit.periodRevenues,"periodRevenues",day);
+    const {entries:dayCosts,undated:undatedCosts} = dailyEntries(profit.periodCosts,"periodCosts",day);
     const importAccountIds = new Set(readAccountImportCosts(this.config.operations.accountImportLedgerPath)
       .filter((entry) => entry.occurredOn === day)
       .map((entry) => entry.accountId));
-    const dayRevenues = revenues.filter((row) => row.occurredOn === day);
     const procurementRefundCny = dayRevenues
       .filter((row) => row.kind === "procurement-refund")
-      .reduce((sum, row) => sum + Number(row.amountCny ?? 0), 0);
+      .reduce((sum, row) => sum + row.amountCny, 0);
     const yamlIncomeCny = dayRevenues
       .filter((row) => row.kind !== "procurement-refund")
-      .reduce((sum, row) => sum + Number(row.amountCny ?? 0), 0);
-    const dayCosts = costs.filter((row) => row.occurredOn === day);
+      .reduce((sum, row) => sum + row.amountCny, 0);
     const yamlUpstreamEntries = dayCosts
       .filter((row) => row.kind === "recharge")
       .map((row) => ({
         accountId: Number(row.accountId),
         accountName: String(row.accountName ?? ""),
         baseUrl: String(row.baseUrl ?? row.accountName ?? ""),
-        amountCny: Number(row.amountCny ?? 0),
-      }))
-      .filter((entry) => Number.isSafeInteger(entry.accountId) && entry.accountId > 0
-        && Number.isFinite(entry.amountCny) && entry.amountCny > 0);
+        amountCny: row.amountCny,
+      }));
     const duplicateAcquisitionIds = dayCosts
       .filter((row) => row.kind === "acquisition" && importAccountIds.has(Number(row.accountId)))
       .map((row) => Number(row.accountId));
     const yamlCostCny = dayCosts
       .filter((row) => row.kind !== "recharge"
         && !(row.kind === "acquisition" && importAccountIds.has(Number(row.accountId))))
-      .reduce((sum, row) => sum + Number(row.amountCny ?? 0), 0);
+      .reduce((sum, row) => sum + row.amountCny, 0);
     const upstreamEntries = [
       ...readUpstreamRechargeCosts(this.config.operations.upstreamRechargeLedgerPath)
         .filter((entry) => entry.occurredOn === day),
@@ -1197,10 +1198,14 @@ export class OperationsService {
     }));
     const warnings:string[] = [];
     let observations:Record<string,unknown>[] = [];
+    let samplingError:string|undefined;
     try {
-      observations = records(await this.store.dailyWalletSamples(startUtc,endUtc));
-    } catch {
-      warnings.push("钱包采样读取失败，仅可核算已登记的采购，未登记金额未知");
+      const samples = await this.store.dailyWalletSamples(startUtc,endUtc);
+      const rows = records(samples);
+      if (!Array.isArray(samples) || rows.length!==samples.length) throw Error("采样结果格式错误");
+      observations = rows;
+    } catch (error) {
+      samplingError = `钱包采样读取失败（${startUtc} 至 ${endUtc}） ${boundedErrorMessage(error)}，仅列已登记采购`;
     }
     const procurement = dailyWalletCosts(observations,excluded,startUtc,endUtc,entries);
     if (!procurement.wallets.some(w=>w.lastAt)) warnings.push("当日无有效余额采样，未登记采购与实际消耗未知");
@@ -1209,15 +1214,13 @@ export class OperationsService {
     const balanceRate = readUpstreamValuationPolicy(this.config.operations.ledgerYamlPath).defaultCnyPerApiUsd;
     const rate = Number(profit.deferredCostRateCnyPerApiUsd);
     if (!Number.isFinite(rate) || rate <= 0) throw new Error("profit.deferredCostRateCnyPerApiUsd must be a positive number");
-    const period = day.slice(0, 7);
-    const undatedEntries = [...revenues, ...costs]
-      .filter((row) => row.period === period && typeof row.occurredOn !== "string").length;
+    const undatedEntries = undatedIncome + undatedCosts;
     if (undatedEntries > 0) warnings.push(`${undatedEntries} 条月度 YAML 账目没有 occurredOn，未纳入自然日核算`);
     if (duplicateAcquisitionIds.length > 0) warnings.push(`YAML 采购账号 #${duplicateAcquisitionIds.join(", #")} 已由导入账本计费，本次去重`);
     if (procurement.coverage.missingWallets.length) warnings.push("缺少余额采样的已登记钱包暂按登记金额计消耗");
     return buildDailyProfitReport(facts, {
-      manualIncomeCny: Number(cash.income_cny ?? 0),
-      manualExpenseCny: Number(cash.expense_cny ?? 0),
+      manualIncomeCny: cash.income_cny,
+      manualExpenseCny: cash.expense_cny,
       yamlIncomeCny,
       yamlCostCny,
       procurementRefundCny,
@@ -1227,7 +1230,7 @@ export class OperationsService {
       upstreamBalanceCnyPerApiUsd: balanceRate,
       upstreamCapitalCoverage: procurement.coverage,
       deferredCostRateCnyPerApiUsd: rate,
-      warnings,
+      samplingError, warnings,
     });
   }
 
@@ -1254,12 +1257,11 @@ export class OperationsService {
     const offset = (page - 1) * pageSize;
     const manualLimit = pageSize - Math.min(pageSize, Math.max(0, configured - offset));
     const manualOffset = Math.max(0, offset - configured);
-    const [alipay, summary, rows] = await Promise.all([
+    const [alipay, manualSummary, rows] = await Promise.all([
       this.alipay(period),
       this.store.cashSummary(period),
       manualLimit > 0 ? this.store.listCashPage(manualLimit, manualOffset) : [],
     ]);
-    const manualSummary = summary as Record<string, unknown>;
     const manualPage = records(rows);
     const staticRows = [
       { source: "alipay", period, direction: "income", kind: "alipay-completed", amountCny: alipay.revenueCny, description: `${alipay.completedOrders} 笔已完成订单（已排除管理员测试）`, readOnly: true },
@@ -1268,7 +1270,7 @@ export class OperationsService {
       ...upstreamRecharges,
     ];
     const staticPage = staticRows.slice(offset, offset + pageSize);
-    const manualTotal = Number(manualSummary.total_count ?? 0);
+    const manualTotal = manualSummary.total_count;
     const incomeCny = yaml.revenues.filter((row) => row.period === period).reduce((sum, row) => sum + money(row.amountCny), 0)
       + money(manualSummary.income_cny);
     const expenseCny = yaml.costs.filter((row) => row.period === period).reduce((sum, row) => sum + money(row.amountCny), 0)

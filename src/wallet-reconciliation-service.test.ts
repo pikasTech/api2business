@@ -87,13 +87,15 @@ test("ledger and daily comparison failures leave independent balance evidence an
         account_cost_inputs:[{accountId:7,costRateCnyPerApiUsd:1,source:"detected"}],
       }));
     },
-    async getUpstreamUsageCache() { throw new Error("auxiliary unavailable"); },
+    async getUpstreamUsageCache() { throw new Error("auxiliary unavailable token=private-value"); },
   } as unknown as OperationsStore;
   const reads = {query: async () => ({rows:[],queueDurationMs:2,queryDurationMs:7})} as unknown as Sub2ApiReadClient;
   try {
     const report = await new OperationsService(config,store,reads).walletReconciliation(1,false);
     expect(report).toMatchObject({ok:true,mutation:false,today:null,ledgerAvailable:false,
       timing:{queueMs:2,queryMs:7},wallets:[{difference:1,idleDebit:1}]});
+    expect(report.warnings).toEqual(["人民币充值账本读取失败，上游充值账本第 1 行 JSON 无效",
+      "今日用量对照失败，auxiliary unavailable token=[REDACTED]"]);
     expect(report.timing.totalMs).toBeGreaterThanOrEqual(0);
   } finally { cleanup(); }
 });

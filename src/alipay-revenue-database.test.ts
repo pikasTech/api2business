@@ -52,3 +52,12 @@ test("matches upstream payment semantics without projecting order identity", () 
   expect(alipayRevenueQuery).not.toContain("user_email");
   expect(alipayRevenueQuery).not.toContain("out_trade_no");
 });
+
+test("Alipay distinguishes an empty period from an absent or corrupt summary",async()=>{
+  const read=(rows:unknown[])=>collectAlipayRevenue({
+    monitor:{timezone:"UTC"},operations:{accountImportLedgerPath:"/tmp/api2business-test-missing-import-costs.jsonl"}
+  } as AppConfig,{query:async()=>({rows})} as unknown as Sub2ApiReadClient,{period:"2026-03"});
+  await expect(read([])).rejects.toThrow("支付宝 2026-03");
+  await expect(read([{completed_orders:1,revenue_cny:null}])).rejects.toThrow("revenue_cny");
+  expect(await read([{completed_orders:0,revenue_cny:"0"}])).toMatchObject({ok:true,completedOrders:0,revenueCny:0});
+});

@@ -18,6 +18,10 @@ test("help works without command implementations and execution still reports mis
     expect(invoke("--help")).toMatchObject({ status: 0, body: { ok: true, commands: expect.any(Array) } });
     expect(invoke("web", "review", "-h")).toMatchObject({ status: 0, body: { command: "web review" } });
     expect(invoke("observability", "--help")).toMatchObject({ status: 0, body: { ok: true } });
+    for (const action of ["daily","daily-facts"]) {
+      expect(invoke("profit", action, "--help")).toMatchObject({
+        status:0,body:{command:"profit "+action,usage:expect.stringContaining(" --over-api ")}});
+    }
     expect(invoke("missing", "-h")).toMatchObject({ status: 1, body: { error: "operation_help_not_found" } });
     expect(invoke("config", "validate")).toMatchObject({
       status: 1, body: { ok: false, error: expect.stringContaining("src/cli"), valuesPrinted: false },

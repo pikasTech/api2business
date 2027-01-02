@@ -160,10 +160,7 @@ bun run deploy:validate
 
 ## 开发检查
 
-```bash
-bun run check
-bun test
-```
+按[开发检查](docs/reference/deployment.md#开发检查)执行全量回归，包含浏览器类型和临时数据库用例。
 
 项目当前仍处于快速迭代阶段。生产部署前应根据实际 Sub2API 版本校对管理 API、数据库
 字段和 failover 规则，并使用最小权限的独立凭据。

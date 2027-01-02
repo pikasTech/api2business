@@ -1,5 +1,6 @@
+import { readLedgerLines } from "./ledger-lines";
 import { createHash } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { appendFileSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import type { OAuthPlanType } from "./config";
 
@@ -115,17 +116,7 @@ function parseEntry(value: unknown, line: number): AccountImportLedgerEntry {
 }
 
 export function readAccountImportCosts(path: string): AccountImportCostEntry[] {
-  if (!existsSync(path)) return [];
-  const content = readFileSync(path, "utf8");
-  if (!content.trim()) return [];
-  const ledger = content.trimEnd().split("\n").map((line, index) => {
-    try {
-      return parseEntry(JSON.parse(line), index + 1);
-    } catch (error) {
-      if (error instanceof SyntaxError) throw new Error(`账号导入成本账本第 ${index + 1} 行 JSON 无效`);
-      throw error;
-    }
-  });
+  const ledger = readLedgerLines(path,"账号导入成本账本",parseEntry);
   const costs = ledger.filter((entry): entry is AccountImportCostEntry => entry.source === "account-import")
     .map((entry) => ({ ...entry }));
   const byAccount = new Map(costs.map((entry) => [entry.accountId, entry]));

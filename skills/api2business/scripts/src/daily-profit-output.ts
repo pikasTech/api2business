@@ -5,12 +5,14 @@ function row(value: unknown): Record<string, unknown> {
 }
 
 function cny(value: unknown): string {
+  if (value==null) return "-";
   const parsed = Number(value);
   if (!Number.isFinite(parsed)) return "-";
   return `${parsed < 0 ? "-" : ""}¥${Math.abs(parsed).toFixed(2)}`;
 }
 
 function decimal(value: unknown, places = 6): string {
+  if (value==null) return "-";
   const parsed = Number(value);
   return Number.isFinite(parsed) ? parsed.toFixed(places) : "-";
 }

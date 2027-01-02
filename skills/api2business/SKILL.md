@@ -175,6 +175,7 @@ bun skills/api2business/scripts/api2business-cli.ts --config config/api2business
 
 - 用户用量的活跃人数、完整集合和分页口径见
   [用户用量规格](../../docs/specs/user-usage.md)。
+  - 留客调价、微信赠额和固定成交价走[优惠与微信入账自查](references/accounting.md#优惠与微信入账自查)。
   - 查毛利、折算价和自用成本走[毛利复核](references/accounting.md#毛利复核)。
   - 图表定向取证按[单页与交互](references/web-acceptance.md#单页与交互)执行。
     金额、日期与窗口切换见[用量验收](../../docs/specs/user-usage.md#验收)。
@@ -361,17 +362,7 @@ bun skills/api2business/scripts/api2business-cli.ts --config config/api2business
 - 页面普通读取、V2 读模型缓存、额度缓存和刷新终态分别见
   [上游与调度](references/upstream-scheduling.md) 与
   [额度监控](references/quota-monitoring.md)；本技能不复制第二套缓存状态机。
-- 在 Api2Business 仓库根目录执行 `cpu-limited bun run test:full`，一次完成严格类型检查、
-  临时 PostgreSQL 下的 Bun 全量测试和 Go worker 测试。
-  - 依赖 PostgreSQL 16 和 `pg_virtualenv`。脚本在临时实例内设置测试开关与连接，退出时销毁。
-    root 的临时目录若不允许 postgres 穿越，脚本只为临时集群改用 /run/postgresql。
-    单跑 `bun test` 默认跳过数据库用例。只做定向检查时须注明范围。
-  - 运行时测试通过不能替代严格 TypeScript 检查。
-  - 在其他工作区执行会检查另一个仓库，不能当作本仓库类型通过。
-  - 类型修复应补充真实返回类型、可选字段默认值和测试夹具注解。
-  - 不得通过关闭 `strict`、排除测试或静默断言来掩盖错误。
-- 提交前使用 `git diff --check`、配置校验和部署校验；未归属的并行工作区文件不得加入提交，
-  只有完成语义合并并通过对应验证后才清理。
+- 类型、数据库回归和提交前校验走[开发检查](../../docs/reference/deployment.md#开发检查)。
 - 读取失败、共享钱包回退和缺失状态的唯一口径见 [额度监控](references/quota-monitoring.md)；
   本技能不另定义缓存状态机。
 - 共享钱包单轮余额采集、真实来源时间与冲突自动修复也只见

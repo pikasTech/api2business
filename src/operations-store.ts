@@ -1,3 +1,4 @@
+import { cashAggregate } from "./accounting-aggregate";
 import { latestWalletSamples } from "./latest-wallet-samples";
 import { readPriorityHistory } from "./priority-history";
 import { modelSyncRounds, readModelSyncPage } from "./model-sync-history";
@@ -1490,18 +1491,18 @@ export class OperationsStore {
   }
 
   async cashSummary(period: string) {
-    const [row] = await this.readQuery(() => this.sql`
+    const rows = await this.readQuery(() => this.sql`
       SELECT
         COUNT(*)::int AS total_count,
         COALESCE(SUM(amount_cny) FILTER (WHERE direction='income' AND voided_at IS NULL AND to_char(occurred_on, 'YYYY-MM')=${period}), 0) AS income_cny,
         COALESCE(SUM(amount_cny) FILTER (WHERE direction='expense' AND voided_at IS NULL AND to_char(occurred_on, 'YYYY-MM')=${period}), 0) AS expense_cny
       FROM api2business_cash_entries
     `);
-    return row ?? { income_cny: 0, expense_cny: 0 };
+    return cashAggregate(rows,`现金月汇总 ${period}`);
   }
 
   async cashDaySummary(day: string) {
-    const [row] = await this.readQuery(() => this.sql`
+    const rows = await this.readQuery(() => this.sql`
       SELECT
         COUNT(*) FILTER (WHERE voided_at IS NULL)::int AS total_count,
         COALESCE(SUM(amount_cny) FILTER (WHERE direction='income' AND voided_at IS NULL), 0) AS income_cny,
@@ -1509,7 +1510,7 @@ export class OperationsStore {
       FROM api2business_cash_entries
       WHERE occurred_on=${day}
     `);
-    return row ?? { total_count: 0, income_cny: 0, expense_cny: 0 };
+    return cashAggregate(rows,`现金日汇总 ${day}`);
   }
 
   async listCashPage(limit: number, offset: number) {

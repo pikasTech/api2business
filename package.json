@@ -10,7 +10,8 @@
     "worker": "go-worker/bin/api2business-temporal-worker --config config/api2business.yaml --runtime native",
     "dev:web": "API2BUSINESS_CONFIG_PATH=config/api2business.yaml API2BUSINESS_RUNTIME_ID=native bunx vite --config vite.config.ts",
     "test:full": "bash scripts/ci/test-full.sh",
-    "check": "bunx tsc --noEmit",
+    "check": "bunx tsc --noEmit && bun run check:web",
+    "check:web": "bunx tsc --noEmit --allowJs --checkJs --noUnusedLocals --skipLibCheck --target es2023 --module esnext --moduleResolution bundler --types bun static/*.js",
     "deploy:validate": "bun scripts/deploy/validate.mjs",
     "deploy:verify": "bun scripts/deploy/verify.mjs"
   },

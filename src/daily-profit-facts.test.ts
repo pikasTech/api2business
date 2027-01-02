@@ -16,7 +16,7 @@ test("reconstructs opening and closing positive balances in one uncached query",
           opening_users: 3, opening_positive_users: 2, opening_signed_balance: "90", opening_redeemable_balance: "100", opening_negative_balance: "-10",
           closing_users: 4, closing_positive_users: 3, closing_signed_balance: "130", closing_redeemable_balance: "145", closing_negative_balance: "-15",
           usage_events: 8, redeem_events: 2, affiliate_events: 1, promo_events: 0, refund_events: 1, rollback_failed_events: 0,
-          completed_orders: 3, revenue_cny: "60", adjustments:3,wechat_cash:100,credited:"410",reversed:"-10",
+          completed_orders: 3, revenue_cny: "60", adjustments:3,estimated_adjustments:1,missing_cash:0,free_units:10,wechat_cash:100,credited:"410",reversed:"-10",
         }],
         cached: false, deduplicated: false, queueDurationMs: 2, queryDurationMs: 4,
         queryStartedAt: "2026-07-30T00:00:00Z", queryCompletedAt: "2026-07-30T00:00:01Z",
@@ -27,7 +27,7 @@ test("reconstructs opening and closing positive balances in one uncached query",
   expect(captured).toMatchObject({ kind: "profit.daily-facts", cacheMode: "bypass-cache", priority: "manual" });
   expect(result).toMatchObject({
     mode: "daily-profit-facts-postgresql",
-    wechat:{adjustments:3,revenueCny:100,credited:410,reversed:-10},
+    wechat:{adjustments:3,missing:0,knownCny:100,estimatedAdjustments:1,freeUnits:10,revenueCny:100,credited:410,reversed:-10},
     alipay: { completedOrders: 3, revenueCny: 60 },
     accountImportCosts: { currency: "CNY", entryCount: 0, totalCostCny: 0 },
     liability: { opening: { redeemableBalanceUsd: 100 }, closing: { redeemableBalanceUsd: 145 }, redeemableChangeUsd: 45 },
@@ -100,4 +100,16 @@ test.skipIf(!process.env.TEST_OPERATIONS_POOL)("WeChat includes signed adjustmen
     expect(reviewed.estimated_adjustments).toBe(1);
     expect([data.credited,data.reversed,data.revenue_cny].map(Number)).toEqual([100,-10,10]);
   } finally {await db.close();}
+});
+
+test("missing or malformed daily facts are never reported as zero income", async () => {
+  const read = (rows:unknown[]) => collectDailyProfitFacts({monitor:{timezone:"UTC"}} as never,
+    {query:async()=>({rows})} as never,"2026-07-29");
+  await expect(read([])).rejects.toThrow("2026-07-29 应有 1 行汇总");
+  await expect(read([{},{}])).rejects.toThrow("实际 2 行");
+  for (const bad of [null,undefined,"","broken",false]) {
+    await expect(read([{opening_redeemable_balance:bad}])).rejects.toThrow("opening_redeemable_balance");
+  }
+  await expect(read([{opening_redeemable_balance:"0",closing_redeemable_balance:0,
+    rollback_failed_events:-1}])).rejects.toThrow("rollback_failed_events");
 });

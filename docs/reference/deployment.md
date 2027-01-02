@@ -78,10 +78,30 @@ cd api2business
 - 生产环境应根据存储、入口、网络策略和资源预算补充环境 overlay。
 - `api2business-secrets` 只声明所需 key，不在 Git 中保存值。
 
+## 开发检查
+
+在 Api2Business 仓库根执行。发布前只需一轮全量测试，无需另外重复类型检查和单测。
+
+```bash
+cpu-limited bun run test:full
+git diff --check
+bun skills/api2business/scripts/api2business-cli.ts config validate
+bun run deploy:validate
+```
+
+- 全量测试先运行 `check`，包含严格 TypeScript 检查与 `check:web`。
+  再用 PostgreSQL 16 的 `pg_virtualenv` 启动临时数据库，运行全部 Bun 用例和 Go worker 测试。
+  临时集群在 Bun 测试结束后销毁。root 临时目录不可穿越时，集群目录改用 `/run/postgresql`。
+- 迭代时可用 `cpu-limited bun run check:web` 单查浏览器脚本的模块引用、DOM 类型和未使用变量。
+  单跑 `bun test` 默认跳过数据库用例。定向结果注明范围。
+- 先修真实返回类型、控件类型和陈旧夹具，再检查缺字段、空结果与真实零值。
+  禁止放宽严格检查、排除测试或用类型断言遮蔽错误。
+- 配置路径按[工作区](../../skills/api2business/SKILL.md#工作区)选择。核对提交文件，
+  不带入运行配置、真实账本或其他任务的改动。
+
 ## 验证
 
 ```bash
-bun run deploy:validate
 curl -fsS https://<host>/health
 bun run deploy:verify -- --base-url https://<host> --snapshot-json <snapshot.json>
 ```
@@ -96,13 +116,6 @@ bun run deploy:verify -- --base-url https://<host> --snapshot-json <snapshot.jso
     用 [关键样式提取规则](../../scripts/web-critical.ts) 覆盖动态元素。
     核对预填后的调度平台按钮尺寸，避免首屏出现后重新换行。
     比较脚本体积时要统计入口及其预加载依赖，区分网络传输量和解压后体积。
-    浏览器源码可用下列命令检查跨模块引用、DOM 类型与未使用的本地变量。
-
-    ```bash
-    cpu-limited bunx tsc --noEmit --allowJs --checkJs --noUnusedLocals --skipLibCheck \
-      --target es2023 --module esnext --moduleResolution bundler --types bun static/*.js
-    ```
-
     数据读取和用量数字提前显示的验收口径见[网页首屏性能](../specs/operational-observability.md#网页首屏性能)。
   - 页面必须包含“探活缓存命中”摘要卡。沿 HTML 引用检查主脚本和调度模块，
     分别核对哈希路径、内容类型和缓存头，确保没有加载开发客户端。

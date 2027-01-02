@@ -1,3 +1,4 @@
+import { accountingAggregate } from "./accounting-aggregate";
 import { DateTime } from "luxon";
 import type { AppConfig } from "./config";
 import type { Sub2ApiReadClient, Sub2ApiReadPriority } from "./sub2api-read-executor";
@@ -64,11 +65,6 @@ export function parseAlipayRevenueWindow(
   return { ...window(start, start.plus({ months: 1 }), timezone), kind: "period", selector: period! };
 }
 
-function number(value: unknown): number {
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? parsed : 0;
-}
-
 function localTime(value: unknown, timezone: string): string | null {
   if (value === null || value === undefined) return null;
   const parsed = value instanceof Date
@@ -93,7 +89,7 @@ export async function collectAlipayRevenue(
     priority,
     cacheMode: "prefer-cache",
   });
-  const row = query.rows[0] ?? {};
+  const {row,integer,number} = accountingAggregate(query.rows,`支付宝 ${selectedWindow.selector}`);
   const accountImportCosts = summarizeAccountImportCosts(config.operations.accountImportLedgerPath,
     selectedWindow.kind === "day" ? { day: selectedWindow.selector } : { period: selectedWindow.selector });
   return {
@@ -108,8 +104,8 @@ export async function collectAlipayRevenue(
       endLocal: selectedWindow.endLocal,
       timezone: selectedWindow.timezone,
     },
-    completedOrders: number(row.completed_orders),
-    revenueCny: Math.round(number(row.revenue_cny) * 100) / 100,
+    completedOrders: integer("completed_orders"),
+    revenueCny: Math.round(number("revenue_cny") * 100) / 100,
     accountImportCosts,
     firstPaidAt: localTime(row.first_paid_at, selectedWindow.timezone),
     lastPaidAt: localTime(row.last_paid_at, selectedWindow.timezone),

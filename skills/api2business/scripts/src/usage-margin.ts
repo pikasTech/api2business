@@ -1,3 +1,4 @@
+import {baseline,checkMargin,missingMetric} from "./margin-check";
 import {usageWindow} from "../../../../static/usage-window.js";
 import type { AdminHttpClient } from "../../../../src/admin-http-client";
 import type { reportMargin } from "../../../../src/usage-margin";
@@ -16,21 +17,27 @@ type MarginSnapshot = {
   };
 };
 
-export async function readMargin(client: Pick<AdminHttpClient,"ranking">, days: number, includeRecords: boolean) {
+export async function readMargin(client: Pick<AdminHttpClient,"ranking">, days: number, includeRecords: boolean, check=false) {
   if (days !== 7 && days !== 30) throw Error("observability margin --days 仅支持 7 或 30");
-  const response = await client.ranking(days,includeRecords) as MarginSnapshot;
+  const response = await client.ranking(days,includeRecords || check) as MarginSnapshot;
   if (!response.ok) throw Error(response.error || "用量毛利查询失败");
   const rank = response.ranking;
-  if (!rank?.economics || rank.trend?.points?.length !== days || !rank.queryCompletedAt) {
+  if (!rank?.economics || !Array.isArray(rank.trend?.points) || rank.trend.points.length !== days || !rank.queryCompletedAt) {
     throw Error("用量毛利响应缺少汇总、完整趋势或查询时间");
   }
   const e = rank.economics;
   const window = usageWindow(rank.trend.points);
-  const error = rank.costError || (((e.records || e.probeRecords) && e.profitCny === null) || ((window.records || window.probeRecords) && window.profitCny === null) ? "缺少计价依据，无法计算毛利" : null);
+  const reconciliation=check || includeRecords ? checkMargin(rank.trend) : undefined;
+  const gap = rank.trend.points.find(point=>missingMetric(point));
+  const missing = missingMetric(e);
+  const error = rank.costError || (missing ? "榜单缺少有效指标 "+missing
+    : gap ? gap.date+" 缺少有效指标 "+missingMetric(gap)
+    : reconciliation?.errors[0] ?? null);
   return {
     ok: !error, error, queryCompletedAt:rank.queryCompletedAt, timezone:rank.trend.timezone,
     startDate:rank.startDate, endDate:rank.endDate, trendDays:days,
-    window, priceAdjustmentCny:e.priceAdjustmentCny, salesAdjustmentCny:e.salesAdjustmentCny, effectiveUnitCny:e.effectiveUnitCny,
+    window:{...window,baseline:baseline(window)}, baseline:baseline(e), reconciliation,
+    priceAdjustmentCny:e.priceAdjustmentCny, salesAdjustmentCny:e.salesAdjustmentCny, effectiveUnitCny:e.effectiveUnitCny,
     revenueCny:e.revenueCny, costCny:e.costCny, profitCny:e.profitCny, margin:e.margin,
     records:e.records, missingRecords:e.missingRecords, estimatedCostCny:e.estimatedCostCny,
     walletRateRecords:e.walletRateRecords ?? null, walletRateCostCny:e.walletRateCostCny ?? null,

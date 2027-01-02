@@ -84,7 +84,7 @@ test("a failed older rate segment preserves the recent margin and today's snapsh
   const calls: string[] = [];
   const rates = { observedCostRates: async (since: string) => {
     calls.push(since);
-    if (calls.length > 1) throw new Error("older segment unavailable");
+    if (calls.length > 1) throw new Error("older segment unavailable token=PRIVATE");
     return [{account_id: 1, at: since, rate_cny: 0.1}];
   }};
   const reads = {query: async ({parameters,kind}: {parameters:unknown[],kind:string}) => {
@@ -100,6 +100,8 @@ test("a failed older rate segment preserves the recent margin and today's snapsh
   if (!("trend" in result)) throw new Error("missing trend");
   expect(result.costError).toContain("保留近期");
   expect(result.costError).toContain(calls[1]!);
+  expect(result.costError).toContain("older segment unavailable");
+  expect(result.costError).not.toContain("PRIVATE");
   expect(result.trend?.points.at(-1)?.profitCny).toBeCloseTo(0.6);
 });
 
