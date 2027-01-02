@@ -1,7 +1,7 @@
 import { boot, $, requestJson, refreshIntervals } from './app.js'
 import { escapeHtml, time } from './format.js'
 import { number, usd, compact, cny } from './display-values.js'
-import { probeEvidence, costEvidence, marginMoney, marginPercent, profitTone, renderRankingSummary, rankingToday, validRanking } from './ranking-summary.js'
+import { resetEvidence, probeEvidence, costEvidence, marginMoney, marginPercent, profitTone, renderRankingSummary, rankingToday, validRanking } from './ranking-summary.js'
 import { renderPager } from './pager.js'
 import { bindCurves, selectedCurves, curveOptions } from './ranking-curves.js'
 import { historyChartMarkup } from './history-chart.js'
@@ -109,7 +109,8 @@ function showRankingUser(rank) {
   $('#ranking-detail-values').innerHTML = fields.map(([key, value, color]) => `<div><dt>${key}</dt><dd class="${color || ''}">${value}</dd></div>`).join('')
   const notes = []
   if (row.selfUse) notes.push('自用只计上游成本，不计销售收入和毛利。')
-  if (Number.isFinite(e?.effectiveUnitCny)) notes.push(`每美元扣费折合 ¥${number(e.effectiveUnitCny, 4)}，收入较基准价调整 ${marginMoney(e.salesAdjustmentCny)}。`)
+  if (!row.selfUse && e?.resetRecords) notes.push(resetEvidence(e) + '。')
+  if (Number.isFinite(e?.effectiveUnitCny)) notes.push(`每美元扣费净收入 ¥${number(e.effectiveUnitCny, 4)}，收入较基准价调整 ${marginMoney(e.salesAdjustmentCny)}。`)
   if (row.estimatedRecharges) notes.push(`今日充值含 ${row.estimatedRecharges} 笔估算。`)
   if (costEvidence(e)) notes.push(costEvidence(e) + '。')
   if (e?.costCny != null && e.missingRecords > (e.sameDayRecords || 0)) notes.push(e.pooledRecords ? '缺失部分按整体扣费比例估算。' : '缺失部分按本用户的扣费比例估算。')
@@ -201,7 +202,7 @@ function renderRankingTrend(ranking) {
     $('#trend-probe').textContent = marginMoney(p.probeCostCny)
     $('#trend-self').textContent = marginMoney(p.selfCostCny)
     const selfNote = p.selfMissingRecords ? (p.selfCostCny == null ? ' · 自用成本依据不足' : ` · 自用估算 ${number(p.selfMissingRecords)} 笔`) : ''
-    const probe = probeEvidence(p)
+    const probe = [resetEvidence(p), probeEvidence(p)].filter(Boolean).join(' · ')
     $('#trend-rate').textContent = marginPercent(p.margin)
     $('#trend-detail').textContent = `${probe} · 扣费 $${number(p.actualCost, 3)} · ${compact(p.requests)} 请求 · ${compact(p.tokens)} Token · 个人自用 ${number(p.selfRecords ?? 0)} 笔${selfNote}${note ? ` · ${note}` : ''}`
     chart.setAttribute('aria-valuenow', String(i))

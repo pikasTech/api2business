@@ -81,12 +81,45 @@ export function fundingSql(param:string) {
     WHERE r.status='used' AND r.type IN ('balance','admin_balance')
       AND r.used_at<$2::timestamptz AND r.value>0
       AND (o.pay_amount IS NOT NULL OR (o.user_id IS NULL AND r.type='balance'
-        AND r.notes ~ '(^HWPOD 重置卡|服务异常补偿)'))
+        AND r.notes ~ '服务异常补偿'))
   ), funding_rates AS MATERIALIZED (
     SELECT user_id,used_at,LEAD(used_at) OVER w AS next_at,
       CASE WHEN SUM(SUM(amount)) OVER w>0 AND SUM(SUM(cash)) OVER w>=0
         THEN (SUM(SUM(cash)) OVER w / SUM(SUM(amount)) OVER w - ${unit}) END AS delta
     FROM funding GROUP BY user_id,used_at
     WINDOW w AS (PARTITION BY user_id ORDER BY used_at)
+  ), reset_events AS (
+    SELECT r.id, r.used_by AS user_id, r.used_at, r.value AS units,
+      ${unit} + COALESCE(f.delta,0) AS unit_cny, f.delta IS NULL AS fallback
+    FROM redeem_codes r
+    LEFT JOIN funding_rates f ON f.user_id=r.used_by AND r.used_at>=f.used_at
+      AND (f.next_at IS NULL OR r.used_at<f.next_at)
+    WHERE r.status='used' AND r.type='balance' AND r.value>0 AND r.notes='HWPOD 重置卡'
+      AND r.used_at>=$1::timestamptz AND r.used_at<$2::timestamptz
+      AND NOT EXISTS (
+        SELECT 1 FROM payment_orders o WHERE o.user_id=r.used_by AND o.recharge_code=r.code
+          AND o.status='COMPLETED'
+      )
+  )`;
+}
+
+// Join after request aggregation. A receipt can exist without any requests,
+// and belongs to the user summary only, never to an IQ or sales route row.
+export function usageWithResets(zone:string|null, details:boolean, includeProbes=true) {
+  const keys = ["user_id"];
+  if (zone) keys.push("local_day");
+  if (details) keys.push("is_detail");
+  if (includeProbes) keys.push("is_iq");
+  return `reset_totals AS (
+    SELECT user_id, ${zone ? `(used_at AT TIME ZONE ${zone})::date AS local_day,` : ""}
+      ${includeProbes ? "false AS is_iq," : ""}
+      ${details ? `false AS is_detail,
+        jsonb_agg(jsonb_build_object('creditId',id::text,'units',units,'unitCny',unit_cny,'fallback',fallback)
+          ORDER BY used_at,id) AS reset_details,` : ""}
+      COUNT(*)::int AS reset_records, SUM(units) AS reset_units, SUM(units*unit_cny) AS reset_cny,
+      COUNT(*) FILTER (WHERE fallback)::int AS reset_fallback_records
+    FROM reset_events GROUP BY user_id${zone ? ",local_day" : ""}
+  ), usage AS (
+    SELECT * FROM grouped_usage FULL JOIN reset_totals USING (${keys.join(",")})
   )`;
 }

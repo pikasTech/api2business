@@ -4,6 +4,7 @@ export function usageWindow(points) {
   const sums = {}
   for (const field of [
     'records', 'missingRecords', 'priceAdjustmentCny', 'salesAdjustmentCny', 'revenueCny', 'costCny', 'profitCny',
+    'resetRecords', 'resetUnits', 'resetCny', 'resetFallbackRecords',
     'detectedRecords', 'detectedRevenueCny', 'detectedCostCny', 'detectedProfitCny',
     'contractRecords', 'contractCostCny', 'fallbackRecords', 'fallbackCostCny',
     'walletRateRecords', 'walletRateCostCny', 'sameDayRecords', 'sameDayCostCny',

@@ -96,7 +96,12 @@ bun skills/api2business/scripts/api2business-cli.ts observability margin --days 
 ```
 
 顶层金额沿用榜单日期。`window` 包含尚未结束的今天。
-对照 `window.baseline` 和 `window.salesAdjustmentCny` 看入账校准的影响。
+对照 `window.baseline` 和 `window.salesAdjustmentCny` 看收入调整合计。
+按[用量毛利](../../../docs/specs/user-usage.md#用量毛利)核对重置卡。
+先看 `window.resetRecords`、`resetUnits`、`resetCny` 和 `resetFallbackRecords`。
+收入已扣返还，勿再扣。用 `salesAdjustmentCny + resetCny` 单看充值单价影响。
+用 `--include-records` 对照 `resets` 和 `points`，包括只有到账没有消费的日期。
+排查笔数差异时核对到账时间、销售身份和成功订单，不用发卡数或活跃人数推算。
 `--check` 在一次响应内逐日复核，仅返回汇总和 `reconciliation`。
 要查看差异明细，用 `--include-records`，已包含核对，无需再跑一次。
 核对不通过或成本读取失败时退出非零，按 `error` 中的日期、字段或失败区间定位。

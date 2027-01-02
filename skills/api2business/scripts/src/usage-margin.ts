@@ -37,6 +37,7 @@ export async function readMargin(client: Pick<AdminHttpClient,"ranking">, days: 
     ok: !error, error, queryCompletedAt:rank.queryCompletedAt, timezone:rank.trend.timezone,
     startDate:rank.startDate, endDate:rank.endDate, trendDays:days,
     window:{...window,baseline:baseline(window)}, baseline:baseline(e), reconciliation,
+    resetRecords:e.resetRecords,resetUnits:e.resetUnits,resetCny:e.resetCny,resetFallbackRecords:e.resetFallbackRecords,
     priceAdjustmentCny:e.priceAdjustmentCny, salesAdjustmentCny:e.salesAdjustmentCny, effectiveUnitCny:e.effectiveUnitCny,
     revenueCny:e.revenueCny, costCny:e.costCny, profitCny:e.profitCny, margin:e.margin,
     records:e.records, missingRecords:e.missingRecords, estimatedCostCny:e.estimatedCostCny,
@@ -47,6 +48,6 @@ export async function readMargin(client: Pick<AdminHttpClient,"ranking">, days: 
     iqTestCostCny:e.iqTestCostCny, iqTestRecords:e.iqTestRecords, iqTestMissingRecords:e.iqTestMissingRecords,
     todaySelfCostCny:rank.trend.points.at(-1)?.selfCostCny,
     todaySelfMissingRecords:rank.trend.points.at(-1)?.selfMissingRecords,
-    ...(includeRecords ? {points:rank.trend.points,routes:rank.trend.routes} : {}),
+    ...(includeRecords ? {points:rank.trend.points,routes:rank.trend.routes,resets:rank.trend.resets} : {}),
   };
 }

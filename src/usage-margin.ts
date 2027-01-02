@@ -2,6 +2,11 @@ type Row = Record<string, unknown>;
 
 export function usageAmounts(row: Row) {
   return {
+    resetRecords: Number(row.reset_records ?? 0),
+    resetUnits: Number(row.reset_units ?? 0),
+    resetCny: Number(row.reset_cny ?? 0),
+    missingResetPrice: Number(row.reset_records)>0 && row.reset_cny==null ? 1 : 0,
+    resetFallbackRecords: Number(row.reset_fallback_records ?? 0),
     salesDelta: Number(row.sales_delta ?? 0),
     matchedDelta: Number(row.matched_delta ?? 0),
     detectedDelta: Number(row.detected_delta ?? 0),
@@ -33,7 +38,9 @@ export function usageMargin(amounts: Amounts[], unit?: number, poolRate?: number
   const total = usageAmounts({});
   for (const x of amounts) for (const key of columns) total[key] += x[key];
   const complete = total.records === total.matched && total.missingBilled === 0;
-  const revenueCny = unit && !total.missingBilled ? total.billed * unit + total.salesDelta : null;
+  const resetCny = total.missingResetPrice || (total.resetRecords && !unit) ? null : total.resetCny;
+  const salesAdjustmentCny = unit && !total.missingBilled && resetCny !== null ? total.salesDelta - resetCny : null;
+  const revenueCny = unit && salesAdjustmentCny !== null ? total.billed * unit + salesAdjustmentCny : null;
   const knownCostCny = total.matched || !total.records ? total.knownCost : null;
   const matchedRevenueCny = unit && knownCostCny !== null ? total.matchedBilled * unit + total.matchedDelta : null;
   const matchedProfitCny = matchedRevenueCny === null ? null : matchedRevenueCny - total.knownCost;
@@ -74,7 +81,8 @@ export function usageMargin(amounts: Amounts[], unit?: number, poolRate?: number
     sameDayRecords: total.dayRecords, sameDayCostCny: total.dayCost,
     priceAdjustmentCny: total.adjustment,
     walletRateRecords: total.walletRateRecords, walletRateCostCny: total.walletRateCost,
-    salesAdjustmentCny: revenueCny === null ? null : total.salesDelta,
+    resetRecords:total.resetRecords, resetUnits:total.resetUnits, resetCny, resetFallbackRecords:total.resetFallbackRecords,
+    salesAdjustmentCny,
     effectiveUnitCny: revenueCny !== null && total.billed > 0 ? revenueCny / total.billed : null,
     balanceUnitCny: unit ?? null, revenueCny, knownCostCny, matchedRevenueCny, matchedProfitCny, matchedMargin,
     records: total.records, missingRecords: total.records - total.matched, complete,

@@ -1,6 +1,7 @@
 import type { UsageTrend } from "../src/user-usage-trend";
 type Point = UsageTrend["points"][number];
 type Field = "records" | "missingRecords" | "priceAdjustmentCny" | "salesAdjustmentCny" | "revenueCny" | "costCny" | "profitCny"
+  | "resetRecords" | "resetUnits" | "resetCny" | "resetFallbackRecords"
   | "detectedRecords" | "detectedRevenueCny" | "detectedCostCny" | "detectedProfitCny"
   | "contractRecords" | "contractCostCny" | "fallbackRecords" | "fallbackCostCny"
   | "walletRateRecords" | "walletRateCostCny" | "sameDayRecords" | "sameDayCostCny"

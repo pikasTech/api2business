@@ -1,5 +1,5 @@
 import { galleryKeyName, probeUserSql } from "./probe-identity";
-import { fundingSql, fundingParameter, type WechatPricing } from "./wechat-revenue";
+import { usageWithResets, fundingSql, fundingParameter, type WechatPricing } from "./wechat-revenue";
 import type { Sub2ApiReadClient, Sub2ApiReadPriority } from "./sub2api-read-executor";
 
 import { requestCostsSql, priceColumns, requestPriceDeltaSql } from "./wallet-review";
@@ -109,18 +109,18 @@ function rankingSql(byDay: boolean,review=false,details=false,includeProbes=byDa
     SELECT ($1::timestamptz AT TIME ZONE $6)::date + i AS local_day
     FROM generate_series(0, (($2::timestamptz - interval '1 microsecond') AT TIME ZONE $6)::date
       - ($1::timestamptz AT TIME ZONE $6)::date) AS calendar(i)
-  ), usage AS (
+  ), grouped_usage AS (
     SELECT d.local_day, totals.*
     FROM days d CROSS JOIN LATERAL (
       SELECT l.user_id, l.is_iq, ${details ? detailSelect : ""} ${rankingAggregatesSql}
       FROM (${pricedRows("d.local_day::timestamp AT TIME ZONE $6", "(d.local_day+1)::timestamp AT TIME ZONE $6",review,details,"trend")}) l
       GROUP BY l.user_id, l.is_iq${details ? detailGroup : ""}
     ) totals
-  )` : `${pricedUsage(review,false,includeProbes ? "trend" : "ranking")}, usage AS (
+  )` : `${pricedUsage(review,false,includeProbes ? "trend" : "ranking")}, grouped_usage AS (
     SELECT l.user_id, ${includeProbes ? "l.is_iq," : ""} ${rankingAggregatesSql}
     FROM priced l GROUP BY l.user_id${includeProbes ? ", l.is_iq" : ""}
   )`;
-  return `${source}, recharges AS (
+  return `${source}, ${usageWithResets(byDay ? "$6" : null,details,includeProbes)}, recharges AS (
   SELECT
     o.user_id,
     COALESCE(SUM(o.pay_amount), 0)::numeric AS recharge_cny
@@ -144,7 +144,8 @@ SELECT
   u.role,
   u.status,
   ${byDay ? "CASE WHEN usage.local_day=($4::timestamptz AT TIME ZONE $6)::date THEN u.balance END AS balance" : "u.balance"},
-  ${details ? "usage.is_detail,usage.account_id,usage.model,usage.rate_multiplier," : ""}
+  ${details ? "usage.reset_details,usage.is_detail,usage.account_id,usage.model,usage.rate_multiplier," : ""}
+  usage.reset_records,usage.reset_units,usage.reset_cny,usage.reset_fallback_records,
   usage.sales_delta,usage.matched_delta,usage.detected_delta,
   usage.review_delta,usage.actual_cost,usage.day_records,usage.day_cost,usage.day_billed,
   usage.detected_records,usage.detected_billed,usage.detected_cost,usage.contract_records,usage.contract_cost,
@@ -162,7 +163,7 @@ LEFT JOIN recharges ON recharges.user_id = u.id
   ${byDay ? "AND usage.local_day=($4::timestamptz AT TIME ZONE $6)::date" : ""}
 WHERE u.deleted_at IS NULL
   ${includeProbes ? "" : `AND LOWER(COALESCE(u.role, '')) <> 'admin' AND NOT ${probeUserSql}`}
-ORDER BY usage.actual_cost DESC, u.id
+ORDER BY usage.actual_cost DESC NULLS LAST, u.id
 `;
 }
 

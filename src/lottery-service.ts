@@ -157,7 +157,8 @@ export class LotteryService {
       })).filter(({ user }) => !excluded(user));
       const sales = sourceRows.filter(row => !isSelf(row.user));
       const economics = reportMargin(usageMargin(sales.map(row => row.amounts), unit), summaryRows.filter(row => row.is_probe));
-      const rows = sourceRows.map((row, index) => ({
+      const active = sourceRows.filter(row => row.amounts.records > 0);
+      const rows = active.map((row, index) => ({
         selfUse: isSelf(row.user),
         economics: isSelf(row.user) ? usageMargin([row.amounts]) : usageMargin([row.amounts], unit, economics.matchedRate),
         rank: index + 1, displayName: rankingDisplayName(row.user), actualCost: row.actualCost,
@@ -173,7 +174,7 @@ export class LotteryService {
         trend.startDate = history[0]!.date;
         trend.points = history.concat(trend.points);
       }
-      const totals = sourceRows.reduce((totals, row) => {
+      const totals = active.reduce((totals, row) => {
         totals.actualCost += row.actualCost;
         totals.requests += row.requests;
         totals.tokens += row.tokens;

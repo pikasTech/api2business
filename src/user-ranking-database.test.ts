@@ -30,6 +30,8 @@ test("margin values actual debit once and divides aggregate profit by aggregate 
   expect(usageMargin([a,b],0.25)).toMatchObject({revenueCny:4,costCny:2,profitCny:2,margin:0.5});
   expect(usageMargin([a],undefined).profitCny).toBeNull();
   expect(usageMargin([],0.25).margin).toBeNull();
+  const unpriced=usageAmounts({reset_records:1,reset_units:4,reset_cny:null});
+  expect(usageMargin([b,unpriced],0.25)).toMatchObject({resetCny:null,revenueCny:null,profitCny:null,margin:null,costCny:0.8});
   const gap = usageAmounts({actual_cost:8,usage_records:1,matched_records:0});
   expect(usageMargin([b,gap],0.25)).toMatchObject({revenueCny:5,knownCostCny:0.8,matchedRevenueCny:3,
     matchedProfitCny:2.2,missingRecords:1,pooledRecords:1});
@@ -89,13 +91,40 @@ test.skipIf(!process.env.TEST_OPERATIONS_POOL)("recharge cash and earned revenue
       expect(rows[1].wechat_estimated).toBe(2);
       const result=usageMargin(rows.map(usageAmounts),0.25);
       expect(result.records).toBe(6);
-      expect(result.revenueCny).toBeCloseTo(64);
-      expect(result.matchedRevenueCny).toBeCloseTo(64);
-      expect(result.detectedRevenueCny).toBeCloseTo(64);
+      expect(result).toMatchObject({resetCny:20,resetUnits:100,resetRecords:1,resetFallbackRecords:0});
+      expect(result.revenueCny).toBeCloseTo(44.2);
+      expect(result.matchedRevenueCny).toBeCloseTo(64.2);
+      expect(result.detectedRevenueCny).toBeCloseTo(64.2);
       expect(result.costCny).toBeCloseTo(29.4);
       const trend=await collectUserUsageTrend(reads,new Date(start),"UTC",1,()=>false,rates,0.25,()=>false,[],timezone?query:undefined,true,pricing);
-      expect(trend.points[0]?.profitCny).toBeCloseTo(34.6);
-      expect(trend.routes?.[0]?.revenueCny).toBeCloseTo(64);
+      expect(trend.points[0]?.profitCny).toBeCloseTo(14.8);
+      expect(trend.routes?.[0]?.revenueCny).toBeCloseTo(64.2);
+      expect(trend.resets).toEqual([{creditId:"7",date:"2026-03-01",units:100,unitCny:0.2,fallback:false}]);
     }
+    await db.unsafe(`
+      INSERT INTO users VALUES (3,'c','c@example.org','user','active',1,null);
+      INSERT INTO payment_orders VALUES (1,'COMPLETED','order',10,'2026-03-02T03:00Z',null,null);
+      INSERT INTO redeem_codes VALUES
+        (9,1,'used','balance','2026-03-01T16:00Z','partial',2.125,'HWPOD 重置卡'),
+        (10,1,'used','balance','2026-03-01T16:00Z','other-card',2.125,'HWPOD 重置卡'),
+        (11,3,'used','balance','2026-03-01T17:00Z','no-funding',4,'HWPOD 重置卡'),
+        (12,1,'used','balance','2026-03-02T03:00Z','order',100,'HWPOD 重置卡'),
+        (13,1,'used','balance','2026-03-02T03:00Z','after-order',11,'HWPOD 重置卡'),
+        (14,1,'unused','balance','2026-03-02T04:00Z','unused',100,'HWPOD 重置卡'),
+        (15,1,'used','balance','2026-03-02T04:00Z','negative',-1,'HWPOD 重置卡'),
+        (16,1,'used','balance','2026-03-02T16:00Z','tomorrow',100,'HWPOD 重置卡');`);
+    const zone="Asia/Shanghai", since="2026-03-01T16:00Z", until="2026-03-02T16:00Z";
+    const daily=await collectUserRanking(reads,since,until,since,"manual",rates,[],zone,true,pricing,0.25);
+    for(const shared of [daily,undefined]) {
+      const t=await collectUserUsageTrend(reads,new Date(since),zone,1,()=>false,rates,0.25,()=>false,[],shared,true,pricing);
+      expect(t.points[0]).toMatchObject({date:"2026-03-02",records:0,requests:0,tokens:0,actualCost:0,
+        resetRecords:4,resetFallbackRecords:1,resetUnits:19.25,costCny:0,margin:null});
+      expect(t.points[0]?.resetCny).toBeCloseTo(0.85+1+2.1,8);
+      expect(t.points[0]?.profitCny).toBeCloseTo(-3.95,8);
+      expect(t.resets).toHaveLength(4);
+      expect(t.routes).toEqual([]);
+    }
+    const multi=await collectUserRanking(reads,start,until,start,"manual",rates,[],undefined,false,pricing,0.25);
+    expect(usageMargin(multi.rows.map(usageAmounts),0.25)).toMatchObject({records:6,resetRecords:5,resetUnits:119.25});
   } finally {await db.close();}
 });
