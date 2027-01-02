@@ -1,6 +1,6 @@
 import { boundedErrorMessage } from "./operation-error";
 import { rankingRates } from "./ranking-rates";
-import type { RateEvent } from "./sales-rates";
+import { joinRateSegments, type RateEvent } from "./sales-rates";
 import { DateTime } from "luxon";
 import { createHash, randomInt, randomUUID } from "node:crypto";
 import { userExclusion, internalUser, normalized, identityValues } from "./usage-identity";
@@ -116,7 +116,6 @@ export class LotteryService {
           // a full weekly refresh, including infrequently sampled accounts.
           const days = Math.max(this.config.ranking.windowDays, trendDays ?? 1, 7);
           let until = now.toISOString();
-          let anchors = new Set<string>();
           for (let offset = 0; offset < days; offset += 7) {
             const span = Math.min(days, offset + 7);
             const since = local.minus({ days: span - 1 }).startOf("day").toUTC().toISO()!;
@@ -125,16 +124,7 @@ export class LotteryService {
             // Resolve same-day gaps before older wallets or boundary markers
             // can hide this segment's first observation. Contracts span all segments.
             const batch = rankingRates(observations, this.config, since).filter(row => row.cost_source !== "contract");
-            // An older segment cannot supply evidence missing in the newer one.
-            if (offset > 0) {
-              const accounts = new Set(batch.map(row => String(row.account_id)));
-              for (const id of accounts) {
-                if (!anchors.has(id)) rates.push({account_id: id, at: until, rate_cny: null, wallet_rate_cny: null});
-              }
-            }
-            anchors = new Set(batch.filter(row => new Date(row.at).getTime() === Date.parse(since))
-              .map(row => String(row.account_id)));
-            rates = batch.concat(rates);
+            rates = offset > 0 ? joinRateSegments(batch,rates,until) : batch;
             until = since;
           }
         } catch (error) {

@@ -17,10 +17,11 @@ const cache=(id:number,remaining:number|null,sourceAt='2026-10-07T03:30:00.000Z'
 test('probe display lengths share recent rate evidence and keep older evidence before its boundary',async()=>{
  const boundary='2026-09-20T04:00:00.000Z';
  const calls:Array<[string,string]>=[];
- const queryRates:Array<Array<{at:string;rate_cny:number}>>=[];
+ const queryRates:Array<Array<{account_id:string|number;at:string;rate_cny?:number|null;wallet_rate_cny?:number|null}>>=[];
  const store={observedCostRates:async(start:string,end:string)=>{
    calls.push([start,end]);
-   return [{account_id:1,at:start,rate_cny:end===at?2:100}];
+   return end===at ? [{account_id:1,at:start,rate_cny:2}]
+     : [{account_id:1,at:start,rate_cny:100},{account_id:2,at:start,wallet_rate_cny:3}];
  },getUpstreamUsageCache:async()=>[]};
  const reads={query:async(input:{parameters:unknown[]})=>{
    queryRates.push(JSON.parse(String(input.parameters[2])));
@@ -33,7 +34,11 @@ test('probe display lengths share recent rate evidence and keep older evidence b
  expect(calls.filter(([,end])=>end===at)).toEqual(Array.from({length:5},()=>[boundary,at]));
  expect(queryRates.slice(0,4)).toEqual(Array.from({length:4},()=>[{account_id:1,at:boundary,rate_cny:2}]));
  expect(calls.at(-1)?.[1]).toBe(boundary);
- expect(queryRates.at(-1)?.map(rate=>rate.rate_cny)).toEqual([100,2]);
+ expect(queryRates.at(-1)?.slice(1)).toEqual([
+   {account_id:2,at:calls.at(-1)![0],wallet_rate_cny:3},
+   {account_id:"2",at:boundary,rate_cny:null,wallet_rate_cny:null},
+   {account_id:1,at:boundary,rate_cny:2},
+ ]);
  expect(queryRates.at(-1)?.[0]?.at! < boundary).toBe(true);
 });
 test('consumption-stall account facts preserve wallet association and balance freshness',()=>{

@@ -14,3 +14,16 @@ export function salesRates(history: RateEvent[], config: AppConfig, start: strin
   const rules = config.operations?.upstreamManagement?.quotaMonitor?.walletReviews ?? [];
   return rules.length ? reviewedRates(rates, rules) : rates;
 }
+
+// Each read resolves its own opening prices. Stop an older interval at the
+// boundary unless the newer read itself carries a price there. Apply contracts
+// across the combined result, outside this function.
+export function joinRateSegments(older: RateEvent[], newer: RateEvent[], boundary: string): RateEvent[] {
+  const edge = Date.parse(boundary);
+  const uncovered = new Set(older.map(row => String(row.account_id)));
+  for (const row of newer) {
+    if (new Date(row.at).getTime() === edge) uncovered.delete(String(row.account_id));
+  }
+  const ends = [...uncovered].map(account_id => ({account_id,at:boundary,rate_cny:null,wallet_rate_cny:null}));
+  return [...older,...ends,...newer];
+}
