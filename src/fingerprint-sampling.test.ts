@@ -2,7 +2,7 @@ import {expect, test} from "bun:test";
 import {fingerprintSampler, afterCandy} from "./fingerprint-sampling";
 import {loadConfig} from "./config";
 import {IdleAccountProbeService, type IdleProbeCandidate} from "./idle-account-probe";
-import {FingerprintReview} from "../skills/api2business/scripts/src/fingerprint-review";
+import {FingerprintReview} from "./fingerprint-review";
 
 const settings = loadConfig("config/api2business.example.yaml");
 const scope = settings.operations.upstreamSchedulingV2!.scopes.codex!;
@@ -55,7 +55,7 @@ test("same-round anomalies override a skip, planned skips are neither missing no
   for (const change of [{ordinaryLogRecorded:false},{qualityOk:false}])
     expect(afterCandy(plan,{...ok,...change})).toMatchObject({scheduled:true,reason:"candy_anomaly"});
   const review = new FingerprintReview(.9);
-  review.round("sample",[{...ok,mode:"codex-candy",accountId:7,fingerprintSampling:plan}]);
+  review.round("sample",[{...ok,mode:"codex-candy",accountId:7,fingerprintSampling:plan}],Date.now());
   expect(review.summary()).toMatchObject({sampling:{skipped:1,scheduled:0},withoutFingerprint:0,
     scored:0,roundsWithoutScores:0,invalidAccountIds:[]});
 });
@@ -95,7 +95,15 @@ test("idle historical lows use elapsed time, not round count or process uptime",
   for (const change of [{qualityOk:false,ordinaryLogRecorded:true},{ordinaryLogRecorded:false,qualityOk:true}])
     expect(afterCandy(skipped,change)).toMatchObject({scheduled:true,reason:"candy_anomaly"});
   const review = new FingerprintReview(.9);
-  review.round("idle",[{mode:"codex-candy",qualityOk:true,ordinaryLogRecorded:true,fingerprintSampling:skipped}]);
+  const answer = {...idle,mode:"codex-candy",qualityOk:true,ordinaryLogRecorded:true,fingerprintSampling:skipped};
+  review.round("idle",[answer],Date.parse(stamp)+3599999);
+  const broken = new FingerprintReview(.9);
+  for (const change of [{selection:"recovery"},{hotAccountRequestCount:1},{businessIdle:false},
+    {qualityOk:false},{ordinaryLogRecorded:false},{fingerprint:{}},{fingerprintSampling:{...skipped,lastFingerprintAt:null}}])
+    broken.round("bad",[{...answer,...change}],Date.parse(stamp)+1);
+  broken.round("expired",[answer],Date.parse(stamp)+3600000);
+  expect(broken.summary()).toMatchObject({invalidAccountIds:[7],sampling:{skipped:0,idleIssues:{
+    not_idle_rotation:3,ordinary_unconfirmed:2,unexpected_fingerprint:1,invalid_reference_time:1,expired_reference:1}}});
   expect(review.summary()).toMatchObject({sampling:{idle:{skipped:1,scheduled:0}},withoutFingerprint:0,requests:0});
 });
 

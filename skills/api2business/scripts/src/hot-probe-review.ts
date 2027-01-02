@@ -1,5 +1,5 @@
 import { boundedErrorMessage } from "../../../../src/operation-error";
-import { FingerprintReview } from "./fingerprint-review";
+import { FingerprintReview } from "../../../../src/fingerprint-review";
 import { fingerprintScores } from "../../../../src/probe-outcomes";
 
 type Row = Record<string, unknown>;
@@ -31,7 +31,7 @@ export function hotProbeReview(snapshot:Row, since:number, limit:number, ids:num
     const transitions = list(plan?.probe_transitions);
     const delay = at(plan?.completed_at)-at(r.completedAt);
     const fp = new FingerprintReview(threshold);
-    fp.round(String(r.operationId), evidence);
+    fp.round(String(r.operationId), evidence, at(r.startedAt));
     const summary = fp.summary();
     const accounts = evidence.flatMap(e => {
       const accountId = Number(e.accountId);

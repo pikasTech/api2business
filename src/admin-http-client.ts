@@ -538,6 +538,16 @@ export class AdminHttpClient {
     if (end) query.set("end",end);
     return this.request(`/api/observability/probe-costs?${query}`,{},60000);
   }
+  async compareProbeCosts(start:string,end:string,scope:string|null) {
+    const query=new URLSearchParams({start,end});
+    if (scope) query.set("scope",scope);
+    const data=await this.request<Record<string,unknown>>(`/api/observability/probe-costs?${query}`,{},60000);
+    const window=data.window as Record<string,unknown>|undefined;
+    if (window?.start!==start || window.end!==end || data.scope!==scope ||
+        (data.ok!==false && (!data.current || !data.previous || !data.delta)))
+      throw Error("探活成本未返回指定窗口和作用域，请核对 API 版本与起止时间");
+    return data;
+  }
   observationGet(id: string): Promise<Record<string, unknown>> {
     return this.request(`/api/observability/reports/${encodeURIComponent(id)}`);
   }

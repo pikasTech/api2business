@@ -19,6 +19,29 @@
   - 页面 URL 的 `report` 参数读取冻结报告，刷新按钮另建最近两小时报告。
 - 所有 Sub2API 数据均由单连接 broker 读取；不允许旁路 SQL。
 
+## 探活前后对比
+
+只查历史时一次读取两窗。用已核实的生效时刻和观察终点替换变量，均须带时区。
+不需要逐页下载历史、相减三份累计日报或重新发送收费探针。
+
+```bash
+bun skills/api2business/scripts/api2business-cli.ts observability probe-costs \
+  --start "$START" --end "$END" --scope codex \
+  --over-api https://api2business.hwpod.com --json
+```
+
+- [ ] 只看全平台时省略 `--scope`。查完整日预算另用 `--days`，不能和 `--start` 合用。
+  同查调度时只跑[单域复盘](upstream-scheduling.md#自动探活复盘清单)，读取其中的 `comparison`。
+- [ ] 对齐 `window`、`previous` 和 `current`，先看 `errors`、`total.missingRecords`，
+  再核对 `automatic`、`manual`、`otherScopes`、`iqTest` 和 `unmatched`。
+  按[归因口径](../../../docs/specs/operational-observability.md#探活成本)解释 `delta`。
+- [ ] `withoutDebit` 是没有匹配流水的请求，`unmatched` 是没有匹配轮次的账单。
+  先用已知成功的请求验证关联，查同平台缺口和跨窗记录，再判断异常及影响。
+  将 `idleEstimate` 与实际差额分列。对照 `fingerprint.cache` 和账单缓存读取，未报告记为未知。
+- [ ] 判断低流量时段对毛利的影响，用[毛利复核](accounting.md#毛利复核)。
+  记录探活占收入的比例及其分母。收入为零时只报金额。
+  监控余额补款看[自动探活复盘](upstream-scheduling.md#自动探活复盘清单)中的 `wallet`。
+
 ## 首屏测量
 
 - [首屏计时口径](../../../docs/specs/operational-observability.md#网页首屏性能)
@@ -150,9 +173,7 @@ bun skills/api2business/scripts/api2business-cli.ts --config config/api2business
   - 正式页面的“探活成本”区块读取同一 API；刷新按钮同时刷新报告和探活成本。
   - 指标、未知处理、预算与趋势语义只引用
     [探活成本](../../../docs/specs/operational-observability.md#探活成本)，不在本文复制公式。
-  - 2026-11-14 用户批准的成本控制基线：探活固定前缀缩短到 128 个示例（约 1K token，
-    仍高于 1024 token 的最小缓存长度）；作用域周期为 codex 180 秒、claude 900 秒、
-    grok 180 秒、deepseek 120 秒、gemini 900 秒。调整时按作用域显式设置，不整体回退到旧的 90/300 秒。
+  - 比较变更前后的短窗口，直接用[探活前后对比](#探活前后对比)。
 - 成本范围、非 API-key 的“不需对账”和覆盖率分母只见
   [钱包与实际成本](../../../docs/specs/operational-observability.md#钱包与实际成本)。
 - `upstream-scheduling-v2 snapshot` 的缓存读取、刷新与互斥参数只见

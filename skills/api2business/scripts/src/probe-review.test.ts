@@ -275,3 +275,16 @@ test("review counts wallet checks and failure stages once per automatic round", 
   expect(result.failureStages).toEqual({call:1,receipt:1});
   expect(result.issues).toContainEqual(expect.objectContaining({operationId:"b",error:"探活余额检查失败"}));
 });
+
+test("comparison reuses exact UTC bounds, retains review when cost query fails, and redacts nested errors",async()=>{
+  const args={scope:"codex",since:"2026-01-01T08:00:00+08:00",until:"2026-01-01T00:30:00Z",
+    compare:true,windowMinutes:null,summary:true};
+  const calls:unknown[]=[];
+  const result=await readProbeReview({...fixture(),compareProbeCosts:async(...params)=>{
+    calls.push(params);
+    throw {error:{code:"timeout",message:"rate selection sk-private"}};
+  }},args);
+  expect(calls).toEqual([["2026-01-01T00:00:00.000Z","2026-01-01T00:30:00.000Z","codex"]]);
+  expect(result).toMatchObject({ok:false,rounds:2,comparison:{ok:false,errors:{comparison:expect.stringContaining("timeout rate selection")}}});
+  expect(JSON.stringify(result)).not.toContain("sk-private");
+});

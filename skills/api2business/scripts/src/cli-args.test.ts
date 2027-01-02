@@ -626,3 +626,18 @@ test("wallet evidence opens the panel and account in order, and rejects an incom
   ]);
   expect(() => parseArgs([...args,"--click-selector"])).toThrow("--click-selector requires a value");
 });
+
+test("probe reports never silently discard window flags",()=>{
+  const args=["--config","config/api2business.yaml"];
+  const cost=[...args,"observability","probe-costs"];
+  const review=[...args,"accounts","idle-probe","review"];
+  const start="2026-12-01T00:00:00Z", end="2026-12-01T00:30:00Z";
+  expect(parseArgs([...cost,"--start",start,"--end",end,"--scope","codex"])).toMatchObject({start,end,scope:"codex"});
+  expect(parseArgs([...cost,"--end",end,"--days","1"])).toMatchObject({days:1,end});
+  expect(parseArgs([...review,"--compare","--summary","--scope","codex"])).toMatchObject({compare:true,summary:true});
+  for (const flags of [["--start",start],["--days","1","--start",start,"--end",end],["--since",start],
+    ["--end",end,"--end",end],["--scope","codex"],["--compare"]])
+    expect(()=>parseArgs([...cost,...flags])).toThrow();
+  expect(()=>parseArgs([...review,"--start",start,"--end",end])).toThrow();
+  expect(String(operationHelp(["accounts","idle-probe","review","--help"])?.usage)).toContain("--compare");
+});

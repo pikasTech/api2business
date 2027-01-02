@@ -1,3 +1,4 @@
+import { nonProbeCostSql } from "./probe-identity";
 import { audioRequestSql, customerBillingLimitSql } from "./scoring-error-policy";
 
 // Keep only changes in the evidenced rate. Repeated quota samples are not new
@@ -140,11 +141,12 @@ errors AS (
   SELECT f.* FROM failure f
   WHERE f.request_id NOT IN (SELECT request_id FROM task_scope_luna_ids)
 ), cost_usage AS (
-  SELECT u.*,COALESCE(rate.rate_cny,u.rate_multiplier*rate.wallet_rate_cny) AS rate_cny,rate.at AS rate_at FROM usage u
+  SELECT u.*,COALESCE(rate.rate_cny,u.rate_multiplier*rate.wallet_rate_cny) AS rate_cny,rate.at AS rate_at FROM usage_source u
   LEFT JOIN LATERAL (
     SELECT r.rate_cny,r.wallet_rate_cny,r.at FROM rate_events r WHERE r.account_id=u.account_id AND r.at<=u.created_at
     ORDER BY r.at DESC LIMIT 1
   ) rate ON true
+  WHERE ${nonProbeCostSql}
 ), cost AS (
   ${costColumns}
   FROM cost_usage GROUP BY account_id

@@ -326,8 +326,8 @@ export function idleProbeHelp(action?: string): Record<string, unknown> {
   if (action && !selected && action !== "--help") throw new Error(`unknown accounts idle-probe action ${action}`);
   if (selected === "review") return {
     ok: true, command: "accounts idle-probe review",
-    usage: `${entry} accounts idle-probe review --scope <scope> [--window-minutes N | --since ISO [--until ISO]] [--summary] --over-api <absolute-http(s)-URL> [--json]`,
-    behavior: "自动轮次按开始时间取最近 1 至 1440 分钟，默认 30 分钟。也可指定带时区的起止时间，含起不含止。覆盖和计划为当前读取。--summary 跳过评分快照和逐账号输出，保留 wallet、failureStages、fingerprint、penalties 和最近三项问题。",
+    usage: `${entry} accounts idle-probe review --scope <scope> [--window-minutes N | --since ISO [--until ISO]] [--summary] [--compare] --over-api <absolute-http(s)-URL> [--json]`,
+    behavior: "自动轮次按开始时间取最近 1 至 1440 分钟，默认 30 分钟。也可指定带时区的起止时间，含起不含止。覆盖和计划为当前读取。--summary 跳过评分快照和逐账号输出，保留 wallet、failureStages、fingerprint、penalties 和最近三项问题。--compare 同时返回本窗与前一等长窗口的探活账单、请求归因和免复测估算。",
     verification: "coverage 为网关归属，missing 为自动题缺口。Codex 查看 promotion 和账号实际通过次数。历史超时保留部分证据并报告 historyError，计划读取失败报告 planError，均退出非零。",
   };
   if (selected === 'verify') return { ok: true, command: 'accounts idle-probe verify',
@@ -814,14 +814,16 @@ export function observabilityActionHelp(action: string): Record<string, unknown>
   if (action === "probe-costs") return {
     ok: true,
     command: "observability probe-costs",
-    usage: `${entry} --config <owning-YAML> observability probe-costs [--days 1..90] [--end ISO] --over-api <absolute-http(s)-URL> [--json]`,
+    usage: `${entry} --config <owning-YAML> observability probe-costs [--days 1..90 [--end ISO] | --start ISO --end ISO [--scope NAME]] --over-api <absolute-http(s)-URL> [--json]`,
     options: {
       ...common,
-      "--days": "可选；1 到 90 个自然日，省略时为 7",
+      "--days": "自然日模式支持 1 到 90 天，默认 7 天，可单传 --end",
+      "--start": "与 --end 同传时对比前一等长窗口，需带时区且最长 24 小时，不能与 --days 合用",
+      "--scope": "固定窗口可选单个调度域，限制自动和手动归因，全平台合计仍包括其他域和 IQ Test",
       "--end": "可选；统计截止时间，不晚于当前时间",
     },
     behavior: "只读按配置时区统计探活请求、token、已知成本、覆盖率与账号/分组/平台/模型分布；不修改探活频率或路由。",
-    verification: "核对 today、近七日完整日、覆盖率、缺失原因与最近完整日预算/趋势判定；部分日不能与全日预算直接比较。",
+    verification: "自然日核对 summary、days、coverage 和最近完整日预算。固定窗口核对 previous、current、delta、unmatched 和 idleEstimate。估算不计入实付。",
   };
   if (action === "get") return {
     ok: true,

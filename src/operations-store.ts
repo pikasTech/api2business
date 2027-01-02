@@ -1148,9 +1148,11 @@ export class OperationsStore {
 
   async idleProbeRequestEvidence(start: string, end: string) {
     return await this.readQuery(() => this.sql`
-      SELECT evidence FROM api2business_idle_probe_rounds r,
-        LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(r.request_evidence)='string'
-          THEN (r.request_evidence #>> '{}')::jsonb ELSE r.request_evidence END) AS p(evidence)
+      SELECT r.operation_id,r.started_at,r.trigger_type,r.scope,r.status,r.attempted_count,
+        evidence - 'answerRaw' AS evidence
+      FROM api2business_idle_probe_rounds r
+        LEFT JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(r.request_evidence)='string'
+          THEN (r.request_evidence #>> '{}')::jsonb ELSE r.request_evidence END) AS p(evidence) ON true
       WHERE r.started_at < ${end}::timestamptz AND r.completed_at >= ${start}::timestamptz
     `);
   }

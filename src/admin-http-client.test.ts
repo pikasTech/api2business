@@ -120,3 +120,25 @@ test('template check ignores native runtime metadata outside the owning rule con
     else process.env.API2BUSINESS_TEST_TEMPLATE_METADATA_TOKEN = previous;
   }
 });
+
+test("comparison detects an old API silently returning the daily report and preserves stage failures",async()=>{
+  const start="2026-02-02T00:00:00.000Z",end="2026-02-02T00:30:00.000Z";
+  const envKey="API2BUSINESS_TEST_PROBE_WINDOW_TOKEN";
+  const previous=process.env[envKey];
+  process.env[envKey]="fixture";
+  const server=Bun.serve({port:0,hostname:"127.0.0.1",fetch(req){
+    const params=new URL(req.url).searchParams;
+    if (params.get("scope")==="old") return Response.json({ok:true,days:[],summary:{}});
+    return Response.json({ok:false,scope:params.get("scope"),window:{start:params.get("start"),end:params.get("end")},
+      errors:{rates:"timeout"}});
+  }});
+  try {
+    const client=new AdminHttpClient(loadConfig("config/api2business.example.yaml"),
+      {mode:"http",baseUrl:server.url.href,adminToken:{envKey}});
+    await expect(client.compareProbeCosts(start,end,"old")).rejects.toThrow("窗口");
+    expect(await client.compareProbeCosts(start,end,"codex")).toMatchObject({ok:false,errors:{rates:"timeout"}});
+  } finally {
+    server.stop(true);
+    if (previous===undefined) delete process.env[envKey]; else process.env[envKey]=previous;
+  }
+});

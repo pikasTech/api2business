@@ -121,7 +121,9 @@ test('observer failures are scoped to the half-open window without erasing legac
  expect(observerCoverage([{...base,failed_write_times:JSON.stringify([start])}],start,end))
   .toMatchObject({failedWrites:1,complete:false});
  expect(observerCoverage([{...base,failed_write_times:'invalid-json'}],start,end))
-  .toMatchObject({unlocatedFailedWrites:3,complete:false});
+  .toMatchObject({unlocatedFailedWrites:3,invalidWriteHistories:1,complete:false});
+ expect(observerCoverage([{...base,failed_write_times:[start,"invalid"]}],start,end))
+  .toMatchObject({failedWrites:1,unlocatedFailedWrites:1,invalidWriteHistories:1,complete:false});
  expect(observerCoverage([base],start,end))
   .toMatchObject({unlocatedFailedWrites:3,complete:false});
 });

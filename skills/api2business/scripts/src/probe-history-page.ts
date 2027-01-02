@@ -1,10 +1,10 @@
+import { boundedErrorMessage } from "../../../../src/operation-error";
 type Row = Record<string, unknown>;
 
 export function probeHistoryPage(history: Row, page: number) {
   const source = "探活历史第 " + page + " 页";
   if (history.ok !== true) {
-    const cause = typeof history.error === "string" ? history.error : (history.error as Row | null)?.message;
-    throw new Error(source+"读取失败："+(cause ?? history.message ?? "未提供错误详情"));
+    throw new Error(source+"读取失败："+(boundedErrorMessage(history) || "未提供错误详情"));
   }
   const meta = history.pagination as Row | undefined;
   const pages = Number(meta?.totalPages);
