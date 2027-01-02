@@ -16,7 +16,7 @@ test("reconstructs opening and closing positive balances in one uncached query",
           opening_users: 3, opening_positive_users: 2, opening_signed_balance: "90", opening_redeemable_balance: "100", opening_negative_balance: "-10",
           closing_users: 4, closing_positive_users: 3, closing_signed_balance: "130", closing_redeemable_balance: "145", closing_negative_balance: "-15",
           usage_events: 8, redeem_events: 2, affiliate_events: 1, promo_events: 0, refund_events: 1, rollback_failed_events: 0,
-          completed_orders: 3, revenue_cny: "60", adjustments:3,credited:"410",reversed:"-10",
+          completed_orders: 3, revenue_cny: "60", adjustments:3,wechat_cash:100,credited:"410",reversed:"-10",
         }],
         cached: false, deduplicated: false, queueDurationMs: 2, queryDurationMs: 4,
         queryStartedAt: "2026-07-30T00:00:00Z", queryCompletedAt: "2026-07-30T00:00:01Z",
@@ -68,7 +68,7 @@ test.skipIf(!process.env.TEST_OPERATIONS_POOL)("WeChat includes signed adjustmen
     await db.unsafe(`
       CREATE TEMP TABLE usage_logs(user_id bigint,created_at timestamptz,actual_cost numeric,billing_type int);
       CREATE TEMP TABLE users(id bigint,role text,email text,created_at timestamptz,deleted_at timestamptz,balance numeric);
-      CREATE TEMP TABLE redeem_codes(used_by bigint,status text,type text,used_at timestamptz,code text,value numeric);
+      CREATE TEMP TABLE redeem_codes(used_by bigint,status text,type text,used_at timestamptz,code text,value numeric,id serial,notes text);
       CREATE TEMP TABLE payment_orders(id bigint,user_id bigint,status text,provider_key text,payment_type text,
         recharge_code text,pay_amount numeric,paid_at timestamptz,completed_at timestamptz,created_at timestamptz);
       CREATE TEMP TABLE payment_audit_logs(action text,created_at timestamptz,order_id text,detail text);
@@ -84,8 +84,20 @@ test.skipIf(!process.env.TEST_OPERATIONS_POOL)("WeChat includes signed adjustmen
         (2,'used','admin_balance','2026-01-01T01:00Z','admin',1),
         (1,'used','admin_balance','2026-01-02T00:00Z','later',18);
     `);
-    const [data]=await db.unsafe(dailyProfitFactsQuery,["2026-01-01T00:00Z","2026-01-02T00:00Z"]);
+    const [data]=await db.unsafe(dailyProfitFactsQuery,["2026-01-01T00:00Z","2026-01-02T00:00Z",'{"unit":0.25}']);
     expect(data.adjustments).toBe(2);
+    expect(Number(data.wechat_cash)).toBe(22.5);
+    await db.unsafe(`
+      INSERT INTO users VALUES (3,'user','monitor-user@sub2api.platform-infra.local','2025-01-01',null,20);
+      INSERT INTO redeem_codes VALUES
+        (1,'used','admin_balance','2026-01-01T04:00Z','bonus',20,7,'服务异常补偿'),
+        (3,'used','admin_balance','2026-01-01T05:00Z','probe',20,8,null);
+    `);
+    const [reviewed]=await db.unsafe(dailyProfitFactsQuery,["2026-01-01T00:00Z","2026-01-02T00:00Z",
+      JSON.stringify({unit:0.25,entries:[{id:1,userId:1,units:100,cny:20}]})]);
+    expect(Number(reviewed.wechat_cash)).toBe(17.5);
+    expect(Number(reviewed.free_units)).toBe(40);
+    expect(reviewed.estimated_adjustments).toBe(1);
     expect([data.credited,data.reversed,data.revenue_cny].map(Number)).toEqual([100,-10,10]);
   } finally {await db.close();}
 });

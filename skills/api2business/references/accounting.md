@@ -15,9 +15,10 @@
 用 `profit daily --day YYYY-MM-DD --over-api https://api2business.hwpod.com --json`。
 当日以 `asOf` 为准，已结束日期使用当地零点到次日零点的左闭右开窗口。
 
-- 支付宝按已完成订单实付计。微信按非管理员用户已使用的 `admin_balance`
-  乘余额折算价，正负分列后取净额，剔除同一用户已关联的成功支付宝订单。
-  普通兑换码不计微信。微信金额为估算，核对时不要重复录入手工收入。
+- 支付宝按已完成订单实付计。微信与榜单使用相同的[入账核对规则](../../../docs/specs/user-usage.md#用量毛利)。
+  `wechat.credited` 和 `reversed` 保留原额度，`freeUnits` 列出独立零实付额度。
+  `revenueCny` 取折算后的净额，`estimatedAdjustments` 是其中估算笔数。
+  避免重复录入手工收入。
 - `procurement` 保留每个钱包的期初基线、上涨时刻、净增和当时估值。
   按变动结束点的来源时间归日。预付钱包每次余额上涨按净增记充值。
   固定包月的套餐额度重置按[用量毛利](../../../docs/specs/user-usage.md#用量毛利)处理。

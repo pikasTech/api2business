@@ -1,3 +1,4 @@
+import {fundingParameter} from "../../../../src/wechat-revenue";
 import {summarizeWorkflowStatus} from "./workflow-status-summary";
 import {readPatrol} from "./patrol";
 import {sourceError,reportSummary} from "./patrol-projection";
@@ -42,6 +43,7 @@ async function today(client:Client,config:AppConfig,window:ReturnType<typeof bei
   const normalize=(items:string[])=>items.map(v=>v.trim().toLowerCase()).filter(Boolean);
   if (!window.midnight || !window.end) throw new Error("报告窗口无效");
   const parameters = userRankingParameters(window.midnight, window.end, window.midnight, [], config.ranking.relayApiKeyIds);
+  parameters.push(fundingParameter());
   const filterIndex = parameters.push(JSON.stringify({
     statuses: normalize(policy.statuses),
     roles: normalize(policy.excludedRoles),

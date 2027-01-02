@@ -14,10 +14,11 @@ export function configureEconomics(path: string, file: string, confirm: boolean)
     return {ok:true,...result,before:{walletCnyPerApiUsd:result.beforeRate},after:{walletCnyPerApiUsd:result.afterRate}};
   }
   const costKey = "accountCostCnyPerApiUsd";
-  if (!keys.length || keys.some(k => k === costKey
+  const isMapping = (k:string) => k === costKey || k === "wechatPricing";
+  if (!keys.length || keys.some(k => isMapping(k)
     ? !input[k] || typeof input[k] !== "object" || Array.isArray(input[k])
     : !["codexCostWeight", "balanceUnitCny"].includes(k) || !Number.isFinite(input[k]))) {
-    throw new Error("expected numeric codexCostWeight, balanceUnitCny or accountCostCnyPerApiUsd map");
+    throw new Error("expected numeric codexCostWeight, balanceUnitCny or accountCostCnyPerApiUsd / wechatPricing map");
   }
   const original = readFileSync(path, "utf8");
   const before = loadConfig(path);
@@ -27,7 +28,7 @@ export function configureEconomics(path: string, file: string, confirm: boolean)
     const value = JSON.stringify(input[key]);
     const field = key !== "codexCostWeight" ? ["ranking", key] : ["sub2api", "priorityPlan", "costWeight"];
     const node = doc.getIn(field, true);
-    if ((isScalar(node) || (key === costKey && isMap(node))) && node.range) {
+    if ((isScalar(node) || (isMapping(key) && isMap(node))) && node.range) {
       next = next.slice(0, node.range[0]) + value + (next[node.range[1]-1] === "\n" ? "\n" : "") + next.slice(node.range[1]);
     } else if (!node && key !== "codexCostWeight") {
       const ranking = doc.get("ranking", true);
@@ -40,6 +41,8 @@ export function configureEconomics(path: string, file: string, confirm: boolean)
   const tmp = path + "." + randomUUID() + ".tmp";
   const summary = (c: typeof before) => ({codexCostWeight:c.sub2api.priorityPlan.costWeight,
     balanceUnitCny:c.ranking.balanceUnitCny ?? null,
+    ...(keys.includes("wechatPricing") ? {wechatEntries:c.ranking.wechatPricing?.entries.length ?? 0,
+      wechatRecurring:c.ranking.wechatPricing?.recurring.length ?? 0} : {}),
     ...(keys.includes(costKey) ? {accountCostCnyPerApiUsd:c.ranking.accountCostCnyPerApiUsd} : {})});
   try {
     writeFileSync(tmp, next, {flag:"wx",mode:statSync(path).mode & 0o777});

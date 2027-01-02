@@ -30,7 +30,7 @@ export async function readMargin(client: Pick<AdminHttpClient,"ranking">, days: 
   return {
     ok: !error, error, queryCompletedAt:rank.queryCompletedAt, timezone:rank.trend.timezone,
     startDate:rank.startDate, endDate:rank.endDate, trendDays:days,
-    window, priceAdjustmentCny:e.priceAdjustmentCny,
+    window, priceAdjustmentCny:e.priceAdjustmentCny, salesAdjustmentCny:e.salesAdjustmentCny, effectiveUnitCny:e.effectiveUnitCny,
     revenueCny:e.revenueCny, costCny:e.costCny, profitCny:e.profitCny, margin:e.margin,
     records:e.records, missingRecords:e.missingRecords, estimatedCostCny:e.estimatedCostCny,
     walletRateRecords:e.walletRateRecords ?? null, walletRateCostCny:e.walletRateCostCny ?? null,

@@ -1,5 +1,5 @@
-import { galleryKeyName, MONITOR_EMAIL } from "./probe-identity";
-import { wechatRevenueSql } from "./wechat-revenue";
+import { galleryKeyName, probeUserSql } from "./probe-identity";
+import { fundingSql, fundingParameter, type WechatPricing } from "./wechat-revenue";
 import type { Sub2ApiReadClient, Sub2ApiReadPriority } from "./sub2api-read-executor";
 
 import { priceColumns, requestPriceDeltaSql } from "./wallet-review";
@@ -7,9 +7,15 @@ import { rateEventsSql } from "./observability-sql";
 
 type Row = Record<string, unknown>;
 
-function rateIntervals(review:boolean, margin=false) {
+type UsageScope = "cost" | "ranking" | "trend" | "margin";
+function needsFunding(scope:UsageScope) {
+  return scope==="ranking" || scope==="trend";
+}
+
+function rateIntervals(review:boolean, scope:UsageScope, param="$6") {
+  const margin = scope==="margin";
   return `
-WITH ${rateEventsSql(review,!margin)}, intervals AS MATERIALIZED (
+WITH ${needsFunding(scope) ? fundingSql(param)+"," : ""} ${rateEventsSql(review,!margin)}, intervals AS MATERIALIZED (
   SELECT account_id,at,rate_cny,wallet_rate_cny,${margin ? "" : "cost_source,day_rate,"}${review ? "p.*," : ""}
     LEAD(at) OVER (PARTITION BY account_id ORDER BY at,rate_cny) AS next_at
   FROM rate_events
@@ -20,15 +26,10 @@ WITH ${rateEventsSql(review,!margin)}, intervals AS MATERIALIZED (
 const uncoveredWrite = `k.pread IS NOT NULL AND u.model=ANY(k.models) AND u.created_at>=k.since
     AND (k.expires IS NULL OR u.created_at<k.expires) AND u.cache_creation_tokens>0`;
 
-// Only managed identities own probe costs. A key name alone must never
-// transfer a customer's debit to internal procurement.
-export const probeUserSql = `(LOWER(u.email) = '${MONITOR_EMAIL}'
-  OR LOWER(u.email) LIKE 'api2business-probe-%@sub2api.platform-infra.local')`;
-type UsageScope = "ranking" | "trend" | "margin";
-
 function pricedRows(start: string, end: string, review:boolean, details:boolean, scope:UsageScope) {
   const margin = scope === "margin";
   return `SELECT u.created_at,u.user_id,u.request_id,u.id,u.input_tokens,u.output_tokens,u.actual_cost,
+    ${needsFunding(scope) ? "u.actual_cost*f.delta AS sales_delta," : ""}
     ${scope === "trend" ? `COALESCE(a.name='${galleryKeyName}',false) AS is_iq,` : ""}
     ${details ? "u.account_id,u.model,u.rate_multiplier," : ""}
     ${margin ? `u.group_id,u.cache_read_tokens,u.cache_read_cost,k.rate_cny,
@@ -48,6 +49,8 @@ function pricedRows(start: string, end: string, review:boolean, details:boolean,
       THEN u.actual_cost / NULLIF(u.rate_multiplier,0)*COALESCE(k.rate_cny,u.rate_multiplier*k.wallet_rate_cny)
     END AS cost_cny
   FROM usage_logs u
+  ${!needsFunding(scope) ? "" : `LEFT JOIN funding_rates f ON f.user_id=u.user_id AND f.delta<>0 AND u.created_at>=f.used_at
+    AND (f.next_at IS NULL OR u.created_at<f.next_at)`}
   LEFT JOIN intervals k ON k.account_id=u.account_id AND u.created_at>=k.at
     AND (k.next_at IS NULL OR u.created_at<k.next_at)
   LEFT JOIN api_keys a ON a.id=u.api_key_id
@@ -61,11 +64,11 @@ function pricedRows(start: string, end: string, review:boolean, details:boolean,
 }
 
 export function pricedUsage(review:boolean,details:boolean,scope:UsageScope="ranking") {
-  return `${rateIntervals(review,scope === "margin")}, priced AS (
+  return `${rateIntervals(review,scope)}, priced AS (
     ${pricedRows("$1::timestamptz", "$2::timestamptz",review,details,scope)}
   )`;
 }
-export const pricedUsageSql = pricedUsage(false,false);
+export const pricedUsageSql = pricedUsage(false,false,"cost");
 
 // Keep exact DISTINCT request counts in the per-user row. Detail rows are
 // aggregated separately within the same snapshot only on explicit request.
@@ -89,6 +92,9 @@ export const usageAggregatesSql = `
 // Only user reports need the evidence split. The pause query keeps its
 // independent reliability checks and never receives same-day estimates.
 export const rankingAggregatesSql = `${usageAggregatesSql},
+    SUM(l.sales_delta) AS sales_delta,
+    SUM(l.sales_delta) FILTER (WHERE l.cost_cny IS NOT NULL) AS matched_delta,
+    SUM(l.sales_delta) FILTER (WHERE l.cost_source='detected' AND l.cost_cny IS NOT NULL) AS detected_delta,
     COUNT(l.day_cost)::int AS day_records, SUM(l.day_cost) AS day_cost,
     SUM(l.actual_cost) FILTER (WHERE l.day_cost IS NOT NULL) AS day_billed,
     COUNT(l.cost_cny) FILTER (WHERE l.cost_source='detected')::int AS detected_records,
@@ -104,7 +110,7 @@ export const rankingAggregatesSql = `${usageAggregatesSql},
 function rankingSql(byDay: boolean,review=false,details=false,includeProbes=byDay) {
   // Bound each DISTINCT sort and index scan to one local day. A 23- or
   // 25-hour day is still one bucket; the rate intervals are shared.
-  const source = byDay ? `${rateIntervals(review)}, days AS (
+  const source = byDay ? `${rateIntervals(review,"trend","$7")}, days AS (
     SELECT ($1::timestamptz AT TIME ZONE $6)::date + i AS local_day
     FROM generate_series(0, (($2::timestamptz - interval '1 microsecond') AT TIME ZONE $6)::date
       - ($1::timestamptz AT TIME ZONE $6)::date) AS calendar(i)
@@ -129,8 +135,9 @@ function rankingSql(byDay: boolean,review=false,details=false,includeProbes=byDa
     AND COALESCE(o.paid_at, o.completed_at, o.created_at) < $2::timestamptz
   GROUP BY o.user_id
 ), wechat AS (
-  SELECT user_id,SUM(amount) AS units
-  FROM (${wechatRevenueSql("$4::timestamptz","$2::timestamptz")}) adjustments
+  SELECT user_id,SUM(amount) AS units,SUM(cash) AS cash,
+    COUNT(*) FILTER (WHERE estimated)::int AS estimated
+  FROM manual_credits WHERE used_at >= $4::timestamptz
   GROUP BY user_id
 )
 SELECT
@@ -143,11 +150,13 @@ SELECT
   u.status,
   ${byDay ? "CASE WHEN usage.local_day=($4::timestamptz AT TIME ZONE $6)::date THEN u.balance END AS balance" : "u.balance"},
   ${details ? "usage.is_detail,usage.account_id,usage.model,usage.rate_multiplier," : ""}
+  usage.sales_delta,usage.matched_delta,usage.detected_delta,
   usage.review_delta,usage.actual_cost,usage.day_records,usage.day_cost,usage.day_billed,
   usage.detected_records,usage.detected_billed,usage.detected_cost,usage.contract_records,usage.contract_cost,
   usage.usage_records, usage.missing_billed, usage.matched_records, usage.matched_billed, usage.known_cost,
   usage.requests,
   usage.wallet_rate_records, usage.wallet_rate_cost, usage.tokens,
+  COALESCE(wechat.cash,0) AS wechat_cny, COALESCE(wechat.estimated,0) AS wechat_estimated,
   COALESCE(wechat.units,0) AS wechat_units,
   COALESCE(recharges.recharge_cny, 0)::numeric AS recharge_cny
 FROM usage
@@ -181,11 +190,12 @@ export async function collectUserRanking(
   priority: Sub2ApiReadPriority = "manual",
   rates: Row[] = [],
   relayIds: number[] = [],
-  trendTimezone?: string, details=false,
+  trendTimezone?: string, details=false, pricing?:WechatPricing, unit?:number,
 ) {
   const review = rates.some(r=>r.review);
   const parameters = userRankingParameters(startUtc, endUtc, todayStartUtc, rates, relayIds);
   if (trendTimezone) parameters.push(trendTimezone);
+  parameters.push(fundingParameter(pricing,unit));
   return await reads.query<Row>({
     key: JSON.stringify(["users.daily-ranking", startUtc, endUtc, todayStartUtc, trendTimezone,review,details]),
     kind: "users.daily-ranking",

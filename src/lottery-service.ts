@@ -101,7 +101,8 @@ export class LotteryService {
       const todayStart = local.startOf("day").toUTC().toISO()!;
       const unit = this.config.ranking.balanceUnitCny;
       const reviews = this.config.operations?.upstreamManagement?.quotaMonitor?.walletReviews ?? [];
-      const reviewVersion = reviews.length ? createHash("sha256").update(JSON.stringify(reviews)).digest("hex") : undefined;
+      const pricing = this.config.ranking.wechatPricing;
+      const reviewVersion = createHash("sha256").update(JSON.stringify([reviews,unit,pricing])).digest("hex");
       const reuse = !options.details && options.history?.reviewVersion === reviewVersion;
       const history = reuse && options.trendDays ? closedUsageDays(options.history, local, options.trendDays) : [];
       const trendDays = options.trendDays && options.trendDays - history.length;
@@ -148,7 +149,7 @@ export class LotteryService {
       const combine = trendDays !== undefined && this.config.ranking.windowDays === 1;
       const since = combine ? local.minus({days:trendDays-1}).startOf("day").toUTC().toISO()! : start;
       const query = await collectUserRanking(this.reads, since, end, todayStart, "manual", rates,
-        this.config.ranking.relayApiKeyIds, combine ? this.config.ranking.timezone : undefined, options.details);
+        this.config.ranking.relayApiKeyIds, combine ? this.config.ranking.timezone : undefined, options.details, pricing, unit);
       const summaryRows = query.rows.filter(row => !row.is_detail && (!combine || row.date === endDate));
       const leaderboard = summaryRows.filter(row => !row.is_probe && String(row.role ?? "").toLowerCase() !== "admin");
       const sourceRows = leaderboard.map((row) => ({
@@ -158,7 +159,8 @@ export class LotteryService {
           role: String(row.role ?? ""), status: String(row.status ?? ""), balance: Number(row.balance ?? 0),
         },
         actualCost: Number(row.actual_cost ?? 0), requests: Number(row.requests ?? 0),
-        tokens: Number(row.tokens ?? 0), rechargeCny: Number(row.recharge_cny ?? 0) + Number(row.wechat_units ?? 0) * (unit ?? 0),
+        tokens: Number(row.tokens ?? 0), rechargeCny: Number(row.recharge_cny ?? 0) + Number(row.wechat_cny ?? 0),
+        estimatedRecharges: Number(row.wechat_estimated ?? 0),
       })).filter(({ user }) => !excluded(user));
       const sales = sourceRows.filter(row => !isSelf(row.user));
       const economics = reportMargin(usageMargin(sales.map(row => row.amounts), unit), summaryRows.filter(row => row.is_probe));
@@ -166,11 +168,11 @@ export class LotteryService {
         selfUse: isSelf(row.user),
         economics: isSelf(row.user) ? usageMargin([row.amounts]) : usageMargin([row.amounts], unit, economics.matchedRate),
         rank: index + 1, displayName: rankingDisplayName(row.user), actualCost: row.actualCost,
-        requests: row.requests, tokens: row.tokens, balanceUsd: row.user.balance, rechargeCny: row.rechargeCny,
+        requests: row.requests, tokens: row.tokens, balanceUsd: row.user.balance, rechargeCny: row.rechargeCny, estimatedRecharges: row.estimatedRecharges,
       }));
       const trend = trendDays === undefined ? undefined : await collectUserUsageTrend(
         this.reads, now, this.config.ranking.timezone, trendDays, excluded, rates, unit, isSelf, this.config.ranking.relayApiKeyIds,
-        combine ? query : undefined, options.details,
+        combine ? query : undefined, options.details, pricing,
       );
       if (trend) trend.reviewVersion = reviewVersion;
       if (trend && history.length) {

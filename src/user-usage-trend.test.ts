@@ -20,7 +20,7 @@ test("user trend fills local calendar days and applies the same precise identity
     (user) => user.username.trim().toLowerCase() === "test_user" || user.email.split("@", 1)[0].trim().toLowerCase() === "test_user", [], 0.25,
   );
   expect(request.kind).toBe("users.usage-trend");
-  expect(request.parameters).toEqual(["2026-11-24T16:00:00.000Z", "2026-12-01T16:00:00.000Z", "[]", "Asia/Shanghai", "[]"]);
+  expect(request.parameters).toEqual(["2026-11-24T16:00:00.000Z", "2026-12-01T16:00:00.000Z", "[]", "Asia/Shanghai", "[]", JSON.stringify({entries:[],recurring:[],unit:0.25})]);
   expect(result.points).toHaveLength(7);
   expect(result.points[0]).toMatchObject({ date: "2026-11-25", actualCost: 2.5, profitCny: -0.125, missingRecords: 1, requests: 2, tokens: 20 });
   expect(result.points.slice(1, -1).every((point) => point.actualCost === 0 && point.requests === 0 && point.tokens === 0)).toBe(true);

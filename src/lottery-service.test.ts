@@ -37,7 +37,7 @@ test("active user totals and ranking include every eligible user beyond source a
   let queries = 0;
   const reads = { query: async (input: { parameters: unknown[] }) => {
     queries++;
-    expect(input.parameters).toHaveLength(5);
+    expect(input.parameters).toHaveLength(6);
     return { rows: [...eligible,
       { ...eligible[0], user_id: 1001, role: "admin", actual_cost: 999 },
       { ...eligible[0], user_id: 1002, status: "disabled", actual_cost: 999 },
@@ -208,6 +208,12 @@ test("automatic refresh reads one local day, retains self costs and gaps, and re
   expect(rolled.trend?.startDate).toBe("2026-11-20");
   expect(rolled.trend?.endDate).toBe("2026-12-19");
   expect(windows.at(-1)).toBe("2026-12-17T16:00:00.000Z");
+  starts.length = 0;
+  config.ranking.wechatPricing = {entries:[{id:1,userId:2,units:440,cny:100}],recurring:[]};
+  const revised = await service.ranking(now, {trendDays:30, history:trend});
+  expect(starts).toHaveLength(5);
+  expect(revised.trend?.reviewVersion).not.toBe(trend.reviewVersion);
+  delete config.ranking.wechatPricing;
   starts.length = 0;
   Reflect.deleteProperty(trend.points[5]!, "iqTestCostCny");
   await service.ranking(now, {trendDays:30, history:trend});
