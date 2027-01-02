@@ -1366,13 +1366,32 @@ body[data-page="upstream-scheduling-v2"] .score-head-actions .icon-command { min
 }
 @media (max-width:600px) { #v2-account-table .score-col-score {width:70px} #v2-account-table .score-col-priority {width:86px} }
 
-.trend-values { display:grid; grid-template-columns:auto repeat(6,minmax(0,1fr)); gap:12px; padding-top:16px; border-top:1px solid var(--line); color:var(--muted); font-size:12px; }
-.trend-values b { display:block; margin-top:5px; color:var(--paper); font:600 clamp(13px,2vw,19px)/1.3 var(--mono); }
-#trend-revenue { color:var(--info); }
-#trend-self { color:var(--warning); }
-#trend-probe, #profit-probe { color:#c084fc; }
+.curve-toolbar { display:flex; flex-wrap:wrap; align-items:center; gap:4px 16px; border-top:1px solid var(--line); padding:10px 0; color:var(--muted); font-size:13px; }
+.curve-toolbar b { color:var(--paper); font:600 14px var(--mono); }
+.curve-toolbar div { display:flex; gap:6px; margin-left:auto; }
+.curve-toolbar button { color:var(--paper); background:var(--surface); border:1px solid var(--line); border-radius:5px; padding:6px 10px; min-height:36px; }
+.trend-values { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); gap:8px; }
+.trend-values button { min-width:0; text-align:left; color:var(--muted); padding:10px; font-size:13px; border:1px solid var(--line); border-radius:6px; background:transparent; }
+.trend-values button[aria-pressed=true] { color:var(--paper); background:var(--surface); border-color:color-mix(in srgb,var(--curve) 50%,var(--line)); }
+.trend-values button span { display:flex; align-items:center; gap:6px; }
+.trend-values button span::before { content:""; width:9px; height:9px; border:1px solid currentColor; border-radius:50%; flex:none; }
+.trend-values button[aria-pressed=true] span::before { background:var(--curve); border-color:var(--curve); }
+.trend-values b { display:block; margin-top:5px; font:600 clamp(13px,1.4vw,19px)/1.3 var(--mono); overflow-wrap:anywhere; }
+.trend-values button[aria-pressed=true] b { color:var(--curve); }
+.curve-toolbar button:hover, .trend-values button:hover { border-color:var(--paper); }
+.curve-toolbar button:focus-visible, .trend-values button:focus-visible { outline:2px solid var(--paper); outline-offset:2px; }
+#curve-revenue { --curve:var(--info); }
+#curve-self { --curve:var(--warning); }
+#curve-profit { --curve:var(--signal); }
+#curve-cost { --curve:#ff9076; }
+#curve-rate { --curve:#57dfc8; }
+#curve-probe { --curve:#c084fc; }
+#profit-probe { color:#c084fc; }
 .ranking-trend-figure .chart-probe { stroke:#c084fc; stroke-dasharray:5 3; }
-#trend-profit { color:var(--signal); }
+.ranking-trend-figure .chart-supplier { stroke:#ff9076; }
+.ranking-trend-figure .chart-rate { stroke:#57dfc8; stroke-dasharray:8 3; }
+.ranking-trend-figure .chart-axis-right { fill:#57dfc8; }
+@media(max-width:900px) { .trend-values { grid-template-columns:repeat(3,minmax(0,1fr)); } }
 #trend-detail { color:var(--muted); font:12px/1.6 var(--sans); margin-top:12px; }
 .ranking-trend-figure .chart-profit { stroke:var(--signal); }
 #ranking-trend-chart .chart-hover-column:not(.selected) line { opacity:0; }
@@ -1391,7 +1410,12 @@ body[data-page="upstream-scheduling-v2"] .score-head-actions .icon-command { min
   .ranking-trend-ranges button { min-height:36px; }
   .ranking-trend-figure { margin-top:0; }
   .ranking-trend-figure .chart-axis { font-size:11px; }
-  .trend-values > :first-child { grid-column:1 / -1; display:flex; align-items:baseline; gap:8px; }
+  .trend-values button { padding:8px 5px; font-size:12px; }
+  .trend-values button span { gap:4px; }
+  .trend-values button span::before { width:7px; height:7px; }
+  .curve-toolbar { gap:6px 10px; font-size:12px; }
+  .curve-toolbar button { padding:6px; }
+  .curve-toolbar b { font-size:12px; }
   .trend-values { gap:10px 6px; grid-template-columns:repeat(3,minmax(0,1fr)); }
   .trend-values b { font-size:clamp(11px,3.3vw,15px); }
 }
@@ -1479,7 +1503,7 @@ body[data-page=operations] table:has(#procurement-body) { min-width: 320px; }
   .oauth-runtime-kpis > div { min-width: 0; }
   .import-console header { flex-wrap: wrap; gap: 6px; }
   .import-console code { max-width: 100%; }
-  .trend-values > div { min-width: 0; overflow-wrap: anywhere; }
+
 }
 @media (max-width: 390px) {
   .topbar-actions { gap: 2px; padding-left: 2px; }

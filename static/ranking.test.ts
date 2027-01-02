@@ -1,3 +1,5 @@
+import { historyChartMarkup } from "./history-chart.js";
+import { bindCurves, selectedCurves, curveOptions } from "./ranking-curves.js";
 import { usageWindow } from './usage-window.js'
 import { markSummary } from './display-values.js'
 import { validRanking, rankingToday } from './ranking-summary.js'
@@ -14,11 +16,11 @@ async function renderer(page = 1) {
   };
   const urls: string[] = []
   const context: any = {
-    $: node, usageWindow, URL, URLSearchParams, coveragePercent, markSummary,
+    $: node, bindCurves, selectedCurves, curveOptions, usageWindow, URL, URLSearchParams, coveragePercent, markSummary,
     location: { search: `?page=${page}`, href: `https://api2business.test/ranking?page=${page}` },
     history: { replaceState: (_state:any, _title:string, url:URL) => { urls.push(url.href); context.location.href = url.href } },
     number: String, compact: String, usd: String, cny: String, time: String, escapeHtml,
-    historyChartMarkup: () => '<polyline />', bindHistoryChartTooltip: () => {},
+    historyChartMarkup, bindHistoryChartTooltip: () => {},
     ResizeObserver: class { observe() {} },
   };
   const summary = await Bun.file(new URL("./ranking-summary.js", import.meta.url)).text()
@@ -103,7 +105,7 @@ test("ranking shows the daily trend window and internal-account filter state", a
   expect(view.node('#trend-date').textContent).toBe('11-24');
   chart.onkeydown({key:'ArrowRight',preventDefault() {}});
   expect(view.node('#trend-profit').textContent).toBe('-0.5');
-  expect(view.node('#ranking-trend-chart').innerHTML).toBe('<polyline />');
+  expect(view.node('#ranking-trend-chart').innerHTML).toContain('<polyline class="chart-profit"');
 });
 
 test("ranking distinguishes losses from unknown margins and refreshes all amounts", async () => {
@@ -346,4 +348,44 @@ test('ranking labels wallet estimates, same-day estimates and included tariff di
   expect(view.node('#profit-note').textContent).toContain('钱包估值 2 笔 4')
   expect(view.node('#profit-note').textContent).toContain('已含核查调差 1')
   expect(view.node('#ranking-body').innerHTML).toContain('同日估算')
+})
+
+test('curve selection preserves date, filters and page on refresh and handles no revenue', async () => {
+  const view = await renderer(2)
+  const data = { ranking: { ...snapshot(25).ranking, excludeInternal: false, trend: { days: 30, points: [
+    { date: '2027-01-01', revenueCny: 0, probeCostCny: 2, margin: null },
+    { date: '2027-01-02', revenueCny: 10, probeCostCny: 1, margin: -0.5 },
+  ] } } }
+  view.renderRanking(data)
+  const chart = view.node('#ranking-trend-chart')
+  expect(view.node('#trend-share').textContent).toBe('10%')
+  chart.onkeydown({ key: 'ArrowLeft', preventDefault() {} })
+  view.node('#curves-probe').onclick()
+  view.renderRanking(data)
+  const params = new URL(view.urls.at(-1)).searchParams
+  expect(Object.fromEntries(params)).toEqual({ page: '2', days: '30', excludeInternal: 'false', curves: 'probe' })
+  expect(selectedCurves(params).map(c => c.id)).toEqual(['probe'])
+  expect(chart.innerHTML).toContain('class="chart-probe"')
+  expect(chart.innerHTML).not.toContain('chart-total')
+  expect(view.node('#trend-date').textContent).toBe('01-01')
+  expect(view.node('#trend-share').textContent).toBe('—')
+  view.node('#curve-probe').onclick()
+  expect(chart.innerHTML).toContain('点选上方指标')
+  expect(selectedCurves(new URL(view.urls.at(-1)).search)).toHaveLength(0)
+  view.node('#curves-all').onclick()
+  expect(chart.innerHTML).toContain('chart-axis-right')
+  expect(selectedCurves(new URL(view.urls.at(-1)).search)).toHaveLength(6)
+  expect(selectedCurves('?curves=unknown')).toEqual(selectedCurves(''))
+})
+
+test('negative margins use a separate percent scale without clipping or currency labels', () => {
+  const points = [0.9, -0.5].map((margin, i) => ({ sampledAt: i, margin, probeCostCny: 3 + i }))
+  const draw = (ids: string) => historyChartMarkup(points, {
+    ...curveOptions(selectedCurves('?curves=' + ids), points, true), externalLegend: true,
+  })
+  const mixed = draw('rate,probe')
+  expect(mixed).toContain('毛利率：-50%')
+  expect(mixed).toContain('chart-axis-right')
+  expect(mixed).not.toMatch(/chart-clipped-point|NaN|Infinity|foreignObject/)
+  expect(draw('rate')).not.toMatch(/chart-axis-right|元/)
 })

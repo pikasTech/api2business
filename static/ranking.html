@@ -40,14 +40,21 @@
         </div>
       </div>
       <div class="trend-summary"><strong id="ranking-window-totals"></strong><p id="ranking-window-evidence"></p></div>
-      <div class="trend-values">
-        <div>日期<b id="trend-date"></b></div>
-        <div>折算收入<b id="trend-revenue"></b></div>
-        <div>供应商成本<b id="trend-cost"></b></div>
-        <div>探活成本<b id="trend-probe"></b></div>
-        <div>毛利<b id="trend-profit"></b></div>
-        <div>毛利率<b id="trend-rate"></b></div>
-        <div>个人自用<b id="trend-self"></b></div>
+      <div class="curve-toolbar">
+        <span>日期 <b id="trend-date"></b></span>
+        <span>探活占收入 <b id="trend-share"></b></span>
+        <div>
+          <button type="button" id="curves-probe">只看探活</button>
+          <button type="button" id="curves-all">显示全部</button>
+        </div>
+      </div>
+      <div class="trend-values" role="group" aria-label="点选指标显示或隐藏曲线">
+        <button id="curve-revenue" type="button" aria-pressed="true" aria-controls="ranking-trend-chart"><span>折算收入</span><b id="trend-revenue"></b></button>
+        <button id="curve-cost" type="button" aria-pressed="false" aria-controls="ranking-trend-chart"><span>供应商成本</span><b id="trend-cost"></b></button>
+        <button id="curve-probe" type="button" aria-pressed="true" aria-controls="ranking-trend-chart"><span>探活成本</span><b id="trend-probe"></b></button>
+        <button id="curve-profit" type="button" aria-pressed="true" aria-controls="ranking-trend-chart"><span>毛利</span><b id="trend-profit"></b></button>
+        <button id="curve-rate" type="button" aria-pressed="false" aria-controls="ranking-trend-chart"><span>毛利率</span><b id="trend-rate"></b></button>
+        <button id="curve-self" type="button" aria-pressed="true" aria-controls="ranking-trend-chart"><span>个人自用</span><b id="trend-self"></b></button>
       </div>
       <figure class="ranking-trend-figure"><svg id="ranking-trend-chart" role="slider" tabindex="0" aria-valuemin="0" viewBox="0 0 1000 260" aria-label="按日期查看收入、毛利、探活成本和个人自用，可用左右方向键"></svg><figcaption id="trend-detail"></figcaption></figure>
     </section>
