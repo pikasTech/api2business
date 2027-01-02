@@ -1,3 +1,5 @@
+import { compareProbeCosts } from "./probe-cost-comparison";
+import { boundedErrorMessage } from "./operation-error";
 import { marginStatus } from "./upstream-margin-monitor";
 import { channelHealth } from "./observability-channels";
 import { observationPath } from "./observation-path";
@@ -13,7 +15,7 @@ import { configuredWalletKey, preferSharedWalletBalance, usageBalanceSourceAt } 
 import { readUpstreamValuationPolicy } from "./upstream-valuation";
 import { statSync } from "node:fs";
 import { dailyCostSql, dailyWalletCosts } from "./observability-costs";
-import { probeCostReport, probeCostSql } from "./observability-probe-costs";
+import { probeCostReport, probeCostSql, probeRequestCostSql } from "./observability-probe-costs";
 import { probeCoverageKeys, taskScopeSourceCoverage, sourceCoverageFacts, sourceCoverageSql } from "./observability-source-coverage";
 import {
   consumptionStallSql,
@@ -164,6 +166,7 @@ export function costGovernance(facts: Row, cache: Row[], config: AppConfig, end:
 export function observerCoverage(instances: Row[], start: string, end: string) {
   const from=Date.parse(start), until=Date.parse(end);
   let cursor=from, coveredMs=0, failedWrites=0, unlocatedFailedWrites=0, lifetimeFailedWrites=0;
+  let invalidWriteHistories=0;
   for (const instance of instances) {
     const left=Math.max(from,Date.parse(iso(instance.started_at) ?? "")), right=Math.min(until,Date.parse(iso(instance.last_seen_at) ?? ""));
     if (right>Math.max(left,cursor)) coveredMs += right-Math.max(left,cursor);
@@ -172,18 +175,21 @@ export function observerCoverage(instances: Row[], start: string, end: string) {
     lifetimeFailedWrites+=lifetime;
     let times=instance.failed_write_times;
     if (typeof times==='string') {
-      try { times=JSON.parse(times); } catch { times=null; }
+      try { times=JSON.parse(times); } catch { times=null; invalidWriteHistories++; }
     }
     if (Array.isArray(times)) {
-      failedWrites+=times.filter((at:unknown)=>typeof at==='string'&&Date.parse(at)>=from&&Date.parse(at)<until).length;
+      const stamps=times.map((at:unknown)=>typeof at==="string" ? Date.parse(at) : NaN);
+      const invalid=stamps.filter((at:number)=>!Number.isFinite(at)).length;
+      if (invalid) { invalidWriteHistories++; unlocatedFailedWrites+=invalid; }
+      failedWrites+=stamps.filter((at:number)=>at>=from&&at<until).length;
     } else {
       // Legacy counters have no timestamps: retain uncertainty, never invent a clean window.
       unlocatedFailedWrites+=lifetime;
     }
   }
   return { coveredSeconds: coveredMs/1000, windowSeconds: (until-from)/1000, failedWrites,
-    lifetimeFailedWrites,unlocatedFailedWrites,
-    complete: coveredMs >= until-from && failedWrites===0 && unlocatedFailedWrites===0, instances };
+    lifetimeFailedWrites,unlocatedFailedWrites,invalidWriteHistories,
+    complete: coveredMs >= until-from && failedWrites===0 && unlocatedFailedWrites===0 && !invalidWriteHistories, instances };
 }
 
 export class OperationalObservability {
@@ -278,7 +284,7 @@ export class OperationalObservability {
     const rates=await this.store.observedCostRates(costEvidenceStart(window.start,window.end),window.end);
     const query=await this.reads.query<Row>({key:`observability.costs:${window.start}:${window.end}`,
       kind:"observability.costs",sql:dailyCostSql,
-      parameters:[window.start,window.end,JSON.stringify(rates.map((r:Row)=>({...r,at:iso(r.at)}))),this.config.monitor.timezone],
+      parameters:[window.start,window.end,JSON.stringify(rates.map((r:Row)=>({...r,at:iso(r.at)}))),this.config.monitor.timezone,this.relayIds()],
       priority:"manual",cacheMode:"bypass-cache"});
     const facts=row(query.rows[0]?.facts);
     const cache=await this.store.getUpstreamUsageCache([]);
@@ -300,6 +306,50 @@ export class OperationalObservability {
     await this.store.completeSnapshot(`observability:${id}`,"observability.costs.v1",payload,capturedAt);
     return payload;
   }
+  async compareProbeCosts(start:string,end:string,scope:string|null) {
+    if (!this.config.observability) throw Error("observability is not configured in owning YAML");
+    const window = observationWindow(start,end);
+    if (!start || !end || window.seconds > 86400) throw Error("invalid probe cost comparison: supply start and end within 24 hours");
+    const scopes = this.config.operations.upstreamSchedulingV2?.scopes ?? {};
+    if (scope !== null && !Object.hasOwn(scopes,scope)) throw Error("invalid probe cost scope");
+    const policy = scope ? scopes[scope] : undefined;
+    const interval = Math.max(0,...Object.values(scopes).map(s=>s.fingerprintIdleIntervalSeconds ?? 0));
+    const lookback = window.seconds + interval + this.config.sub2api.idleProbe.roundTimeoutSeconds;
+    const since = new Date(Date.parse(window.start)-lookback*1000).toISOString();
+    const timezone = this.config.monitor.timezone;
+    const errors:Record<string,string> = {};
+    async function read<T>(stage:string,run:()=>Promise<T>) {
+      try { return await run(); }
+      catch (error) { errors[stage]=boundedErrorMessage(error); return null; }
+    }
+    const [query,entries,cache] = await Promise.all([
+      (async()=>{
+        const rates = await read("rates",()=>this.store.observedCostRates(since,window.end));
+        if (!rates) return null;
+        return read("usage",()=>this.reads.query<Row>({
+          key:`observability.probe-requests:${since}:${window.end}`,kind:"observability.probe-costs",
+          sql:probeRequestCostSql,parameters:[since,window.end,JSON.stringify(rates),timezone,this.relayIds()],
+          setupStatements:["SET LOCAL jit = off"],priority:"manual",cacheMode:"bypass-cache",
+        }));
+      })(),
+      read("rounds",()=>this.store.idleProbeRequestEvidence(since,window.end)),
+      read("walletCache",()=>this.store.getUpstreamUsageCache([])),
+    ]);
+    const metadata = {window,scope,timezone,errors,valuesPrinted:false,mutation:false};
+    if (!query) return {...metadata,ok:false};
+    const sources = {queryStartedAt:query.queryStartedAt,queryCompletedAt:query.queryCompletedAt,
+      queueDurationMs:query.queueDurationMs,queryDurationMs:query.queryDurationMs};
+    const result = await read("attribution",async()=>compareProbeCosts(query.rows,entries ?? [],cache ?? [],window,
+      scope,policy?.platform,policy?.fingerprintThresholdPercent == null ? undefined : policy.fingerprintThresholdPercent/100));
+    if (!result) return {...metadata,ok:false,sources};
+    const {previous,current} = result;
+    if (!entries) return {...metadata,ok:false,sources,previous:{total:previous.total,iqTest:previous.iqTest},
+      current:{total:current.total,iqTest:current.iqTest}};
+    const ok = !Object.keys(errors).length && [previous,current].every(r=>
+      !r.fingerprint.invalidAccountIds.length && !r.automatic.missingQuestions && !r.manual.missingQuestions);
+    return {...metadata,...result,ok,sources};
+  }
+
   async probeCosts(days = 7,end?: string | null,refresh = false) {
     if (!this.config.observability) throw new Error("observability is not configured in owning YAML");
     if (!Number.isInteger(days) || days < 1 || days > 90) throw new Error("days must be an integer from 1 to 90");
@@ -343,7 +393,7 @@ export class OperationalObservability {
     if (!since) throw Error("invalid probe cost timezone");
     const read = (start:string) => this.reads.query<Row>({
       key:`observability.probe-costs:${days}:${asOf}:${start}`,
-      kind:"observability.probe-costs",sql:probeCostSql,parameters:[start,asOf,rateJson,timezone],
+      kind:"observability.probe-costs",sql:probeCostSql,parameters:[start,asOf,rateJson,timezone,this.relayIds()],
       // A wide window can trigger seconds of JIT compilation for one read.
       // The broker runs setup and query together in its read-only transaction.
       setupStatements:["SET LOCAL jit = off"],
@@ -399,7 +449,8 @@ export class OperationalObservability {
       this.reportCoverage(window),
       this.reportWallets(window),
       channelHealth(this.reads,window),
-      marginStatus(this.config,this.store).catch(()=>({ok:false,status:"unavailable"})),
+      marginStatus(this.config,this.store).catch(error=>({ok:false,status:"unavailable",
+        stage:"upstream-margin",error:boundedErrorMessage(error)})),
     ]);
     const facts=row(query.rows[0]?.facts);
     const {cache, capturedAt, consumptionStalls} = walletSnapshot;
@@ -449,6 +500,10 @@ export class OperationalObservability {
     return payload;
   }
 
+  private relayIds() {
+    return JSON.stringify(this.config.ranking?.relayApiKeyIds ?? []);
+  }
+
   private ultraFastGroups() {
     return this.config.operations.upstreamSchedulingV2?.scopes.codex?.ultraFastGroupIds ?? [];
   }
@@ -456,7 +511,7 @@ export class OperationalObservability {
   private async reportUsage(window:ReturnType<typeof observationWindow>) {
     const rates=await this.store.observedCostRates(window.start,window.end);
     return await this.reads.query<Row>({ key:`observability:${window.start}:${window.end}`,kind:"observability.window",sql:observabilitySql,
-      parameters:[window.start,window.end,JSON.stringify(rates.map((r:Row)=>({...r,at:iso(r.at)}))),JSON.stringify(this.ultraFastGroups())],priority:"manual",cacheMode:"bypass-cache" });
+      parameters:[window.start,window.end,JSON.stringify(rates.map((r:Row)=>({...r,at:iso(r.at)}))),JSON.stringify(this.ultraFastGroups()),this.relayIds()],priority:"manual",cacheMode:"bypass-cache" });
   }
 
   private async reportWallets(window:ReturnType<typeof observationWindow>) {
@@ -480,8 +535,9 @@ export class OperationalObservability {
         queryStartedAt:sourceQuery.queryStartedAt,queryCompletedAt:sourceQuery.queryCompletedAt,
         queueDurationMs:sourceQuery.queueDurationMs,queryDurationMs:sourceQuery.queryDurationMs};
     } catch (error) {
-      console.error(JSON.stringify({component:"observability-source-coverage",error:error instanceof Error ? error.message : String(error)}));
-      return {...taskScopeSourceCoverage(null),status:"unavailable",complete:false,error:"source_coverage_query_failed"};
+      const detail=boundedErrorMessage(error);
+      console.error(JSON.stringify({component:"observability-source-coverage",error:detail}));
+      return {...taskScopeSourceCoverage(null),status:"unavailable",complete:false,error:"source_coverage_query_failed",detail};
     }
   }
 }

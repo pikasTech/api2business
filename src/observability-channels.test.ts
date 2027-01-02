@@ -47,7 +47,7 @@ test.skipIf(!process.env.TEST_OPERATIONS_POOL)("native history and customer samp
         CREATE TEMP TABLE accounts(id bigint,name text,type text,platform text,credentials jsonb,deleted_at timestamptz);
         CREATE TEMP TABLE usage_logs(id int,account_id bigint,group_id bigint,api_key_id bigint,created_at timestamptz,
           request_id text,requested_model text,model text,upstream_model text,stream boolean,first_token_ms int,
-          actual_cost numeric,rate_multiplier numeric);
+          actual_cost numeric,rate_multiplier numeric,user_id bigint);
         CREATE TEMP TABLE ops_error_logs(id int,account_id bigint,group_id bigint,api_key_id bigint,created_at timestamptz,
           request_id text,requested_model text,model text,upstream_model text,error_phase text,error_type text,
           status_code int,upstream_status_code int,network_error_type text,inbound_endpoint text,is_business_limited boolean,
@@ -57,15 +57,17 @@ test.skipIf(!process.env.TEST_OPERATIONS_POOL)("native history and customer samp
         INSERT INTO users VALUES (1,'internal','admin'),(2,'external','user');
         INSERT INTO api_keys VALUES (1,1,'monitor'),(2,2,'regular'),(3,2,'api2business-probe-test');
         INSERT INTO usage_logs SELECT n,10,CASE WHEN n=4 THEN 42 ELSE 727 END,LEAST(n,3),
-          '${start}','ok'||n,NULL,'main',NULL,true,n*10,1,1 FROM generate_series(1,4) n;
+          '${start}','ok'||n,NULL,'main',NULL,true,n*10,1,1,LEAST(n,2) FROM generate_series(1,4) n;
         UPDATE usage_logs SET api_key_id=2 WHERE id=4;
         INSERT INTO ops_error_logs(id,group_id,api_key_id,created_at,request_id,status_code)
           SELECT n,727,n,'${start}','err'||n,400 FROM generate_series(1,3) n;
         INSERT INTO ops_system_logs(id,api_key_id,created_at,request_id,message)
           VALUES(1,1,'${start}','missing','openai_usage.success_missing_usage');`);
-      const [report]=await tx.unsafe(observabilitySql,[start,end,"[]","[727]"]);
-      expect(report.facts).toMatchObject({succeeded:2,failed:1,excludedAdminRecords:2,excludedProbeRecords:2,
-        taskScope:{succeeded:2,failed:1},ultraFast:{succeeded:1,failed:1,ttftP95Ms:20,costAccounts:[{records:1}]}});
+      const [report]=await tx.unsafe(observabilitySql,[start,end,"[]","[727]","[]"]);
+      // A test-like key is isolated from SLO samples, but its customer debit
+      // still belongs in the non-probe cost ledger.
+      expect(report.facts).toMatchObject({costAccounts:[{records:4}],succeeded:2,failed:1,excludedAdminRecords:2,excludedProbeRecords:2,
+        taskScope:{succeeded:2,failed:1},ultraFast:{succeeded:1,failed:1,ttftP95Ms:20,costAccounts:[{records:2}]}});
       const [warnings]=await tx.unsafe(sourceCoverageSql,[start,end,"[]"]);
       expect(warnings.coverage).toMatchObject({excludedAdminRecords:1,unrepresentedRequests:0});
     });

@@ -78,6 +78,16 @@ bun skills/api2business/scripts/api2business-cli.ts observability funding \
 
 ## 毛利复核
 
+- [ ] 用户问现价、利润率或是否亏损时只读试算。保留现行倍率，不能把目标毛利反推值写回。
+  例如线上是 56 倍时，按 56 倍下的实际扣费核算，不能再乘一次，也不改成 2 倍。
+  分别核对输入、缓存读写、输出的数量、售价和供应商价。
+- [ ] 区分固定订阅费、已含额度的新增成本和按量采购。
+  按[用量毛利](../../../docs/specs/user-usage.md#用量毛利)处理未分摊月费。
+  按[报告标识](../../../docs/specs/upstream-management.md#上游与号池的报告标识)列上游和号池。
+- [ ] 按[探活归属](../../../docs/specs/user-usage.md#探活归属与计价)复核。
+  从折算收入中各扣一次客户供应商成本和探活成本。个人自用另列。
+  IQ Test 明细不再扣一次，监控补款不算采购。查涨幅用[探活前后对比](observability.md#探活前后对比)。
+
 在仓库根执行一次。默认 7 天，长窗口用 30 天。只看汇总时省略 `--check`。
 
 ```bash
@@ -98,7 +108,7 @@ bun skills/api2business/scripts/api2business-cli.ts observability margin --days 
   选同一完整日或固定样本复测。不同时间的总额不能直接归因为调价。
 - [ ] 按[用量毛利](../../../docs/specs/user-usage.md#用量毛利)看缺价和估算。
   `detectedProfitCny` 仅含实测倍率的销售。`sameDayCostCny` 已计入缺价估算。
-  IQ Test 费用已含在探活内。个人自用另列。核对通过不代表所有单价都已实证。
+  核对通过不代表所有单价都已实证。
 - [ ] 仅在修改计价、缓存或分段逻辑时，用同一批请求对比短窗、长窗和增量。
   用真实数据库驱动覆盖预编译开关、冷暖缓存、失败区间、零成本和降价边界。
   保留负毛利，核对失败退出码、可用结果和下一步定位信息。

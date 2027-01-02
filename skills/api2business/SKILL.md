@@ -9,7 +9,9 @@ description: >-
 
 - 本技能遵循 Skill(cli-spec)。
 - 向用户报告上游或号池时，按[报告标识](../../docs/specs/upstream-management.md#上游与号池的报告标识)
-  一起给出名称、URL 和对应编号。核算包月上游先查[用量毛利](../../docs/specs/user-usage.md#用量毛利)。
+  一起给出名称、URL 和对应编号。试算现价、包月和缓存差异先看[毛利复核](references/accounting.md#毛利复核)。
+- 查监控补款或改频前后成本，直接用[探活前后对比](references/observability.md#探活前后对比)。
+  同时核对当前调度时用[单域复盘](references/upstream-scheduling.md#自动探活复盘清单)加 `--compare`。
 
 HWLAB 智商测试已有图但画质变差，或怀疑调度降档慢，直接按
 [画质与调度归因](../../docs/specs/runtime-control.md#画质与调度归因)执行 `pelican audit`。
@@ -145,7 +147,7 @@ bun skills/api2business/scripts/api2business-cli.ts --config config/api2business
 ```
 
 - `native` 是唯一 L1 实例的生命周期入口，实际运行方式由配置选择；生命周期操作不得创建第二个业务实例。
-- reviewed PR 合入后，从干净提交树构建再 `--no-build` 替换 L1 的顺序见
+- PR 合入后，从干净提交树构建并替换 L1 的顺序见
   [部署参考](../../docs/reference/deployment.md#已提交树重建并替换-l1)。
 - API 应快速返回作业 ID，长流程由 worker 执行。
 - 数据库读取使用应用内排队读取通道，不从外部脚本直接连接业务数据库。

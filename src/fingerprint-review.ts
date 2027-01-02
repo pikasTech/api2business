@@ -1,8 +1,24 @@
-import { fingerprintScores } from "../../../../src/probe-outcomes";
+import { fingerprintScores } from "./probe-outcomes";
 
 type Row = Record<string, unknown>;
 const row = (value: unknown): value is Row => !!value && typeof value === "object" && !Array.isArray(value);
 const finite = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
+
+// The sampling decision precedes the request. Use the round clock, never the
+// time of a later replay or the end of a potentially slow HTTP response.
+export function idleSkipIssue(x: Row, roundAt: number): string | null {
+  const plan = x.fingerprintSampling;
+  if (!row(plan) || plan.reason !== "idle_previous_low" || plan.scheduled !== false) return null;
+  if (x.selection !== "rotation" || x.businessIdle !== true || x.hotAccountRequestCount !== 0)
+    return "not_idle_rotation";
+  if (x.qualityOk !== true || x.ordinaryLogRecorded !== true) return "ordinary_unconfirmed";
+  if (x.fingerprint != null) return "unexpected_fingerprint";
+  if (!finite(plan.intervalSeconds) || plan.intervalSeconds <= 0 ||
+      !finite(plan.idleWindowSeconds) || plan.idleWindowSeconds <= 0) return "missing_interval";
+  const age = roundAt - Date.parse(String(plan.lastFingerprintAt));
+  if (!Number.isFinite(age) || age < 0) return "invalid_reference_time";
+  return age >= plan.intervalSeconds * 1000 ? "expired_reference" : null;
+}
 
 // Count observations over the requested interval. The live ranking uses its own rolling window.
 export class FingerprintReview {
@@ -19,12 +35,13 @@ export class FingerprintReview {
   private missing = 0;
   private scheduled = 0;
   private skipped = 0;
+  private readonly idleIssues = new Map<string,number>();
   private readonly idle = {scheduled:0, skipped:0};
   private readonly samplingReasons = new Map<string, number>();
 
   constructor(private readonly threshold?: number) {}
 
-  round(operationId: string, evidence: Row[]) {
+  round(operationId: string, evidence: Row[], roundAt: number) {
     const before = this.valid;
     let candy = false;
     for (const x of evidence) {
@@ -33,7 +50,12 @@ export class FingerprintReview {
       const plan = x.fingerprintSampling;
       if (row(plan) && typeof plan.reason === "string") {
         this.samplingReasons.set(plan.reason, (this.samplingReasons.get(plan.reason) ?? 0) + 1);
-        if (plan.scheduled === false && x.fingerprint == null && x.qualityOk === true && x.ordinaryLogRecorded === true) {
+        const issue = idleSkipIssue(x, roundAt);
+        if (issue) {
+          this.idleIssues.set(issue,(this.idleIssues.get(issue) ?? 0)+1);
+          this.invalid.add(id);
+        }
+        if (!issue && plan.scheduled === false && x.fingerprint == null && x.qualityOk === true && x.ordinaryLogRecorded === true) {
           if (plan.reason === "idle_previous_low") this.idle.skipped++;
           this.skipped++;
           continue;
@@ -80,7 +102,7 @@ export class FingerprintReview {
   }
 
   summary() {
-    return {sampling:{scheduled:this.scheduled, skipped:this.skipped, idle:this.idle, reasons:Object.fromEntries(this.samplingReasons)},
+    return {sampling:{scheduled:this.scheduled, skipped:this.skipped, idle:this.idle, idleIssues:Object.fromEntries(this.idleIssues), reasons:Object.fromEntries(this.samplingReasons)},
       groups:this.groups, withoutFingerprint:this.missing, attempted:this.sent, unsent:this.groups-this.sent,
       attemptedAccounts:this.attempted.size, scored:this.valid, scoredAccounts:this.scored.size,
       threshold:this.threshold ?? null, low:this.threshold == null ? null : this.low,

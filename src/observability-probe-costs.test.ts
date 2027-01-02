@@ -22,15 +22,6 @@ const cost=(day:string,account:number,group:number,model:string,extra:Record<str
 const report=(facts:Record<string,unknown>,cache:Record<string,unknown>[]=[])=>probeCostReport({days,accounts,groups,...facts},cache,config,
   {days:7,asOf:'2026-11-14T04:00:00.000Z',timezone:'Asia/Shanghai'});
 
-test('probe and user cost predicates are inverse and stay separate',()=>{
-  expect(probeCostSql).toContain("LOWER(COALESCE(k.name,'')) LIKE 'api2business-probe-%'");
-  expect(probeCostSql).toContain("LOWER(COALESCE(g.name,'')) LIKE 'api2business-probe-%'");
-  expect(probeCostSql).toContain("AND (u.api_key_id = ANY(ARRAY(SELECT id FROM probe_keys))");
-  expect(probeCostSql).toContain("OR u.group_id = ANY(ARRAY(SELECT id FROM probe_groups)))");
-  expect(probeCostSql).toContain("SELECT DISTINCT account_id FROM probe_costs");
-  expect(probeCostSql).not.toContain("OR id IN (SELECT account_id FROM probe_costs)");
-  expect(dailyCostSql).toContain("AND p.id IS NULL AND LOWER(COALESCE(g.name,'')) NOT LIKE 'api2business-probe-%'");
-});
 
 test('wallet valuation prices accounts whose provider multiplier is unknown',()=>{
   expect(probeCostSql).toContain('wallet_rate_cny');

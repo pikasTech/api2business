@@ -58,7 +58,9 @@
 ## 自动空闲探活选题
 
 - 每个作用域从 `idleProbeMode` 选一道题；缺省 `math`，`submit_sum` 跨域，`codex-custom`（加法）和 `codex-candy`（固定糖果题）仅限 Codex。
-- `features.idleProbe` 仍独立决定是否排程；通过 `config idle-probes --file <策略.json> [--confirm]` 预览或应用。
+- `features.idleProbe` 独立决定是否排程。
+  在仓库根执行 `config idle-probes --file <策略.json>` 预览本地 YAML，不带 `--over-api`。
+  仅在获准变更后加 `--confirm`，核对无关作用域未改，加载后按下方清单复验。
   糖果题沿用单次试验的题号、工具和回执校验，wrong_answer 表示答案错误，unexpected_text 表示首轮出现文字。
   糖果题配置见[糖果题提档](#糖果题提档)。`enabled` 可选，不传则不改启停。恢复 `math` 不删除历史。
 - 单工具题复用就绪的单账号隔离绑定，只试本轮所选模型，不切模型或回退数字题。缓存只观察回执轮。
@@ -119,7 +121,7 @@
 
 ### 自动指纹与糖果题双评分
 
-- 用 `config idle-probes --file <json>` 预览，核对后加 `--confirm`。
+- 按[选题配置](#自动空闲探活选题)设置。
   例 `{"codex":{"fingerprintBatchSize":2,"fingerprintThresholdPercent":95}}`。
   批量为每轮就绪账号中的前 N 个，决定可采集范围。设 0 同时停止采集和扣分。
   只对自动糖果题生效。模型按 `models` 顺序匹配，优先选择有独立参考项的模型。
@@ -147,7 +149,6 @@
 
 - 只调整 Codex 自动糖果题后的指纹频率。保留普通轮转、热门席位、恢复席位和轮次预算。
   不影响手动探活、IQ Test 鹈鹕绘图、指纹、重试或补采。
-  用 `config idle-probes` 写入 owning YAML，先预览，确认后加 `--confirm`。
   例 `{"codex":{"fingerprintHotEvery":5,"fingerprintStableEvery":10}}`。
   两项一起设置，要求已启用热门检测。两项均为 1 恢复每轮采集。未设置沿用原批量策略。
 - 按账号实际参加的自动糖果题计轮，取评分保留期内已持久化的去重结果。
@@ -157,32 +158,31 @@
   无历史低分时，最近连续通过且已落账的普通题不足 `candyMinimumPasses` 次时全测。
   这里的全测指每次入选均安排一组指纹，不改变排名或调度资格。
 - 可为历史低分的普通轮转账号设置闲置复测间隔。
-  用上面的配置入口写入 `{"codex":{"fingerprintIdleWindowSeconds":86400,"fingerprintIdleIntervalSeconds":3600}}`。
+  按[选题配置](#自动空闲探活选题)设置，例如  `{"codex":{"fingerprintIdleWindowSeconds":86400,"fingerprintIdleIntervalSeconds":3600}}`。
   前者是无业务用量的回看窗口，后者是指纹复测间隔。间隔为 0 或未设置时取消例外。
   热门检测关闭、未启用分档或两档都设为 1 时，闲置例外不生效。
   - 用[热门检测](#热门账号加密检测与恢复)相同的跨组业务用量口径。
-    近 24 小时有任一业务请求、热门席位或恢复中均不降频。
+    回看窗口内有任一业务请求、热门席位或恢复中均不降频。
     普通题照常发送。最近一次有效指纹必须来自同一模型、已落账且通过的普通题。
     此后的普通题须全部通过、已落账且仅因计划而没有指纹。
-  - 从该组指纹完成时间算起，未满 60 分钟可跳过指纹，到期后下次入选即复测。
+  - 从该组指纹完成时间算起，未满配置间隔可跳过指纹，到期后下次入选即复测。
     跳过不重置时间。时间缺失、来自未来、证据无效或本轮普通题异常时按原规则安排。
     只对可确认的闲置生效，不改变手动探活、业务调度资格和评分阈值。
   - 闲置分档以 `idle_previous_low` 标记，`every` 为空。
     记录窗口与间隔秒数、上次完成时间和本轮是否安排。复盘时分别统计到期和跳过。
-- 达到稳定条件后，热门席位或业务请求数达到热门门槛的账号每 5 轮采一次。
-  最近 5 题连续通过且当前低流量的账号每 10 轮采一次。
+- 达到稳定条件后，热门席位或业务请求数达到热门门槛的账号按 `fingerprintHotEvery` 采集。
+  最近 5 题连续通过且当前低流量的账号按 `fingerprintStableEvery` 采集。
   其余稳定账号按较短间隔采集。自上次有效指纹起计，换档不重置计数。
   当轮糖果答错、协议异常、未落账等立即追加完整一组，不重复发送。
   拒绝、限流、不可用及超时仍遵循[原停止条件](#自动指纹与糖果题双评分)。
 - 轮次证据 `fingerprintSampling` 记录原因、适用间隔、距上次有效指纹的轮数和是否安排。
   计划跳过不制造指纹结果，不算缺样或质量失败，不参与恢复通过计数。
   [复盘](#自动探活复盘清单)区分计划跳过、已安排未发送、发送失败与有效评分。
-  成本以用户用量的供应商价为准。日均 20 元为优化目标，不能以耗尽预算为由停测。
+  日均 20 元为优化目标。[巡检预算](../../../docs/specs/operational-observability.md#探活成本)由配置决定，不能以耗尽预算为由停测。
 
 ### 热门账号加密检测与恢复
 
 - 仅 Codex 自动糖果题启用，保留全员采集资格和原轮次预算，按[风险分档](#指纹风险分档抽检)决定是否采集。
-  用 `config idle-probes --file <策略.json>` 预览，确认后加 `--confirm`。
   配置示例为
   `{"codex":{"hotAccountWindowSeconds":900,"hotAccountMinimumRequests":3,"hotAccountProbeSlots":2,"hotAccountRecoverySlots":1,"hotAccountRecoveryPasses":2}}`。
   将 `hotAccountProbeSlots` 设为 0 可退回普通轮转和原有双评分。
@@ -209,7 +209,6 @@
   以[糖果题评分窗口](#codex-糖果题轮转和扣分)内计分次数减去答错次数和异常次数，得到完整通过次数。
   只有答案、工具调用和回执都正确才算通过。按账号滚动统计，无须连续，不累计过期样本。
 - `operations.upstreamSchedulingV2.scopes.codex.candyMinimumPasses` 为 2 到 5 的整数。
-  通过 `config idle-probes --file <策略.json>` 预览，再加 `--confirm` 写入 owning YAML。
   示例为 `{"codex":{"mode":"codex-candy","candyMinimumPasses":3}}`。应用后按[调度发布复验](#调度发布复验)核对。
 - 未达标的动态账号使用 `maximumPriority`。之前已提档的账号在重排时也回到尾档。
   这类账号不参与成本归一化、探索、暖启动或前排排名。达到门槛且已解除热门降权后，按现有分数重新排名。
@@ -237,6 +236,8 @@
 只传起点则查到当前。观察过程中复用同一起点，按轮次 ID 判断进展，不能累加重叠的窗口。
 命令只读已经落库的轮次，提前查询不能替代持续观察。
 修复后继续观察，分版本保留修复前后的失败和恢复证据。
+同时核对成本时加 `--compare`，读取 [comparison](observability.md#探活前后对比)。
+只查历史账单用该链接中的固定窗口命令，不必读取当前覆盖和计划。
 
 ```bash
 bun skills/api2business/scripts/api2business-cli.ts accounts idle-probe review \
@@ -253,6 +254,8 @@ bun skills/api2business/scripts/api2business-cli.ts accounts idle-probe review \
 - [ ] 核对 `fingerprint`。每组对应一次轮内指纹记录，`attempted` 为发过请求的组数，
   `unsent` 为未发请求，`withoutFingerprint` 为排除计划跳过后没有指纹记录的糖果题。
   `sampling` 单列安排数、计划跳过数和分档原因。
+  `sampling.idleIssues` 区分非闲置轮转、普通题未确认、有指纹仍报跳过、间隔或参考时间异常。
+  按[分档规则](#指纹风险分档抽检)核对异常账号，证据冲突的题不计入有效免测。
   `attemptedAccounts` 和 `scoredAccounts` 分别按实际发送和取得有效分数的账号去重。
   `low` 按当前配置阈值复算，阈值缺失时为 null。按 `reasons` 区分跳过、拒绝、超时和不可判分。
   关注 `roundsWithoutScores`，有探活轮次不代表已取得指纹。
@@ -287,7 +290,6 @@ bun skills/api2business/scripts/api2business-cli.ts accounts idle-probe review \
    重试不重新发题，也不补写零尝试记录。执行和保存同时失败时，保留两项脱敏原因。
    历史分页超时保留已读证据。historySource 为 partial-snapshot 时只取到快照首页，
    未看到的账号标 history_unavailable，不能按漏测或全覆盖报告。
-   换题成本见[探活成本](../../../docs/specs/operational-observability.md#探活成本)。
 
 ## 配置收口与事故复盘
 
@@ -1057,10 +1059,6 @@ bun skills/api2business/scripts/api2business-cli.ts upstream-scheduling-v2 revie
   错误行可能是切号中间记录，用户影响另查请求链。零命中仅适用于观察窗口。
 - [ ] 分开报告调度执行、`probeHealth`、实际用户影响。比较同账号多轮反转再判断防抖。
   桌面、手机核图要直接看到逐行进度或停调状态，新增入口要显示初始优先级和兜底提示。
-
-- 成本复盘先查 `observability probe-costs`，再按需对账。
-  逐请求关联要先用已知成功记录作阳性对照。对照也未命中时先检查关联键和时间窗，
-  不据此声称失败请求全部免费。计费边界见[探活成本](../../../docs/specs/operational-observability.md#探活成本)。
 
 ## 探活可达性与排序稳定性
 

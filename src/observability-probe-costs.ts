@@ -1,3 +1,4 @@
+import { directUsageSql, galleryKeyName, probeOwnerIdsSql } from "./probe-identity";
 import type { AppConfig } from "./config";
 import { observedRateEventsSql } from "./observability-sql";
 import { configuredWalletKey } from "./upstream-wallet";
@@ -21,26 +22,23 @@ const round = (value: number, digits = 6) => Number(value.toFixed(digits));
 export const PROBE_COST_TOP_N = 10;
 export const PROBE_COST_DAY_TOP_N = 3;
 
-// Probe costs intentionally use the inverse predicate of dailyCostSql. Both keep the
-// same probe identity: monitor user, api2business-probe-* key, or probe group.
-export const probeCostSql = `WITH ${observedRateEventsSql}, probe_keys AS (
-  SELECT k.id FROM api_keys k LEFT JOIN users u ON u.id=k.user_id
-  WHERE u.email='monitor-user@sub2api.platform-infra.local'
-    OR LOWER(COALESCE(k.name,'')) LIKE 'api2business-probe-%'
-), probe_groups AS (
-  SELECT g.id FROM groups g WHERE LOWER(COALESCE(g.name,'')) LIKE 'api2business-probe-%'
-), usage AS (
-  SELECT u.account_id,u.group_id,u.created_at,u.actual_cost,u.rate_multiplier,
+// Keep the daily report aggregated in PostgreSQL. Only a fixed comparison
+// needs request keys and per-debit pricing for attribution.
+function costQuery(byRequest: boolean) {
+  const keys = byRequest ? "id,request_id,created_at,is_iq,cache_read_tokens," : "";
+  return `WITH ${observedRateEventsSql}, usage AS (
+  SELECT ${byRequest ? `u.id,u.request_id,u.cache_read_tokens,
+    COALESCE(k.name='${galleryKeyName}',false) AS is_iq,` : ""}
+    u.account_id,u.group_id,u.created_at,u.actual_cost,u.rate_multiplier,
     COALESCE(u.input_tokens,0)::bigint AS input_tokens,
     COALESCE(u.output_tokens,0)::bigint AS output_tokens,
     (u.created_at AT TIME ZONE $4)::date AS day,
     COALESCE(NULLIF(TRIM(u.requested_model),''),NULLIF(TRIM(u.model),''),'unknown') AS model
   FROM usage_logs u
+  ${byRequest ? "LEFT JOIN api_keys k ON k.id=u.api_key_id" : ""}
   WHERE u.created_at >= $1::timestamptz AND u.created_at < $2::timestamptz
-    -- Two array probes let PostgreSQL combine the existing (identity, time)
-    -- indexes. OR keeps a request matching both identities counted once.
-    AND (u.api_key_id = ANY(ARRAY(SELECT id FROM probe_keys))
-      OR u.group_id = ANY(ARRAY(SELECT id FROM probe_groups)))
+    AND u.user_id = ANY(ARRAY(${probeOwnerIdsSql}))
+    AND ${directUsageSql}
 ), rate_intervals AS MATERIALIZED (
   SELECT account_id,at,rate_cny,wallet_rate_cny,
     LEAD(at) OVER (PARTITION BY account_id ORDER BY at,rate_cny) AS next_at
@@ -52,7 +50,7 @@ export const probeCostSql = `WITH ${observedRateEventsSql}, probe_keys AS (
     AND rate.at<=u.created_at
     AND (rate.next_at IS NULL OR u.created_at<rate.next_at)
 ), probe_costs AS (
-  SELECT to_char(day,'YYYY-MM-DD') AS day,account_id,group_id,model,COUNT(*)::int AS records,
+  SELECT ${keys}to_char(day,'YYYY-MM-DD') AS day,account_id,group_id,model,COUNT(*)::int AS records,
     SUM(input_tokens)::bigint AS input_tokens,SUM(output_tokens)::bigint AS output_tokens,
     COUNT(*) FILTER (WHERE actual_cost IS NOT NULL AND actual_cost>=0
       AND rate_multiplier IS NOT NULL AND rate_multiplier>0)::int AS rate_eligible_records,
@@ -72,8 +70,14 @@ export const probeCostSql = `WITH ${observedRateEventsSql}, probe_keys AS (
     COUNT(*) FILTER (WHERE actual_cost IS NULL OR actual_cost<0
       OR rate_multiplier IS NULL OR rate_multiplier<=0)::int AS billing_fields_missing_records,
     MIN(created_at) AS first_at,MIN(rate_at) AS first_rate_at,MAX(rate_at) AS last_rate_at
-  FROM cost_usage GROUP BY day,account_id,group_id,model
-), days AS (
+  FROM cost_usage GROUP BY ${keys}day,account_id,group_id,model
+)`;
+}
+
+export const probeRequestCostSql = `${costQuery(true)}
+SELECT p.*,a.platform FROM probe_costs p LEFT JOIN accounts a ON a.id=p.account_id`;
+
+export const probeCostSql = `${costQuery(false)}, days AS (
   SELECT to_char(day,'YYYY-MM-DD') AS day,
     (day::timestamp AT TIME ZONE $4) AS start_at,
     ((day + INTERVAL '1 day')::timestamp AT TIME ZONE $4) AS end_at
@@ -112,7 +116,7 @@ interface CostResolution {
 
 interface DayBucket { day: string; startAt: string; endAt: string }
 
-function emptyMetrics() {
+export function emptyMetrics() {
   return { requests:0,inputTokens:0,outputTokens:0,knownRecords:0,missingRecords:0,knownCostCny:0,
     walletRateRecords:0,activeAccountIds:new Set<number>(),missingReasons:{} as Record<string,number> };
 }
@@ -123,7 +127,7 @@ function addReasons(target: Record<string, number>, source: Record<string, numbe
   for (const [reason, count] of Object.entries(source)) target[reason] = (target[reason] ?? 0) + count;
 }
 
-function metricsRow(metrics: Metrics) {
+export function metricsRow(metrics: Metrics) {
   const records = metrics.knownRecords + metrics.missingRecords;
   return {
     requests: metrics.requests,
@@ -138,6 +142,15 @@ function metricsRow(metrics: Metrics) {
     complete: records > 0 && metrics.missingRecords === 0,
     activeAccountCount: metrics.activeAccountIds.size,
     missingReasons: { ...metrics.missingReasons },
+  };
+}
+
+export function probePricer(cache: Row[]) {
+  const byAccount = new Map(cache.map(item => [Number(item.account_id),item]));
+  return (cost: Row) => {
+    const item = byAccount.get(Number(cost.account_id));
+    const multiplier = row(row(item?.last_success_result ?? item?.result).billingMultiplier);
+    return resolveCost(cost, {value:finite(multiplier.value),observedAt:iso(multiplier.observedAt)});
   };
 }
 
@@ -172,7 +185,7 @@ function resolveCost(cost: Row, cacheRate: { value: number | null; observedAt: s
   };
 }
 
-function addCost(target: Metrics, base: Row, resolution: CostResolution) {
+export function addCost(target: Metrics, base: Row, resolution: CostResolution) {
   target.requests += Number(base.records ?? 0);
   target.inputTokens += Number(base.input_tokens ?? 0);
   target.outputTokens += Number(base.output_tokens ?? 0);
@@ -180,7 +193,7 @@ function addCost(target: Metrics, base: Row, resolution: CostResolution) {
   target.missingRecords += resolution.missingRecords;
   target.knownCostCny += resolution.knownCostCny;
   target.walletRateRecords += resolution.walletRateRecords;
-  target.activeAccountIds.add(Number(base.accountId));
+  if (Number(base.accountId) > 0) target.activeAccountIds.add(Number(base.accountId));
   addReasons(target.missingReasons, resolution.missingReasons);
 }
 
@@ -212,7 +225,7 @@ export function probeCostReport(facts: Row, cache: Row[], config: AppConfig, opt
 }) {
   const accounts = new Map<number, Row>((facts.accounts ?? []).map((account: Row) => [Number(account.id), account]));
   const groups = new Map<number, Row>((facts.groups ?? []).map((group: Row) => [Number(group.id), group]));
-  const cacheByAccount = new Map(cache.map(item => [Number(item.account_id), item]));
+  const price = probePricer(cache);
   const allDays: DayBucket[] = (facts.days ?? []).map((day: Row) => ({
     day: String(day.day), startAt: iso(day.start_at), endAt: iso(day.end_at),
   })).filter((day: DayBucket): day is DayBucket => Boolean(day.startAt && day.endAt
@@ -224,10 +237,7 @@ export function probeCostReport(facts: Row, cache: Row[], config: AppConfig, opt
   const baseRows = (facts.probeCosts ?? []).map((cost: Row): Row => {
     const account = accounts.get(Number(cost.account_id)) ?? {};
     const group = groups.get(Number(cost.group_id)) ?? {};
-    const cacheRow = cacheByAccount.get(Number(cost.account_id));
-    const evidence = row(cacheRow?.last_success_result ?? cacheRow?.result);
-    const multiplier = row(evidence.billingMultiplier);
-    const resolution = resolveCost(cost, { value: finite(multiplier.value), observedAt: iso(multiplier.observedAt) });
+    const resolution = price(cost);
     const upstreamKey = configuredWalletKey(account.base_url, config.sub2api.newApiCredentials)
       ?? `unmapped-account-${String(cost.account_id)}`;
     return {

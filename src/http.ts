@@ -1095,12 +1095,24 @@ export function createHandler(
       }
       if (request.method === "GET" && url.pathname === "/api/observability/probe-costs") {
         if (!observability) return json({ok:false,error:"observability unavailable"},503);
-        const days = positiveInteger(url.searchParams.get("days") ?? "7",1);
-        if (days === null || days > 90) return json({ok:false,error:"days must be an integer from 1 to 90"},400);
+        const params = url.searchParams;
+        for (const key of params.keys()) {
+          if (!["days","start","end","scope","refresh"].includes(key) || params.getAll(key).length !== 1 || !params.get(key))
+            return json({ok:false,error:"expected unique nonempty days, start, end, scope or refresh"},400);
+        }
         try {
-          return json(await observability.probeCosts(days,url.searchParams.get("end"),url.searchParams.get("refresh") === "1"));
+          if (params.has("start")) {
+            if (params.has("days") || !params.has("end"))
+              return json({ok:false,error:"start requires end and cannot be combined with days"},400);
+            return json(await observability.compareProbeCosts(params.get("start")!,params.get("end")!,params.get("scope")));
+          }
+          if (params.has("scope")) return json({ok:false,error:"scope requires start and end"},400);
+          const days = positiveInteger(params.get("days") ?? "7",1);
+          if (days === null || days > 90) return json({ok:false,error:"days must be an integer from 1 to 90"},400);
+          return json(await observability.probeCosts(days,params.get("end"),params.get("refresh") === "1"));
         } catch (error) {
-          if (error instanceof Error && /invalid probe cost|days must/u.test(error.message)) return json({ok:false,error:error.message},400);
+          if (error instanceof Error && /invalid probe cost|invalid observation window|days must/u.test(error.message))
+            return json({ok:false,error:error.message},400);
           throw error;
         }
       }

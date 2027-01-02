@@ -2,17 +2,23 @@ import { internalKeysSql } from "./observability-sql";
 import { audioRequestSql } from "./scoring-error-policy";
 
 // Project just the join keys. Never copy full replies or nested evidence into a row per hop.
-export function probeCoverageKeys(entry: Record<string, unknown>) {
+export function probeRequestHops(entry: Record<string, unknown>) {
   const e = typeof entry.evidence === "string" ? JSON.parse(entry.evidence) : entry.evidence;
   if (!e || typeof e !== "object") return [];
   const requests = Array.isArray(e.requests) && e.requests.length ? e.requests : [e];
   const challenges = Array.isArray(e.fingerprint?.requests) ? e.fingerprint.requests : [];
   const id = (value: unknown) => typeof value === "string" && value.trim() ? value : null;
-  return [...requests, ...challenges].flatMap(hop => {
+  return [...requests, ...challenges].map((hop,index) => {
     const requestId = id(hop?.requestId);
     const clientRequestId = id(hop?.clientRequestId);
-    if (!requestId && !clientRequestId) return [];
-    return [{accountId:e.accountId, startedAt:hop.startedAt ?? e.startedAt, requestId, clientRequestId}];
+    return {accountId:e.accountId, startedAt:hop?.startedAt ?? e.startedAt, requestId, clientRequestId,
+      fingerprint:index >= requests.length};
+  });
+}
+
+export function probeCoverageKeys(entry: Record<string, unknown>) {
+  return probeRequestHops(entry).flatMap(({accountId,startedAt,requestId,clientRequestId}) => {
+    return requestId || clientRequestId ? [{accountId,startedAt,requestId,clientRequestId}] : [];
   });
 }
 

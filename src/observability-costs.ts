@@ -1,21 +1,17 @@
+import { nonProbeCostSql } from "./probe-identity";
 import { observedRateEventsSql } from "./observability-sql";
 
-// This query deliberately avoids error logs, SLO percentiles and user joins.
+// This query deliberately avoids error logs, SLO percentiles and per-request user joins.
 // Cost evidence remains independent when service-quality diagnostics are slow.
-export const dailyCostSql = `WITH ${observedRateEventsSql}, probe_keys AS (
-  SELECT k.id FROM api_keys k LEFT JOIN users u ON u.id=k.user_id
-  WHERE u.email='monitor-user@sub2api.platform-infra.local'
-    OR LOWER(COALESCE(k.name,'')) LIKE 'api2business-probe-%'
-), usage AS MATERIALIZED (
+export const dailyCostSql = `WITH ${observedRateEventsSql}, usage AS MATERIALIZED (
   SELECT u.account_id,u.created_at,u.actual_cost,u.rate_multiplier,
     (u.created_at AT TIME ZONE $4)::date::text AS day,
     u.created_at >= $1::timestamptz AND u.created_at < $2::timestamptz AS in_window,
     u.created_at >= $2::timestamptz - INTERVAL '24 hours' AS recent_24h
-  FROM usage_logs u LEFT JOIN probe_keys p ON p.id=u.api_key_id
-  LEFT JOIN groups g ON g.id=u.group_id
+  FROM usage_logs u
   WHERE u.created_at >= LEAST($1::timestamptz,$2::timestamptz - INTERVAL '24 hours')
     AND u.created_at < $2::timestamptz
-    AND p.id IS NULL AND LOWER(COALESCE(g.name,'')) NOT LIKE 'api2business-probe-%'
+    AND ${nonProbeCostSql}
 ), rate_intervals AS MATERIALIZED (
   -- Resolve rate history as bounded intervals instead of a per-row LATERAL.
   -- A million in-window usage rows made the correlated lookup alone exceed

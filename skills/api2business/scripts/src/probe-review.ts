@@ -1,12 +1,13 @@
+import { boundedErrorMessage } from "../../../../src/operation-error";
 import { probeHistoryPage } from "./probe-history-page";
 import { DateTime } from "luxon";
-import { checkPlanPenalties, FingerprintReview } from "./fingerprint-review";
+import { checkPlanPenalties, FingerprintReview } from "../../../../src/fingerprint-review";
 import { candyPlan } from "./candy-plan";
 import { readSnapshotAwaitingBackgroundRefresh } from "./snapshot-read";
 import type { AdminHttpClient } from "../../../../src/admin-http-client";
 
 type Client = Pick<AdminHttpClient, "idleProbeHistory" | "upstreamSchedulingV2Snapshot" | "idleProbeCoverage">
-  & Partial<Pick<AdminHttpClient, "upstreamSchedulingV2Plan">>;
+  & Partial<Pick<AdminHttpClient, "upstreamSchedulingV2Plan" | "compareProbeCosts">>;
 type Row = Record<string, any>;
 function accountId(row: Row): number {
   const id = Number(row.accountId);
@@ -15,7 +16,7 @@ function accountId(row: Row): number {
 }
 
 function requireSuccess(result: Row, source: string) {
-  if (result.ok !== true) throw new Error(source + "读取失败：" + (result.error ?? "未提供错误详情"));
+  if (result.ok !== true) throw new Error(source + "读取失败：" + (boundedErrorMessage(result) || "未提供错误详情"));
 }
 
 function rows(value: unknown, source: string): Row[] {
@@ -46,7 +47,7 @@ function coverageRows(coverage: Row) {
 }
 
 function message(error: unknown) {
-  return error instanceof Error ? error.message : String(error);
+  return boundedErrorMessage(error);
 }
 
 interface WindowOptions { since?: string | null; until?: string | null; threshold?: number; summary?: boolean }
@@ -145,12 +146,12 @@ export async function probeReview(client: Client, scope: string | null, windowMi
       if (r.status === "failed") failedRounds.push(r.operationId);
       statuses.set(r.status, (statuses.get(r.status) ?? 0) + 1);
       const evidence = rows(r.requestEvidence, "requestEvidence");
-      fingerprints.round(r.operationId,evidence);
+      fingerprints.round(r.operationId,evidence,t);
       if (balance?.checkFailed || r.errorSummary || r.attempted > evidence.length || r.status === "failed")
         issues.push({
           operationId: r.operationId,
           status: r.status,
-          error: r.errorSummary ?? (balance?.checkFailed ? "探活余额检查失败" : null),
+          error: r.errorSummary ? boundedErrorMessage(r.errorSummary) : (balance?.checkFailed ? "探活余额检查失败" : null),
           attempted: r.attempted,
           evidence: evidence.length,
         });
@@ -266,15 +267,29 @@ export async function probeReview(client: Client, scope: string | null, windowMi
   };
 }
 
+export async function readProbeComparison(client:Pick<Client,"compareProbeCosts">,start:string,end:string,scope:string|null) {
+  const from = timestamp(start,"--start"), to = timestamp(end,"--end");
+  if (from >= to || to > Date.now() || to-from > 86400000)
+    throw Error("探活对比需要开始早于结束、截止不晚于当前且不超过 24 小时");
+  if (scope != null && (!scope.trim() || scope.includes(","))) throw Error("探活对比只接受单个 --scope");
+  if (!client.compareProbeCosts) throw Error("缺少探活成本对比入口");
+  return client.compareProbeCosts(new Date(from).toISOString(),new Date(to).toISOString(),scope);
+}
+
 export async function readProbeReview(client: Client,
-  args: {scope:string|null;windowMinutes:number|null;since:string|null;until:string|null;summary:boolean},
+  args: {scope:string|null;windowMinutes:number|null;since:string|null;until:string|null;summary:boolean;compare?:boolean},
   policy?: {idleProbeMode?:string;fingerprintThresholdPercent?:number}) {
   const result = await probeReview(client,args.scope,args.windowMinutes,Date.now(),policy?.idleProbeMode==="codex-candy",{
     since:args.since,until:args.until,summary:args.summary,
     threshold:policy?.fingerprintThresholdPercent == null ? undefined : policy.fingerprintThresholdPercent/100,
   });
-  if (!args.summary) return result;
-  const {accounts, issues, ...summary} = result;
+  const comparison = args.compare
+    ? await readProbeComparison(client,result.start,result.end,result.scope)
+      .catch(error=>({ok:false,errors:{comparison:message(error)}})) : undefined;
+  const combined = {...result,ok:result.ok && (!comparison || comparison.ok === true),
+    ...(comparison ? {comparison} : {})};
+  if (!args.summary) return combined;
+  const {accounts, issues, ...summary} = combined;
   return {...summary,issueCount:issues.length,issues:issues.slice(0,3).map(issue => ({
     ...issue,error:typeof issue.error === "string" ? issue.error.slice(0,200) : issue.error,
   }))};

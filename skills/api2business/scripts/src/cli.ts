@@ -34,6 +34,7 @@ interface Parsed {
   wait: boolean;
   refresh: boolean;
   summary: boolean;
+  compare: boolean;
   id: string | null;
   workflowId: string | null;
   only: string | null;
@@ -254,7 +255,7 @@ export function parseArgs(args: string[]): Parsed {
   const configPath = value(args, "--config");
   if (!configPath) throw new Error("--config is required; run from the Api2Business repository root (where config/api2business.yaml exists) or pass --config <owning-YAML>");
   const optionNames = new Set(["--screen", "--over-api", "--config", "--target", "--id", "--workflow-id", "--only", "--request-id", "--limit", "--top", "--draws", "--component", "--tail", "--calls", "--days", "--account", "--accounts", "--group", "--start", "--end", "--since", "--until", "--day", "--period", "--cost-cny", "--unit-cost-cny", "--amount-cny", "--direction", "--category", "--description", "--plan-type", "--scope", "--selection", "--profile", "--session-ttl-seconds", "--burst-count", "--burst-interval", "--manifest", "--click-selector", "--selector", "--model", "--file", "--output", "--priority", "--capacity", "--rate-multiplier", "--groups", "--source-group", "--target-group", "--proxy-id", "--external-costs-json", "--base-url", "--mode", "--account-id", "--stage", "--suffix", "--rate", "--recharge-cny", "--remaining-usd", "--rounds", "--window-minutes", "--page", "--search", "--product", "--quantity", "--format", "--hub-id", "--state", "--before-id", "--idempotency-key", "--platform", "--pool-mode", "--upstream-model"]);
-  const flags = new Set(["--brief", "--resume", "--confirm", "--check", "--include-records", "--json", "--cache-only", "--refresh", "--summary", "--affected-only", "--api-key-stdin", "--template-only", "--ticket-stdin", "--code-stdin", "--card-code-stdin", "--full-page"]);
+  const flags = new Set(["--compare", "--brief", "--resume", "--confirm", "--check", "--include-records", "--json", "--cache-only", "--refresh", "--summary", "--affected-only", "--api-key-stdin", "--template-only", "--ticket-stdin", "--code-stdin", "--card-code-stdin", "--full-page"]);
   const command: string[] = [];
   flags.add("--wait");
   flags.add('--no-build');
@@ -268,7 +269,18 @@ export function parseArgs(args: string[]): Parsed {
     command.push(item);
   }
   const action = command.join(" ");
+  if (args.includes("--compare") && action !== "accounts idle-probe review")
+    throw Error("--compare 只适用于 accounts idle-probe review");
+  if (action === "observability probe-costs") {
+    if (args.includes("--start") && args.includes("--days")) throw Error("--start 和 --days 不能合用");
+    if (args.includes("--start") || args.includes("--scope")) {
+      if (!value(args,"--start") || !value(args,"--end")) throw Error("探活对比需要 --start ISO --end ISO，可选 --scope");
+    }
+  }
   const scopedOptions = new Map([
+    ["observability probe-costs", ["--start","--end","--days","--scope"]],
+    ["accounts idle-probe review", ["--scope","--window-minutes","--since","--until","--summary","--compare"]],
+    ["config idle-probes", ["--file","--confirm"]],
     ["profit daily", ["--day"]],
     ["profit daily-facts", ["--day"]],
     ["observability margin", ["--include-records","--days","--check"]],
@@ -353,6 +365,7 @@ export function parseArgs(args: string[]): Parsed {
     wait: args.includes("--wait"),
     refresh: args.includes("--refresh"),
     summary: args.includes("--summary"),
+    compare: args.includes("--compare"),
     id: value(args, "--id"),
     workflowId: value(args, "--workflow-id"),
     only: value(args, "--only"),
@@ -959,6 +972,10 @@ async function remote(parsed: Parsed, config: ReturnType<typeof loadConfig>, tar
     }
     if (parsed.command[1] === "costs") return compactObservation(await client.observationCosts(parsed.start,parsed.end),parsed.includeRecords);
     if (parsed.command[1] === "probe-costs") {
+      if (parsed.start && parsed.end) {
+        const { readProbeComparison } = await import("./probe-review");
+        return readProbeComparison(client,parsed.start,parsed.end,parsed.scope);
+      }
       const days = parsed.days ?? 7;
       if (days < 1 || days > 90) throw new Error("observability probe-costs --days must be from 1 to 90");
       return await client.observationProbeCosts(days,parsed.end);
@@ -1747,7 +1764,8 @@ export async function runCommand(args: string[]): Promise<void> {
     return emit(configureWalletReviews(parsed.configPath,parsed.file,parsed.confirm),parsed.json);
   }
   if (summaryCommand === 'config idle-probes') {
-    if (!parsed.file || parsed.overApiUrl) throw new Error('config idle-probes requires --file and targets the local owning YAML');
+    if (parsed.overApiUrl) throw Error('config idle-probes 只修改本地 YAML，请去掉 --over-api，使用 config idle-probes --file <scope-policy.json> 预览');
+    if (!parsed.file) throw Error('缺少策略文件，请使用 config idle-probes --file <scope-policy.json> 预览');
     const { configureIdleProbes } = await import("./configure-idle-probes");
     return emit(configureIdleProbes(parsed.configPath,parsed.file,parsed.confirm),parsed.json);
   }
@@ -1855,7 +1873,15 @@ export async function runCommand(args: string[]): Promise<void> {
   const routedResult = target.mode === "http" ? bindRuntimeCommands(result, target.baseUrl) : result;
   const output: Record<string, unknown> = { target: targetId, canonicalUrl: target.mode === "http" ? target.baseUrl : null, transport: target.mode === "embedded" ? "local-dispatcher" : "http", ...routedResult as Record<string, unknown> };
   if (output.ok === false) process.exitCode = 1;
-  if (!parsed.json && summaryCommand === "pelican audit") {
+  if (!parsed.json && (summaryCommand === "observability probe-costs" || parsed.compare)) {
+    const {formatProbeCosts} = await import("./probe-cost-output");
+    if (parsed.compare) {
+      const {comparison,...review}=output;
+      emit(review,false);
+      console.log(formatProbeCosts(comparison as Row));
+    } else console.log(formatProbeCosts(output));
+  }
+  else if (!parsed.json && summaryCommand === "pelican audit") {
     const {printAudit} = await import("./pelican-audit");
     printAudit(result as Parameters<typeof printAudit>[0],String(output.canonicalUrl));
   }
