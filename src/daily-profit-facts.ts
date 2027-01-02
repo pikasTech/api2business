@@ -1,3 +1,4 @@
+import { accountingAggregate } from "./accounting-aggregate";
 import { wechatRevenueSql, fundingParameter } from "./wechat-revenue";
 import { DateTime } from "luxon";
 import type { AppConfig } from "./config";
@@ -131,19 +132,6 @@ CROSS JOIN alipay
 CROSS JOIN wechat
 `;
 
-function number(value: unknown): number {
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? parsed : 0;
-}
-
-function integer(value: unknown): number {
-  return Math.max(0, Math.trunc(number(value)));
-}
-
-function decimal(value: unknown): number {
-  return Math.round(number(value) * 100_000_000) / 100_000_000;
-}
-
 export function parseCompletedProfitDay(day: string, timezone: string, nowMillis = Date.now()) {
   const window = parseAlipayRevenueWindow({ day, period: null }, timezone);
   const startMillis = DateTime.fromISO(window.startUtc).toMillis();
@@ -176,13 +164,14 @@ export async function collectDailyProfitFacts(
     priority,
     cacheMode: "bypass-cache",
   });
-  const row = query.rows[0] ?? {};
-  const openingRedeemable = decimal(row.opening_redeemable_balance);
-  const closingRedeemable = decimal(row.closing_redeemable_balance);
-  const rollbackFailedEvents = integer(row.rollback_failed_events);
+  const {number,integer} = accountingAggregate(query.rows,`日报 ${day}`);
+  const decimal = (field:string) => Math.round(number(field)*1e8)/1e8;
+  const openingRedeemable = decimal("opening_redeemable_balance");
+  const closingRedeemable = decimal("closing_redeemable_balance");
+  const rollbackFailedEvents = integer("rollback_failed_events");
   const unit = config.ranking?.balanceUnitCny;
-  const adjustments = integer(row.adjustments);
-  const credited = number(row.credited), reversed = number(row.reversed);
+  const adjustments = integer("adjustments"), missing = integer("missing_cash"), knownCny = decimal("wechat_cash");
+  const credited = number("credited"), reversed = number("reversed");
   const accountImportCosts = summarizeAccountImportCosts(config.operations.accountImportLedgerPath, { day });
   return {
     ok: true,
@@ -192,40 +181,40 @@ export async function collectDailyProfitFacts(
     dayComplete: window.complete,
     asOf: window.asOf,
     alipay: {
-      completedOrders: integer(row.completed_orders),
-      revenueCny: Math.round(number(row.revenue_cny) * 100) / 100,
+      completedOrders: integer("completed_orders"),
+      revenueCny: Math.round(number("revenue_cny") * 100) / 100,
     },
     wechat: {
       adjustments, credited, reversed, balanceUnitCny:unit ?? null,
-      estimatedAdjustments:integer(row.estimated_adjustments), freeUnits:decimal(row.free_units),
-      revenueCny: integer(row.missing_cash) ? null : decimal(row.wechat_cash),
+      estimatedAdjustments:integer("estimated_adjustments"), freeUnits:decimal("free_units"),
+      missing, knownCny, revenueCny: missing ? null : knownCny,
     },
     accountImportCosts,
     liability: {
       opening: {
-        users: integer(row.opening_users),
-        positiveUsers: integer(row.opening_positive_users),
-        signedBalanceUsd: decimal(row.opening_signed_balance),
+        users: integer("opening_users"),
+        positiveUsers: integer("opening_positive_users"),
+        signedBalanceUsd: decimal("opening_signed_balance"),
         redeemableBalanceUsd: openingRedeemable,
-        negativeBalanceUsd: decimal(row.opening_negative_balance),
+        negativeBalanceUsd: decimal("opening_negative_balance"),
       },
       closing: {
-        users: integer(row.closing_users),
-        positiveUsers: integer(row.closing_positive_users),
-        signedBalanceUsd: decimal(row.closing_signed_balance),
+        users: integer("closing_users"),
+        positiveUsers: integer("closing_positive_users"),
+        signedBalanceUsd: decimal("closing_signed_balance"),
         redeemableBalanceUsd: closingRedeemable,
-        negativeBalanceUsd: decimal(row.closing_negative_balance),
+        negativeBalanceUsd: decimal("closing_negative_balance"),
       },
-      redeemableChangeUsd: decimal(closingRedeemable - openingRedeemable),
+      redeemableChangeUsd: Math.round((closingRedeemable - openingRedeemable)*1e8)/1e8,
     },
     replay: {
       complete: rollbackFailedEvents === 0,
       eventCounts: {
-        usage: integer(row.usage_events),
-        redeem: integer(row.redeem_events),
-        affiliate: integer(row.affiliate_events),
-        promo: integer(row.promo_events),
-        refund: integer(row.refund_events),
+        usage: integer("usage_events"),
+        redeem: integer("redeem_events"),
+        affiliate: integer("affiliate_events"),
+        promo: integer("promo_events"),
+        refund: integer("refund_events"),
       },
       rollbackFailedEvents,
       sources: ["usage_logs", "redeem_codes", "user_affiliate_ledger", "promo_code_usages", "payment_audit_logs"],

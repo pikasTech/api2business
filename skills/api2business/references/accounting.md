@@ -12,55 +12,96 @@
 
 ## 自然日核算
 
-用 `profit daily --day YYYY-MM-DD --over-api https://api2business.hwpod.com --json`。
-当日以 `asOf` 为准，已结束日期使用当地零点到次日零点的左闭右开窗口。
+在 Api2Business 仓库根执行。只查当天可省略 `--day`，日期按监控时区计算。
 
+```bash
+bun skills/api2business/scripts/api2business-cli.ts profit daily --day YYYY-MM-DD \
+  --over-api https://api2business.hwpod.com --json
+```
+
+- 先看 `window`、`dayComplete` 和 `asOf`。今天只报截至该时点的金额。
+  已结束日期从当地零点算到次日零点，不含终点。无需分查各账本拼算。
+- 看 `warnings` 和 `replay.warnings`。若 `replay.complete=false`，
+  列出 `rollbackFailedEvents`，说明待履约成本可能受影响。
 - 支付宝按已完成订单实付计。微信与榜单使用相同的[入账核对规则](../../../docs/specs/user-usage.md#用量毛利)。
   `wechat.credited` 和 `reversed` 保留原额度，`freeUnits` 列出独立零实付额度。
   `revenueCny` 取折算后的净额，`estimatedAdjustments` 是其中估算笔数。
-  避免重复录入手工收入。
+  缺价时看 `wechat.missing` 和 `wechat.knownCny`，仅列可计价部分。避免重复录入手工收入。
 - `procurement` 保留每个钱包的期初基线、上涨时刻、净增和当时估值。
   按变动结束点的来源时间归日。预付钱包每次余额上涨按净增记充值。
   固定包月的套餐额度重置按[用量毛利](../../../docs/specs/user-usage.md#用量毛利)处理。
   已登记采购按同钱包同日最接近的金额逐条匹配，一笔上涨只替换一次。
   匹配关系为估算，逐笔核对 `registeredCny`。未匹配的登记与上涨分别纳入采购。
-- 现金毛利扣采购，经营毛利按余额下降估算消耗。
-  资本变化为采购减消耗，允许为负。调整后再扣待履约成本变化。
+- `cashGrossProfitCny` 从收入中扣现金采购等支出，采购退款冲减支出。
+  `operatingGrossProfitCny` 按钱包余额下降估算上游消耗。
+  资本变化为采购减消耗，允许为负。`adjustedProfitCny` 再扣待履约成本变化。
+- 核对 `procurement.coverage` 的充值钱包数、有效采样数、缺少采样和缺期初的钱包。
   缺期初时不猜首笔变动。已登记且全天无成功采样时暂按登记金额计消耗并告警。
   上涨段并发消费无法从净增中还原。报告不回写任何流水。
+- 数据库汇总行缺失或金额非法时，按错误中的日期和字段定位。
+  微信缺价或钱包采样读取失败时命令非零退出，保留已知分项，三项利润留空。
+  区分查询失败与查询成功但缺少采样，两者都要说明影响范围。
 
-## 毛利复核
+## 优惠与微信入账自查
 
-在仓库根执行一次。命令刷新榜单快照，默认返回用量毛利、探活成本、个人自用和缺口。
+- [ ] 留客优先且允许让利时，先核实客户是想控制预算、试算用量还是准备停用。
+  查旧优惠、实际使用的分组和最近扣费，按相同用量给出新增让利和毛利变化。
+  只问建议时不改价、不改账、不代发承诺。
+- [ ] 分开核对分组倍率与到账额度。前者已计入实扣，后者会改变每单位余额的实付成本。
+  例如实付 100 元，原可得 400，另送 10%，合并到账按 440 记一次。
+  若分两次入账，分别记 400 对应 100 元、40 对应零元，避免重复算钱或重复打折。
+- [ ] 对照微信收款、约定、冲正和到账记录，按用户、入账 ID、额度和时间核实。
+  一笔款可以拆成多笔到账，同刻同额也可能是不同交易。仅有报价不能认作收款。
+  例如固定 200 元到账 900 的惯例仅适用于已核实的用户和生效范围。
+  按惯例或比例推算的金额保留估算标记。规则见[用量毛利](../../../docs/specs/user-usage.md#用量毛利)。
+
+按业务时间给出起止日期或带偏移的 ISO 时间，含起点、不含终点。省略时区按榜单时区。
+只需汇总时去掉 `--affected-only`。核对候选文件可在同一条命令追加 `--file <json>`。
 
 ```bash
-bun skills/api2business/scripts/api2business-cli.ts observability margin \
+bun skills/api2business/scripts/api2business-cli.ts observability funding \
+  --start 2026-03-01 --end 2026-04-01 --affected-only \
   --over-api https://api2business.hwpod.com --json
 ```
 
-顶层金额沿用榜单日期。`window` 给出所选自然日合计，包含未结束的今天。
-`detectedProfitCny` 仅统计有实测倍率的销售。`sameDayCostCny` 已计入缺价估算。
+- [ ] `source=local-config` 使用本机配置，`preview` 使用只含 `wechatPricing` 的候选对象。
+  两者均只读。默认不列个人明细，按需加 `--include-records` 展开全部，勿提交真实数据。
+  `--affected-only` 仅列估算、缺价和绑定不符，汇总仍覆盖整个窗口。
+- [ ] `matched` 含已绑定的估算，不能与 `estimated` 相加。看 `freeUnits`、`missing`、`mismatches`。
+  缺价或绑定不符时非零退出。缺价时 `knownCny` 只含可计价部分。
+  零冲突只说明窗口内读到的记录未发现绑定冲突，仍须核对收款证据。
+- [ ] 获授权后只变更约定范围。分组调价从 Sub2API 回读用户、分组和倍率。
+  需要校准入账时用 `config economics --file <json>` 预览完整对象，确认写入才追加 `--confirm`。
+  按[生命周期](../SKILL.md#生命周期)重启 API 后，从正式入口[复核毛利](#毛利复核)。
+  若同时调整采购价或排序权重，还要核对账号归属与调度计划。
+  候选试算不证明线上生效。缺少调价后的用量时，节省金额只能标为试算。
 
-加 `--include-records` 查每日汇总和 `routes`。按账号、模型、售卖倍率分别加总，
-先看缺价笔数再看负毛利。核对长窗口加 `--days 30`。
-成本读取失败时退出非零，先看 `error` 指向的区间和已返回的数据。
+## 毛利复核
+
+在仓库根执行一次。默认 7 天，长窗口用 30 天。只看汇总时省略 `--check`。
+
+```bash
+bun skills/api2business/scripts/api2business-cli.ts observability margin --days 30 --check \
+  --over-api https://api2business.hwpod.com --json
+```
+
+顶层金额沿用榜单日期。`window` 包含尚未结束的今天。
+对照 `window.baseline` 和 `window.salesAdjustmentCny` 看入账校准的影响。
+`--check` 在一次响应内逐日复核，仅返回汇总和 `reconciliation`。
+要查看差异明细，用 `--include-records`，已包含核对，无需再跑一次。
+核对不通过或成本读取失败时退出非零，按 `error` 中的日期、字段或失败区间定位。
 采购端按[固定窗口巡检](observability.md)取证。仅查销售毛利无需逐账号拉取采购报告。
 
 ### 跨窗口金额自查
 
-- [ ] 先对齐业务日、截止时刻、身份筛选、笔数和扣费额。进行中的今天有新增时，
-  选同一完整日或固定样本复测。用支付订单核对销售折算价，分别报告现金与用量。
-- [ ] 按[用量毛利](../../../docs/specs/user-usage.md#用量毛利)分清合约价、采样价、
-  钱包估值与缺失估算。个人自用排除探活。
-  用折算收入减去供应商成本 `costCny` 和探活成本 `probeCostCny` 核对汇总毛利。
-  IQ Test 的鹈鹕绘图与指纹费用 `iqTestCostCny` 已含在探活内，不重复扣。
-  `routes` 按销售请求计价，不分摊探活。
-  核对 `points` 的 `probeCostCny`、`probeRecords` 和 `probeMissingRecords`，
-  按[每日趋势与内部账号](../../../docs/specs/user-usage.md#每日趋势与内部账号)区分补余额和采购。
-- [ ] 同一批请求分别跑短窗、长窗和增量。用分界时刻新开钱包、无账号价、
-  真实零成本与降价验证时间边界。禁止靠写死账号或抹平负毛利来对齐。
-- [ ] 用真实数据库驱动覆盖预编译开关、冷暖缓存和失败分段。
-  核对非零退出、可用结果及下一步定位信息，不能只检查 SQL 文本和成功标记。
+- [ ] 先看业务日、截止时刻、身份筛选、笔数和扣费额。进行中的今天有新增时，
+  选同一完整日或固定样本复测。不同时间的总额不能直接归因为调价。
+- [ ] 按[用量毛利](../../../docs/specs/user-usage.md#用量毛利)看缺价和估算。
+  `detectedProfitCny` 仅含实测倍率的销售。`sameDayCostCny` 已计入缺价估算。
+  IQ Test 费用已含在探活内。个人自用另列。核对通过不代表所有单价都已实证。
+- [ ] 仅在修改计价、缓存或分段逻辑时，用同一批请求对比短窗、长窗和增量。
+  用真实数据库驱动覆盖预编译开关、冷暖缓存、失败区间、零成本和降价边界。
+  保留负毛利，核对失败退出码、可用结果和下一步定位信息。
 
 ## 历史成本核对
 

@@ -12,7 +12,9 @@ test("daily net rises include the midnight transition, exclude tomorrow and keep
   const costs=dailyWalletCosts(rows,[],tick(0),tick(1440),[]);
   expect(costs).toMatchObject({riseCount:2,recordedCny:0,inferredCny:25,consumedCny:82,capitalChangeCny:-57});
   expect(costs.wallets[0].credits[0].at).toBe(tick(0));
-  const result=buildDailyProfitReport({alipay:{revenueCny:30},wechat:{revenueCny:10}},{
+  const result=buildDailyProfitReport({accountImportCosts:{totalCostCny:0},
+    liability:{opening:{redeemableBalanceUsd:0},closing:{redeemableBalanceUsd:0},redeemableChangeUsd:0},
+    alipay:{revenueCny:30},wechat:{revenueCny:10}},{
     procurement:costs,manualIncomeCny:0,manualExpenseCny:0,yamlIncomeCny:0,yamlCostCny:0,procurementRefundCny:0,
     upstreamRechargeCny:costs.rechargeCny,upstreamCapitalCny:costs.capitalChangeCny,deferredCostRateCnyPerApiUsd:0.1});
   expect(result).toMatchObject({cashGrossProfitCny:15,operatingGrossProfitCny:-42,adjustedProfitCny:-42});

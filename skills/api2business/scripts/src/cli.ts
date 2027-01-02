@@ -268,10 +268,19 @@ export function parseArgs(args: string[]): Parsed {
     command.push(item);
   }
   const action = command.join(" ");
-  if (action === "pelican audit") {
-    const allowed = new Set(["--config", "--over-api", "--id", "--json"]);
+  const scopedOptions = new Map([
+    ["profit daily", ["--day"]],
+    ["profit daily-facts", ["--day"]],
+    ["observability margin", ["--include-records","--days","--check"]],
+    ["observability funding", ["--include-records","--start","--end","--file","--affected-only"]],
+    ["pelican audit", ["--id"]],
+  ]).get(action);
+  if (scopedOptions) {
+    const allowed = new Set(["--config","--over-api","--json",...scopedOptions]);
     for (const arg of args) if (arg.startsWith("--") && !allowed.delete(arg))
-      throw new Error("pelican audit 参数无效或重复 " + arg + "，请查看 pelican audit --help");
+      throw Error(action+" 参数无效或重复 "+arg+"，请查看 "+action+" --help");
+    if (args.includes("--affected-only") && args.includes("--include-records"))
+      throw Error("--affected-only 与 --include-records 请选择一个");
   }
   if (action === "upstreams group-sync") {
     const allowed = new Set(["--config","--source-group","--target-group","--mode","--platform","--over-api","--confirm","--json"]);
@@ -940,10 +949,13 @@ async function remote(parsed: Parsed, config: ReturnType<typeof loadConfig>, tar
       if (parsed.start || parsed.end || parsed.days) throw Error("upstream-margin 只读最近一次自动核算");
       return client.observationUpstreamMargin();
     }
+    if (parsed.command.join(" ") === "observability funding") {
+      const {auditFunding}=await import("./funding-audit");
+      return auditFunding(client,config.ranking,parsed);
+    }
     if (parsed.command.join(" ") === "observability margin") {
-      if (parsed.start || parsed.end) throw Error("observability margin 使用 --days 7|30，不接受 --start 或 --end");
       const { readMargin } = await import("./usage-margin");
-      return readMargin(client, parsed.days ?? 7, parsed.includeRecords);
+      return readMargin(client, parsed.days ?? 7, parsed.includeRecords, parsed.check);
     }
     if (parsed.command[1] === "costs") return compactObservation(await client.observationCosts(parsed.start,parsed.end),parsed.includeRecords);
     if (parsed.command[1] === "probe-costs") {
@@ -953,7 +965,7 @@ async function remote(parsed: Parsed, config: ReturnType<typeof loadConfig>, tar
     }
     if (parsed.command[1] === "get" && parsed.id) return compactObservation(await client.observationGet(parsed.id),parsed.includeRecords);
     if (parsed.command[1] === "check") return await checkObservability(client,parsed.rounds ?? 3);
-    throw new Error("observability requires patrol, followup, report, web-performance, consumption-stalls, upstream-margin, margin, costs, probe-costs, get --id, check, verify or configure --file");
+    throw new Error("observability requires patrol, followup, report, web-performance, consumption-stalls, upstream-margin, margin, funding, costs, probe-costs, get --id, check, verify or configure --file");
   }
   const [group, action] = parsed.command;
   if (group === "bugteam" && action === "cost-monitor") {

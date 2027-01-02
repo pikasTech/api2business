@@ -45,7 +45,8 @@ export function fundingParameter(pricing?:WechatPricing, unit?:number) {
 // Only pass positions of bound parameters here. Never interpolate ledger values.
 export function wechatRevenueSql(start:string|null, end:string, param:string) {
   const policy = param+"::text::jsonb";
-  return `SELECT r.used_by AS user_id, r.used_at, r.value::numeric AS amount,
+  return `SELECT r.id AS credit_id, r.used_by AS user_id, r.used_at, r.value::numeric AS amount,
+      e.id IS NOT NULL AS matched_entry,
       COALESCE(${probeUserSql},false) AS is_probe,
       CASE WHEN e.id IS NOT NULL THEN e.cny WHEN gift THEN 0
         ELSE COALESCE(p.cny,r.value*(${policy}->>'unit')::numeric) END AS cash,

@@ -782,12 +782,21 @@ export function observabilityActionHelp(action: string): Record<string, unknown>
     behavior:"只读最近一次滚动外客毛利、亏损告警、自动停调和冻结样本复算，不触发调度变更。",
     verification:"核对 status、window、sampledPolicy、summary、records 和 recovery。"
   };
+  if (action === "funding") return {
+    ok:true,command:"observability funding",
+    usage:`${entry} observability funding --start ISO --end ISO --over-api <absolute-http(s)-URL> [--file <json>] [--affected-only|--include-records] [--json]`,
+    options:{...common,"--start":"含起点，无时区时按榜单时区","--end":"不含终点",
+      "--file":"仅含 wechatPricing 的候选 JSON，替代本机配置试算，不写入",
+      "--affected-only":"只附估算、未计价和绑定不符的明细","--include-records":"附全部手工入账，不含微信原文和联系方式"},
+    behavior:"通过只读 broker 核对微信手工入账。默认仅汇总，source 区分本机配置与候选文件。",
+    verification:"核对 estimated、freeUnits、revenueCny。窗口内绑定冲突或缺价时保留汇总并非零退出。"
+  };
   if (action === "margin") return {
     ok: true, command: "observability margin",
-    usage: `${entry} observability margin [--days 7|30] --over-api <absolute-http(s)-URL> [--include-records] [--json]`,
-    options: {...common, "--days":"趋势自然日数，默认 7，可选 30", "--include-records":"附每日汇总及按账号、模型、售卖倍率分组的销售毛利，不输出用户明细"},
+    usage: `${entry} observability margin [--days 7|30] [--check] --over-api <absolute-http(s)-URL> [--include-records] [--json]`,
+    options: {...common, "--days":"趋势自然日数，默认 7，可选 30", "--check":"同一快照逐日核对明细、折算和探活，默认仅返回核对结果", "--include-records":"附每日汇总及按账号、模型、售卖倍率分组的销售毛利，不输出用户明细"},
     behavior: "刷新用量榜单快照和趋势，按面板口径核算销售毛利与自用成本，不修改计价配置或账本。",
-    verification: "顶层按榜单日期，window 按所选自然日合计。核对 detectedRecords、walletRateRecords 与 missingRecords，sameDayRecords 包含在缺价内。成本读取失败保留可用结果并非零退出。",
+    verification: "顶层按榜单日期，window 按所选自然日合计。baseline 为基准价对照，reconciliation 显示核对差异。核对 detectedRecords、walletRateRecords 与 missingRecords，sameDayRecords 包含在缺价内。成本读取失败保留可用结果并非零退出。",
   };
   if (action === "costs") return {
     ok: true,
@@ -856,6 +865,16 @@ export function observabilityActionHelp(action: string): Record<string, unknown>
 
 export function operationHelp(args: string[]): Record<string, unknown> | null {
   const position = (first: string, second?: string): number => args.findIndex((item, index) => item === first && (second === undefined || args[index + 1] === second));
+  if (position("profit","daily") >= 0 || position("profit","daily-facts") >= 0) {
+    const facts = position("profit","daily-facts") >= 0;
+    const command = facts ? "profit daily-facts" : "profit daily";
+    return {ok:true, command,
+      usage:`${entry} ${command} ${facts ? "--day YYYY-MM-DD" : "[--day YYYY-MM-DD]"} --over-api <absolute-http(s)-URL> [--json]`,
+      options:{"--config":configOption,"--day":facts ? "必填，指定业务日" : "默认取监控时区的今天",
+        "--over-api":overApiOption,"--json":jsonOption},
+      behavior:facts ? "只读支付、微信、采购导入与余额回放。完整核算用 profit daily。" : "一次读取自然日经营报告。用量估值另查 observability margin。",
+      verification:"核对 asOf、dayComplete、wechat.estimatedAdjustments、replay 和 warnings。未知金额不可按零计算。"};
+  }
   if (position("web", "review") >= 0) return webReviewHelp();
   if (position("web", "screenshot") >= 0) return webScreenshotHelp();
   const actionAfter = (start: number, actions: readonly string[]): string | undefined => args.slice(start + 1).find((item) => actions.includes(item));

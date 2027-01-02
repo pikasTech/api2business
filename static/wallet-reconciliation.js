@@ -178,25 +178,32 @@ export function reconciliationSummary(report) {
   const latency = report.timing ? ` · 耗时 ${count(report.timing.totalMs)} 毫秒，其中排队 ${count(report.timing.queueMs)} 毫秒` : ''
   const gross = t.estimatedGross == null ? '' : '，估算到账 ' + amount(t.estimatedGross)
   const partial = t.partialPositive == null ? '' : ' · 部分可比另计 ' + amount(t.partialPositive)
-  return `截至 ${time(report.end)}（北京） · ${t.comparable}/${report.wallets.length} 个钱包全期可比 · 正差额 ${amount(t.rawPositive)} → ${amount(t.positive)} 美元${partial} · 充值 ${count(t.rechargeCount)} 次，净增 ${amount(t.rechargeUsd)}${gross}${latency}`.replaceAll('&lt;', '<')
+  const warnings = report.warnings?.length ? " · " + report.warnings.join(" · ") : ""
+  return `截至 ${time(report.end)}（北京） · ${t.comparable}/${report.wallets.length} 个钱包全期可比 · 正差额 ${amount(t.rawPositive)} → ${amount(t.positive)} 美元${partial} · 充值 ${count(t.rechargeCount)} 次，净增 ${amount(t.rechargeUsd)}${gross}${latency}`.replaceAll('&lt;', '<') + warnings
 }
 
 export function bindReconciliation(requestJson) {
   const root = document.querySelector('#reconciliation')
-  if (!root || root.dataset.bound) return
-  root.dataset.bound = '1'
+  if (!root) return
+  if (!(root instanceof HTMLDetailsElement)) throw new Error('钱包对账需要 details#reconciliation')
+  if (root.dataset.bound) return
   const state = root.querySelector('#reconcile-state')
   const results = root.querySelector('#reconcile-results')
   const refresh = root.querySelector('#reconcile-refresh')
-  const shortcuts = root.querySelectorAll('[data-reconcile-filter]')
+  const shortcuts = [...root.querySelectorAll('button')].filter(button => button.hasAttribute('data-reconcile-filter'))
   const periods = root.querySelector('#reconcile-days')
   const filter = root.querySelector('#reconcile-filter')
   const search = root.querySelector('#reconcile-search')
+  if (!(refresh instanceof HTMLButtonElement) || !(filter instanceof HTMLSelectElement)
+    || !(search instanceof HTMLInputElement) || !state || !periods || !results) {
+    throw new Error('钱包对账控件缺失或类型错误，请核对刷新、范围、搜索、周期、状态和结果区')
+  }
+  root.dataset.bound = '1'
   let report, expanded, current, days = '1'
-  function render() {
+  const render = () => {
     if (report) results.innerHTML = reconciliationTable(report, filter.value, expanded, search.value)
   }
-  async function load() {
+  const load = async () => {
     const request = current = Symbol()
     refresh.disabled = true
     for (const button of shortcuts) button.hidden = true
@@ -223,18 +230,20 @@ export function bindReconciliation(requestJson) {
       render()
     } catch (error) {
       if (request !== current) return
-      state.textContent = '对账未完成，请重新对账。' + (error instanceof Error ? error.message : '')
+      state.textContent = '对账未完成，请重新对账。' + (error instanceof Error ? error.message : String(error))
     } finally { if (request === current) refresh.disabled = false }
   }
   results.addEventListener('click', event => {
+    if (!(event.target instanceof Element)) return
     const button = event.target.closest('[data-wallet-index]')
-    if (!button) return
+    if (!(button instanceof HTMLButtonElement)) return
     const index = Number(button.dataset.walletIndex)
     expanded = index === expanded ? null : index
     const top = results.firstElementChild.scrollTop
     render()
     results.firstElementChild.scrollTop = top
-    results.querySelector('[data-wallet-index="' + index + '"]')?.focus({ preventScroll: true })
+    const restored = results.querySelector('[data-wallet-index="' + index + '"]')
+    if (restored instanceof HTMLElement) restored.focus({ preventScroll: true })
   })
   for (const button of shortcuts) button.addEventListener('click', () => {
     filter.value = button.dataset.reconcileFilter
@@ -245,8 +254,9 @@ export function bindReconciliation(requestJson) {
   filter.addEventListener('change', () => { expanded = null; render() })
   search.addEventListener('input', () => { expanded = null; render() })
   periods.addEventListener('click', event => {
+    if (!(event.target instanceof Element)) return
     const button = event.target.closest('[data-days]')
-    if (!button || days === button.dataset.days) return
+    if (!(button instanceof HTMLButtonElement) || days === button.dataset.days) return
     days = button.dataset.days
     for (const b of periods.querySelectorAll('button')) b.setAttribute('aria-pressed', String(b === button))
     load()

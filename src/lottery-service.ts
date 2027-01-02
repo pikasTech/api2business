@@ -1,3 +1,4 @@
+import { boundedErrorMessage } from "./operation-error";
 import { rankingRates } from "./ranking-rates";
 import type { RateEvent } from "./sales-rates";
 import { DateTime } from "luxon";
@@ -140,7 +141,9 @@ export class LotteryService {
           costError = rates.length ? "较早日期成本历史读取失败，保留近期数据" : "成本历史读取失败";
           const errorType = error instanceof Error ? error.name : "unknown";
           if (failedWindow) costError += `（${failedWindow.start} 至 ${failedWindow.end}，${errorType}）`;
-          console.error(JSON.stringify({component:"ranking-costs", failedWindow, errorType, valuesPrinted:false}));
+          const reason = boundedErrorMessage(error);
+          if (reason) costError += " "+reason;
+          console.error(JSON.stringify({component:"ranking-costs", failedWindow, errorType, reason, valuesPrinted:false}));
         }
       }
       const span = Math.max(this.config.ranking.windowDays, trendDays ?? 1);

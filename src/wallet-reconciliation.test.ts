@@ -189,6 +189,7 @@ test("wallet filters preserve original indices and separate full-window totals f
   expect(reconciliationSummary(report)).toContain("正差额 2.00 → 2.00 美元");
   expect(reconciliationSummary(report)).toContain("部分可比另计 3.00");
   expect(reconciliationSummary(report)).toContain("其中排队 17 毫秒");
+  expect(reconciliationSummary({...report,warnings:["今日用量对照失败"]})).toContain("今日用量对照失败");
   const filtered = reconciliationTable(report,"unpriced",1,"  #1678  ");
   expect(filtered).toContain('data-wallet-index="1" aria-expanded="true"');
   expect(filtered).toContain("今日对照暂不可用");

@@ -43,3 +43,11 @@ test("upstream recharge ledger accepts accounts without an API USD rate", () => 
   recordUpstreamRechargeCost({ ...input(path), rateCnyPerApiUsd: null });
   expect(readUpstreamRechargeCosts(path)[0]?.rateCnyPerApiUsd).toBeNull();
 });
+
+test("an absent ledger is empty, but an invalid path is reported",()=>{
+  const dir=testDirectory();
+  expect(readUpstreamRechargeCosts(join(dir,"new.jsonl"))).toEqual([]);
+  const file=join(dir,"test.jsonl");
+  recordUpstreamRechargeCost(input(file));
+  expect(()=>readUpstreamRechargeCosts(join(file,"child"))).toThrow("ENOTDIR");
+});
