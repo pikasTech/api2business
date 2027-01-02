@@ -109,6 +109,8 @@ function showRankingUser(rank) {
   $('#ranking-detail-values').innerHTML = fields.map(([key, value, color]) => `<div><dt>${key}</dt><dd class="${color || ''}">${value}</dd></div>`).join('')
   const notes = []
   if (row.selfUse) notes.push('自用只计上游成本，不计销售收入和毛利。')
+  if (Number.isFinite(e?.effectiveUnitCny)) notes.push(`每美元扣费折合 ¥${number(e.effectiveUnitCny, 4)}，收入较基准价调整 ${marginMoney(e.salesAdjustmentCny)}。`)
+  if (row.estimatedRecharges) notes.push(`今日充值含 ${row.estimatedRecharges} 笔估算。`)
   if (costEvidence(e)) notes.push(costEvidence(e) + '。')
   if (e?.costCny != null && e.missingRecords > (e.sameDayRecords || 0)) notes.push(e.pooledRecords ? '缺失部分按整体扣费比例估算。' : '缺失部分按本用户的扣费比例估算。')
   if (rankingSnapshot.costError) notes.push(rankingSnapshot.costError)

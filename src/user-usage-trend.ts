@@ -1,4 +1,6 @@
-import { detailGroup, detailSelect, pricedUsage, probeUserSql, rankingAggregatesSql } from "./user-ranking-database";
+import { probeUserSql } from "./probe-identity";
+import { fundingParameter, type WechatPricing } from "./wechat-revenue";
+import { detailGroup, detailSelect, pricedUsage, rankingAggregatesSql } from "./user-ranking-database";
 import { usageAmounts, usageMargin, reportMargin } from "./usage-margin";
 import { DateTime } from "luxon";
 import type { Sub2ApiReadClient } from "./sub2api-read-executor";
@@ -16,7 +18,7 @@ export async function collectUserUsageTrend(
   unit?: number,
   isSelf: (user: Sub2ApiUser) => boolean = () => false,
   relayIds: number[] = [],
-  sharedDayRows?: {rows: Record<string, unknown>[]; queryCompletedAt: string}, details=false,
+  sharedDayRows?: {rows: Record<string, unknown>[]; queryCompletedAt: string}, details=false, pricing?:WechatPricing,
 ) {
   const local = DateTime.fromJSDate(now, { zone: timezone }).startOf("day");
   const start = local.minus({ days: days - 1 });
@@ -30,7 +32,7 @@ export async function collectUserUsageTrend(
       FROM priced l JOIN users u ON u.id = l.user_id
       WHERE u.deleted_at IS NULL
       GROUP BY (l.created_at AT TIME ZONE $4)::date, u.id, l.is_iq${details ? detailGroup : ""}`,
-    parameters: [since, until, JSON.stringify(rates), timezone, JSON.stringify(relayIds)],
+    parameters: [since, until, JSON.stringify(rates), timezone, JSON.stringify(relayIds), fundingParameter(pricing,unit)],
     setupStatements: ["SET LOCAL jit = off", "SET LOCAL random_page_cost = 1"],
     priority: "manual",
     cacheMode: "bypass-cache",

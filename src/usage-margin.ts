@@ -2,6 +2,9 @@ type Row = Record<string, unknown>;
 
 export function usageAmounts(row: Row) {
   return {
+    salesDelta: Number(row.sales_delta ?? 0),
+    matchedDelta: Number(row.matched_delta ?? 0),
+    detectedDelta: Number(row.detected_delta ?? 0),
     billed: Number(row.actual_cost ?? 0),
     missingBilled: Number(row.missing_billed ?? 0),
     matchedBilled: Number(row.matched_billed ?? 0),
@@ -30,9 +33,9 @@ export function usageMargin(amounts: Amounts[], unit?: number, poolRate?: number
   const total = usageAmounts({});
   for (const x of amounts) for (const key of columns) total[key] += x[key];
   const complete = total.records === total.matched && total.missingBilled === 0;
-  const revenueCny = unit && !total.missingBilled ? total.billed * unit : null;
+  const revenueCny = unit && !total.missingBilled ? total.billed * unit + total.salesDelta : null;
   const knownCostCny = total.matched || !total.records ? total.knownCost : null;
-  const matchedRevenueCny = unit && knownCostCny !== null ? total.matchedBilled * unit : null;
+  const matchedRevenueCny = unit && knownCostCny !== null ? total.matchedBilled * unit + total.matchedDelta : null;
   const matchedProfitCny = matchedRevenueCny === null ? null : matchedRevenueCny - total.knownCost;
   const matchedMargin = matchedProfitCny !== null && matchedRevenueCny && matchedRevenueCny > 0
     ? matchedProfitCny / matchedRevenueCny : null;
@@ -60,7 +63,7 @@ export function usageMargin(amounts: Amounts[], unit?: number, poolRate?: number
   const costCny = estimatedCostCny === null ? null : total.knownCost + estimatedCostCny;
   const profitCny = revenueCny === null || costCny === null ? null : revenueCny - costCny;
   const margin = profitCny !== null && revenueCny && revenueCny > 0 ? profitCny / revenueCny : null;
-  const detectedRevenueCny = unit ? total.detectedBilled * unit : null;
+  const detectedRevenueCny = unit ? total.detectedBilled * unit + total.detectedDelta : null;
   const fallbackRecords = total.matched - total.detectedRecords - total.contractRecords - total.walletRateRecords;
   return {
     detectedRecords: total.detectedRecords, detectedCostCny: total.detectedCost, detectedRevenueCny,
@@ -71,6 +74,8 @@ export function usageMargin(amounts: Amounts[], unit?: number, poolRate?: number
     sameDayRecords: total.dayRecords, sameDayCostCny: total.dayCost,
     priceAdjustmentCny: total.adjustment,
     walletRateRecords: total.walletRateRecords, walletRateCostCny: total.walletRateCost,
+    salesAdjustmentCny: revenueCny === null ? null : total.salesDelta,
+    effectiveUnitCny: revenueCny !== null && total.billed > 0 ? revenueCny / total.billed : null,
     balanceUnitCny: unit ?? null, revenueCny, knownCostCny, matchedRevenueCny, matchedProfitCny, matchedMargin,
     records: total.records, missingRecords: total.records - total.matched, complete,
     matchedRate, estimatedCostCny, pooledRecords, costCny, profitCny, margin,

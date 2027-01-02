@@ -1,3 +1,4 @@
+import {parseWechatPricing,type WechatPricing} from "./wechat-revenue";
 import {parseMarginPolicy,type MarginPolicy} from "./upstream-margin-policy";
 import {parseWalletReviews,type WalletReview} from "./wallet-review";
 import {parsePelican,type PelicanConfig} from "./pelican-config";
@@ -333,7 +334,7 @@ export interface AppConfig {
       notes: string;
     };
   };
-  ranking: { relayApiKeyIds?: number[]; accountCostCnyPerApiUsd?: Record<string, number>; balanceUnitCny?: number; timezone: string; windowDays: number; sourceLimit: number; displayLimit: number; internalIdentities: string[] };
+  ranking: { wechatPricing?:WechatPricing; relayApiKeyIds?: number[]; accountCostCnyPerApiUsd?: Record<string, number>; balanceUnitCny?: number; timezone: string; windowDays: number; sourceLimit: number; displayLimit: number; internalIdentities: string[] };
   records: { publicLimit: number };
   operations: {
     writePolicy: {
@@ -1376,6 +1377,7 @@ export function loadConfig(path: string): AppConfig {
       relayApiKeyIds: ranking.relayApiKeyIds === undefined || (Array.isArray(ranking.relayApiKeyIds) && !ranking.relayApiKeyIds.length)
         ? [] : integers(ranking, "relayApiKeyIds", "ranking", 1, Number.MAX_SAFE_INTEGER),
       accountCostCnyPerApiUsd,
+      wechatPricing: parseWechatPricing(ranking.wechatPricing),
       balanceUnitCny: ranking.balanceUnitCny === undefined ? undefined : numberValue(ranking, "balanceUnitCny", "ranking", Number.MIN_VALUE),
       internalIdentities: ranking.internalIdentities === undefined ? [] : strings(ranking, "internalIdentities", "ranking"),
       timezone: timezoneValue(ranking, "timezone", "ranking"),

@@ -30,7 +30,7 @@ test.skipIf(!process.env.TEST_OPERATIONS_POOL)("managed probes reduce report mar
         CREATE TEMP TABLE api_keys(id bigint, name text);
         CREATE TEMP TABLE groups(id bigint, name text);
         CREATE TEMP TABLE users(id bigint PRIMARY KEY,username text,email text,role text,status text,balance numeric,deleted_at timestamptz);
-        CREATE TEMP TABLE redeem_codes(used_by bigint,status text,type text,used_at timestamptz,code text,value numeric);
+        CREATE TEMP TABLE redeem_codes(used_by bigint,status text,type text,used_at timestamptz,code text,value numeric,id serial,notes text);
         CREATE TEMP TABLE payment_orders(user_id bigint,status text,provider_key text,payment_type text,recharge_code text,pay_amount numeric,paid_at timestamptz,completed_at timestamptz,created_at timestamptz);
         CREATE TEMP TABLE usage_logs(account_id bigint,created_at timestamptz,model text,actual_cost numeric,
           rate_multiplier numeric,input_tokens int,output_tokens int,cache_read_tokens int,cache_creation_tokens int,

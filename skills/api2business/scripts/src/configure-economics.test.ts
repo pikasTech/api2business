@@ -65,3 +65,25 @@ test("first wallet override works without an existing map", () => {
     }
   });
 });
+
+test("WeChat evidence is validated, previewed by count and replaced without exposing individual receipts", () => {
+  withTestConfig((config,dir) => {
+    const file = join(dir,"pricing.json");
+    writeFileSync(config,readFileSync("config/api2business.example.yaml","utf8"));
+    const entry = {id:101,userId:2,units:440,cny:100};
+    const rule = {afterId:102,userId:3,units:900,cny:200};
+    const update = (entries:unknown[],recurring:unknown[],confirm=true) => {
+      writeFileSync(file,JSON.stringify({wechatPricing:{entries,recurring}}));
+      return configureEconomics(config,file,confirm);
+    };
+    expect(update([entry],[rule],false)).toMatchObject({before:{wechatEntries:0},after:{wechatEntries:1,wechatRecurring:1}});
+    expect(JSON.stringify(update([entry],[rule]))).not.toContain("userId");
+    expect(update([entry],[rule]).changed).toBeFalse();
+    for (const bad of [null,rule,{...entry,cny:-1},{...entry,units:0},{...entry,id:0},{...entry,estimated:"false"}]) {
+      expect(()=>update([bad],[])).toThrow();
+    }
+    expect(()=>update([entry,entry],[])).toThrow();
+    expect(()=>update([],[rule,rule])).toThrow();
+    expect(update([],[]).before).toMatchObject({wechatEntries:1,wechatRecurring:1});
+  });
+});

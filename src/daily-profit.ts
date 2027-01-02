@@ -105,7 +105,9 @@ export function buildDailyProfitReport(facts: Row, ledger: DailyProfitLedgerInpu
     databaseQueries: facts.databaseQueries,
     queueDurationMs: facts.queueDurationMs,
     queryDurationMs: facts.queryDurationMs,
-    warnings: [...(ledger.warnings ?? []),...(wechat?.revenueCny===null ? ["微信充值缺少余额折算价，收入未计入"] : [])],
+    warnings: [...(ledger.warnings ?? []),
+      ...(wechat?.estimatedAdjustments ? [`微信充值含 ${wechat.estimatedAdjustments} 笔估算`] : []),
+      ...(wechat?.revenueCny===null ? ["微信充值缺少余额折算价，收入未计入"] : [])],
     valuesPrinted: false,
   };
 }

@@ -1,4 +1,4 @@
-import { wechatRevenueSql } from "./wechat-revenue";
+import { wechatRevenueSql, fundingParameter } from "./wechat-revenue";
 import { DateTime } from "luxon";
 import type { AppConfig } from "./config";
 import type { Sub2ApiReadClient, Sub2ApiReadPriority } from "./sub2api-read-executor";
@@ -101,9 +101,13 @@ refund_warnings AS (
 ),
 wechat AS (
   SELECT COUNT(*)::int AS adjustments,
+    COUNT(*) FILTER (WHERE estimated)::int AS estimated_adjustments,
+    COUNT(*) FILTER (WHERE cash IS NULL)::int AS missing_cash,
+    COALESCE(SUM(cash),0)::numeric AS wechat_cash,
+    COALESCE(SUM(amount) FILTER (WHERE cash=0 AND amount>0),0)::numeric AS free_units,
     COALESCE(SUM(GREATEST(amount,0)),0)::numeric AS credited,
     COALESCE(SUM(LEAST(amount,0)),0)::numeric AS reversed
-  FROM (${wechatRevenueSql("$1::timestamptz","$2::timestamptz")}) adjustments
+  FROM (${wechatRevenueSql("$1::timestamptz","$2::timestamptz","$3")}) adjustments
 ),
 alipay AS (
   SELECT
@@ -168,7 +172,7 @@ export async function collectDailyProfitFacts(
     key: JSON.stringify(["profit.daily-facts", window.startUtc, window.endUtc]),
     kind: "profit.daily-facts",
     sql: dailyProfitFactsSql,
-    parameters: [window.startUtc, window.endUtc],
+    parameters: [window.startUtc, window.endUtc, fundingParameter(config.ranking?.wechatPricing,config.ranking?.balanceUnitCny)],
     priority,
     cacheMode: "bypass-cache",
   });
@@ -193,7 +197,8 @@ export async function collectDailyProfitFacts(
     },
     wechat: {
       adjustments, credited, reversed, balanceUnitCny:unit ?? null,
-      revenueCny: unit ? decimal((credited+reversed)*unit) : adjustments ? null : 0,
+      estimatedAdjustments:integer(row.estimated_adjustments), freeUnits:decimal(row.free_units),
+      revenueCny: integer(row.missing_cash) ? null : decimal(row.wechat_cash),
     },
     accountImportCosts,
     liability: {

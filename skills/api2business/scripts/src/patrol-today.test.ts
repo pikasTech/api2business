@@ -54,7 +54,7 @@ test.skipIf(!process.env.TEST_OPERATIONS_POOL)("PostgreSQL: today matches eligib
       await tx`CREATE TEMP TABLE api_keys(id bigint, name text) ON COMMIT DROP`;
       await tx`CREATE TEMP TABLE groups(id bigint, name text) ON COMMIT DROP`;
       await tx`CREATE TEMP TABLE redeem_codes(used_by bigint,status text,type text,used_at timestamptz,
-        code text,value numeric) ON COMMIT DROP`;
+        code text,value numeric,id serial,notes text) ON COMMIT DROP`;
       await tx`CREATE TEMP TABLE payment_orders(user_id bigint, status text, pay_amount numeric, paid_at timestamptz,
         provider_key text,payment_type text,recharge_code text,
         completed_at timestamptz, created_at timestamptz) ON COMMIT DROP`;
@@ -81,7 +81,7 @@ test.skipIf(!process.env.TEST_OPERATIONS_POOL)("PostgreSQL: today matches eligib
       const read = async (q: Sub2ApiReadRequest) => Array.from(await tx.unsafe(q.sql, q.parameters)) as Record<string, unknown>[];
       const result = await today(read);
       expect(result.errors).toEqual({});
-      const rows = await tx.unsafe(userRankingQuery, [midnight, cutoff, "[]", midnight, "[91]"]);
+      const rows = await tx.unsafe(userRankingQuery, [midnight, cutoff, "[]", midnight, "[91]", "{}"]);
       const eligible = rows.filter((row: Record<string, unknown>) => [1,10].includes(Number(row.user_id)));
       expect(eligible).toHaveLength(2);
       const measured = result.results.today;
