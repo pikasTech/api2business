@@ -16,13 +16,15 @@ export function finiteChartValue(value) {
   return Number.isFinite(parsed) ? parsed : null
 }
 
-export function historyChartMarkup(points, { series, valueFormatter, timeFormatter = null, unit = '', ariaLabel = '历史趋势', yMin = null, yMax = null, missingKey = null, plotLeft: requestedPlotLeft = 64, plotRight: requestedPlotRight = 986, chartWidth = 1000, chartHeight = 180, interactiveTrack = false }) {
+export function historyChartMarkup(points, { series, valueFormatter, rightAxis = null, externalLegend = false, timeFormatter = null, unit = '', ariaLabel = '历史趋势', yMin = null, yMax = null, missingKey = null, plotLeft: requestedPlotLeft = 64, plotRight: requestedPlotRight = 986, chartWidth = 1000, chartHeight = 180, interactiveTrack = false }) {
   if (points.length < 2) return `<text x="${chartWidth / 2}" y="${chartHeight / 2}" text-anchor="middle" class="chart-empty">至少需要两个采样点</text>`
   const chartPoints = points
-  const values = series.flatMap(({ key }) => chartPoints
+  if (!series.length) return `<text x="${chartWidth / 2}" y="${chartHeight / 2}" text-anchor="middle" class="chart-empty">点选上方指标显示曲线</text>`
+  const values = series.filter(s => s.key !== rightAxis?.key).flatMap(({ key }) => chartPoints
     .filter((point) => point[key] !== null && point[key] !== undefined)
     .map((point) => Number(point[key])).filter(Number.isFinite))
-  if (values.length < 2) return `<text x="${chartWidth / 2}" y="${chartHeight / 2}" text-anchor="middle" class="chart-empty">当前指标暂无有效曲线</text>`
+  if (values.length < 2 && !rightAxis) return `<text x="${chartWidth / 2}" y="${chartHeight / 2}" text-anchor="middle" class="chart-empty">当前指标暂无有效曲线</text>`
+  if (!values.length) values.push(0)
   const rawMin = values.reduce((a, b) => Math.min(a, b)), rawMax = values.reduce((a, b) => Math.max(a, b))
   const configuredMin = Number(yMin), configuredMax = Number(yMax)
   const lowerBound = yMin !== null && Number.isFinite(configuredMin) ? configuredMin : null
@@ -35,7 +37,7 @@ export function historyChartMarkup(points, { series, valueFormatter, timeFormatt
   const plotLeft = Math.max(0, Number.isFinite(requestedLeft) ? requestedLeft : 64), plotRight = Math.min(chartWidth - 2, Math.max(plotLeft + 100, Number.isFinite(requestedRight) ? requestedRight : 986))
   // 坐标区随画框缩放，保留最小文字安全边距，桌面和移动端使用同一比例。
   const narrow = interactiveTrack && chartWidth < 520
-  const metaHeight = series.length > 3 && chartWidth < 680 ? (chartWidth < 350 ? 76 : 56) : narrow ? 38 : 18
+  const metaHeight = externalLegend ? 0 : series.length > 3 && chartWidth < 680 ? (chartWidth < 350 ? 76 : 56) : narrow ? 38 : 18
   const plotTop = Math.max(metaHeight + 6, Math.round(chartHeight * 0.08))
   const plotBottom = chartHeight - Math.max(20, Math.round(chartHeight * 0.05))
   const x = (index) => plotLeft + index * (plotRight - plotLeft) / Math.max(1, chartPoints.length - 1)
@@ -45,10 +47,13 @@ export function historyChartMarkup(points, { series, valueFormatter, timeFormatt
   const tickLabels = ticks.map(value => String(formatValue(value)))
   const grid = ticks.map((value, i) => {
     const row = y(value)
+    const rightTick = rightAxis ? `<text x="${plotRight + 5}" y="${row + 3}" class="chart-axis chart-axis-right">${escapeHtml(rightAxis.format(rightAxis.max - i * (rightAxis.max - rightAxis.min) / 2))}</text>` : ''
     const axisInside = plotLeft < 36
-    return `<text x="${axisInside ? 8 : Math.max(4, plotLeft - 4)}" y="${row + 3}" text-anchor="${axisInside ? 'start' : 'end'}" class="chart-axis chart-axis-y">${tickLabels.lastIndexOf(tickLabels[i]) === i ? escapeHtml(tickLabels[i]) : ''}</text><line x1="${plotLeft}" y1="${row}" x2="${plotRight}" y2="${row}" class="chart-grid"/>`
+    return `${rightTick}<text x="${axisInside ? 8 : Math.max(4, plotLeft - 4)}" y="${row + 3}" text-anchor="${axisInside ? 'start' : 'end'}" class="chart-axis chart-axis-y">${tickLabels.lastIndexOf(tickLabels[i]) === i ? escapeHtml(tickLabels[i]) : ''}</text><line x1="${plotLeft}" y1="${row}" x2="${plotRight}" y2="${row}" class="chart-grid"/>`
   }).join('')
   const lines = series.map(({ key, className, label }) => {
+    const right = rightAxis?.key === key ? rightAxis : null
+    const project = right ? value => plotBottom - (value - right.min) / (right.max - right.min) * (plotBottom - plotTop) : y
     const valuesByPoint = chartPoints.map((point, index) => {
       const value = finiteChartValue(point[key])
       return value === null ? null : { index, value }
@@ -65,19 +70,19 @@ export function historyChartMarkup(points, { series, valueFormatter, timeFormatt
     }
     if (segment.length > 1) segments.push(segment)
     const current = valuesByPoint.at(-1)
-    const clippedHigh = upperBound === null ? '' : valid.filter(({ value }) => value > upperBound).map(({ index, value }) => `<path class="${className} chart-clipped-point" d="M ${x(index) - 4} ${plotTop + 7} L ${x(index)} ${plotTop + 1} L ${x(index) + 4} ${plotTop + 7} Z"><title>${escapeHtml(label ?? key)}：${escapeHtml(formatValue(value))}${unit ? ` ${escapeHtml(unit)}` : ''}（超出图表上限 ${escapeHtml(formatValue(upperBound))}）</title></path>`).join('')
-    const clippedLow = lowerBound === null ? '' : valid.filter(({ value }) => value < lowerBound).map(({ index, value }) => `<path class="${className} chart-clipped-point" d="M ${x(index) - 4} ${plotBottom - 7} L ${x(index)} ${plotBottom - 1} L ${x(index) + 4} ${plotBottom - 7} Z"><title>${escapeHtml(label ?? key)}：${escapeHtml(formatValue(value))}${unit ? ` ${escapeHtml(unit)}` : ''}（低于图表下限 ${escapeHtml(formatValue(lowerBound))}）</title></path>`).join('')
+    const clippedHigh = right || upperBound === null ? '' : valid.filter(({ value }) => value > upperBound).map(({ index, value }) => `<path class="${className} chart-clipped-point" d="M ${x(index) - 4} ${plotTop + 7} L ${x(index)} ${plotTop + 1} L ${x(index) + 4} ${plotTop + 7} Z"><title>${escapeHtml(label ?? key)}：${escapeHtml(formatValue(value))}${unit ? ` ${escapeHtml(unit)}` : ''}（超出图表上限 ${escapeHtml(formatValue(upperBound))}）</title></path>`).join('')
+    const clippedLow = right || lowerBound === null ? '' : valid.filter(({ value }) => value < lowerBound).map(({ index, value }) => `<path class="${className} chart-clipped-point" d="M ${x(index) - 4} ${plotBottom - 7} L ${x(index)} ${plotBottom - 1} L ${x(index) + 4} ${plotBottom - 7} Z"><title>${escapeHtml(label ?? key)}：${escapeHtml(formatValue(value))}${unit ? ` ${escapeHtml(unit)}` : ''}（低于图表下限 ${escapeHtml(formatValue(lowerBound))}）</title></path>`).join('')
     const polylines = missingKey === null
-      ? segments.map((values) => `<polyline class="${className}" points="${values.map(({ index, value }) => `${x(index)},${y(value)}`).join(' ')}"/>`).join('')
-      : historyPaths(valuesByPoint, chartPoints, missingKey, className, x, y)
+      ? segments.map((values) => `<polyline class="${className}" points="${values.map(({ index, value }) => `${x(index)},${project(value)}`).join(' ')}"/>`).join('')
+      : historyPaths(valuesByPoint, chartPoints, missingKey, className, x, project)
     const currentMissing = current && missingKey !== null && Boolean(chartPoints[current.index]?.[missingKey])
-    const currentPoint = current === null || current === undefined ? '' : `<circle class="${className} chart-latest-point${currentMissing ? ' chart-missing-point' : ''}" cx="${x(current.index)}" cy="${y(current.value)}" r="3"><title>${escapeHtml(label ?? key)}：${escapeHtml(formatValue(current.value))}${unit ? ` ${escapeHtml(unit)}` : ''}${currentMissing ? '（缺数据，沿用最近值）' : ''}</title></circle>`
+    const currentPoint = current === null || current === undefined ? '' : `<circle class="${className} chart-latest-point${currentMissing ? ' chart-missing-point' : ''}" cx="${x(current.index)}" cy="${project(current.value)}" r="3"><title>${escapeHtml(label ?? key)}：${escapeHtml(right ? right.format(current.value) : formatValue(current.value))}${!right && unit ? ` ${escapeHtml(unit)}` : ''}${currentMissing ? '（缺数据，沿用最近值）' : ''}</title></circle>`
     return `${polylines}${currentPoint}${clippedHigh}${clippedLow}`
   }).join('')
   const first = new Date(chartPoints[0].sampledAt), last = new Date(chartPoints.at(-1).sampledAt)
   const label = timeFormatter ?? clockLabel
   const hasMissing = missingKey !== null && chartPoints.some((point) => Boolean(point[missingKey]))
-  const legend = `${series.map(({ className, label: seriesLabel }) => `<span class="history-chart-legend-item ${className}">${escapeHtml(seriesLabel ?? '')}</span>`).join('')}${hasMissing ? '<span class="history-chart-legend-item chart-missing-legend">缺数据沿用</span>' : ''}`
+  const legend = externalLegend ? '' : `${series.map(({ className, label: seriesLabel }) => `<span class="history-chart-legend-item ${className}">${escapeHtml(seriesLabel ?? '')}</span>`).join('')}${hasMissing ? '<span class="history-chart-legend-item chart-missing-legend">缺数据沿用</span>' : ''}`
   const hoverWidth = (plotRight - plotLeft) / Math.max(1, chartPoints.length - 1)
   const hoverTargets = interactiveTrack
     ? `<g class="chart-hover-column"><line x1="0" x2="0" y1="${plotTop}" y2="${plotBottom}"/><rect x="${plotLeft}" y="${plotTop}" width="${plotRight - plotLeft}" height="${plotBottom - plotTop}"/></g>`
@@ -86,9 +91,9 @@ export function historyChartMarkup(points, { series, valueFormatter, timeFormatt
         const right = Math.min(plotRight, x(index) + hoverWidth / 2)
         return `<g class="chart-hover-column"><line x1="${x(index)}" y1="${plotTop}" x2="${x(index)}" y2="${plotBottom}"/><rect x="${left}" y="${plotTop}" width="${right - left}" height="${plotBottom - plotTop}"/></g>`
       }).join('')
-  const capLabels = `${upperBound === null ? '' : `<text x="${plotRight}" y="${plotTop + 10}" text-anchor="end" class="chart-cap-label">展示上限 ${escapeHtml(formatValue(upperBound))}</text>`}${lowerBound === null ? '' : `<text x="${plotRight}" y="${plotBottom - 5}" text-anchor="end" class="chart-cap-label">展示下限 ${escapeHtml(formatValue(lowerBound))}</text>`}`
+  const capLabels = externalLegend ? '' : `${upperBound === null ? '' : `<text x="${plotRight}" y="${plotTop + 10}" text-anchor="end" class="chart-cap-label">展示上限 ${escapeHtml(formatValue(upperBound))}</text>`}${lowerBound === null ? '' : `<text x="${plotRight}" y="${plotBottom - 5}" text-anchor="end" class="chart-cap-label">展示下限 ${escapeHtml(formatValue(lowerBound))}</text>`}`
   const metaLeft = narrow ? 0 : plotLeft
-  return `<title>${escapeHtml(ariaLabel)}</title>${grid}${lines}${hoverTargets}${capLabels}<text x="${plotLeft}" y="${chartHeight - 4}" class="chart-axis">${label(first)}</text><text x="${plotRight}" y="${chartHeight - 4}" text-anchor="end" class="chart-axis">${label(last)}</text><foreignObject x="${metaLeft}" y="1" width="${chartWidth - metaLeft}" height="${metaHeight}"><div xmlns="http://www.w3.org/1999/xhtml" class="history-chart-meta"><span>${escapeHtml(unit)}</span><span class="history-chart-legend">${legend}</span></div></foreignObject>`
+  return `<title>${escapeHtml(ariaLabel)}</title>${grid}${lines}${hoverTargets}${capLabels}<text x="${plotLeft}" y="${chartHeight - 4}" class="chart-axis">${label(first)}</text><text x="${plotRight}" y="${chartHeight - 4}" text-anchor="end" class="chart-axis">${label(last)}</text>${externalLegend ? '' : `<foreignObject x="${metaLeft}" y="1" width="${chartWidth - metaLeft}" height="${metaHeight}"><div xmlns="http://www.w3.org/1999/xhtml" class="history-chart-meta"><span>${escapeHtml(unit)}</span><span class="history-chart-legend">${legend}</span></div></foreignObject>`}`
 }
 
 // Two paths, regardless of sample count. Start a subpath at every gap or

@@ -3,6 +3,7 @@ import { escapeHtml, time } from './format.js'
 import { number, usd, compact, cny } from './display-values.js'
 import { probeEvidence, costEvidence, marginMoney, marginPercent, profitTone, renderRankingSummary, rankingToday, validRanking } from './ranking-summary.js'
 import { renderPager } from './pager.js'
+import { bindCurves, selectedCurves, curveOptions } from './ranking-curves.js'
 import { historyChartMarkup } from './history-chart.js'
 
 const rankingRefreshStorageKey = 'api2business.rankingRefreshIntervalSeconds.v1'
@@ -126,6 +127,7 @@ function renderRanking(data) {
   if (ranking.trend) $('#ranking-trend-chart').setAttribute('data-days', String(ranking.trend.days))
 }
 
+let visibleCurves = selectedCurves(location.search)
 let rankingTrendResizeObserver = null
 let rankingWidth = 0
 let selectedDate = null
@@ -140,7 +142,16 @@ function renderRankingTrend(ranking) {
   const mobile = chartWidth < 540
   const chartHeight = mobile ? 196 : 244
   const plotLeft = mobile ? 46 : 72
-  const plotRight = chartWidth - 12
+  bindCurves($, visibleCurves, (next, value) => {
+    const url = new URL(location.href)
+    if (value === null) url.searchParams.delete('curves')
+    else url.searchParams.set('curves', value)
+    if (url.href !== location.href) history.replaceState(null, '', url)
+    visibleCurves = next
+    renderRankingTrend(ranking)
+  })
+  const options = curveOptions(visibleCurves, points, mobile)
+  const plotRight = chartWidth - (options.rightAxis ? mobile ? 48 : 64 : 12)
   chart.setAttribute('viewBox', `0 0 ${chartWidth} ${chartHeight}`)
   if (!rankingTrendResizeObserver) {
     let pending = 0
@@ -153,24 +164,19 @@ function renderRankingTrend(ranking) {
     })
     rankingTrendResizeObserver.observe(chart.parentElement)
   }
+  const labels = visibleCurves.map(c => c.label).join('、')
+  chart.setAttribute('aria-label', labels ? labels + '，左右键切换日期' : '未选择曲线')
   chart.innerHTML = historyChartMarkup(points, {
-    series: [
-      { key: 'revenueCny', className: 'chart-total', label: '折算收入' },
-      { key: 'profitCny', className: 'chart-profit', label: '毛利' },
-      { key: 'probeCostCny', className: 'chart-probe', label: '探活成本' },
-      { key: 'selfCostCny', className: 'chart-cost', label: '个人自用' },
-    ],
-    unit: '元', yMin: points.some(p => p.profitCny < 0) ? null : 0,
-    chartHeight, chartWidth, plotLeft, plotRight,
-    ariaLabel: `最近 ${trend.days} 天每日折算收入、毛利、探活成本和个人自用（元）`,
-    valueFormatter: value => mobile && Math.abs(value) >= 10000 ? number(value / 10000, 1) + '万' : number(value),
+    ...options, externalLegend: true, chartHeight, chartWidth, plotLeft, plotRight,
+    ariaLabel: `最近 ${trend.days} 天每日${labels}`,
     timeFormatter: date => date.toISOString().slice(5, 10),
   })
   if (!points.length) return
   const last = points.length - 1
   const intervals = Math.min(last, mobile ? 3 : 6)
   const x = i => plotLeft + i * (plotRight - plotLeft) / Math.max(1, last)
-  for (let n = 1; n < intervals; n++) {
+  const empty = chart.querySelector?.('.chart-empty')
+  for (let n = 1; n < intervals && !empty; n++) {
     const i = Math.round(last * n / intervals)
     chart.insertAdjacentHTML('beforeend', `<text class="chart-axis" x="${x(i)}" y="${chartHeight - 4}" text-anchor="middle">${escapeHtml(points[i].date.slice(5))}</text>`)
   }
@@ -185,6 +191,8 @@ function renderRankingTrend(ranking) {
     const p = points[i]
     const note = costEvidence(p)
     $('#trend-date').textContent = p.date.slice(5)
+    const share = p.revenueCny > 0 && Number.isFinite(p.probeCostCny) ? p.probeCostCny / p.revenueCny : null
+    $('#trend-share').textContent = share == null ? '—' : number(share * 100, 2) + '%'
     $('#trend-revenue').textContent = marginMoney(p.revenueCny)
     $('#trend-profit').textContent = marginMoney(p.profitCny)
     $('#trend-cost').textContent = marginMoney(p.costCny)
@@ -195,7 +203,7 @@ function renderRankingTrend(ranking) {
     $('#trend-rate').textContent = marginPercent(p.margin)
     $('#trend-detail').textContent = `${probe} · 扣费 $${number(p.actualCost, 3)} · ${compact(p.requests)} 请求 · ${compact(p.tokens)} Token · 个人自用 ${number(p.selfRecords ?? 0)} 笔${selfNote}${note ? ` · ${note}` : ''}`
     chart.setAttribute('aria-valuenow', String(i))
-    chart.setAttribute('aria-valuetext', `${p.date} 收入 ${marginMoney(p.revenueCny)} 毛利 ${marginMoney(p.profitCny)} 供应商成本 ${marginMoney(p.costCny)} 探活成本 ${marginMoney(p.probeCostCny)} 个人自用 ${marginMoney(p.selfCostCny)}，${probe}`)
+    chart.setAttribute('aria-valuetext', `${p.date} 收入 ${marginMoney(p.revenueCny)} 毛利 ${marginMoney(p.profitCny)} 供应商成本 ${marginMoney(p.costCny)} 探活成本 ${marginMoney(p.probeCostCny)} 毛利率 ${marginPercent(p.margin)} 探活占收入 ${marginPercent(share)} 个人自用 ${marginMoney(p.selfCostCny)}，${probe}`)
   }
   chart.setAttribute('aria-valuemax', String(last))
   const pick = event => {

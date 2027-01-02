@@ -1,3 +1,4 @@
+import { selectedCurves } from './ranking-curves.js'
 import { ledgerCards } from './cards-operations.js'
 import { lotteryCards } from './cards-lottery.js'
 import { quotaAssets } from './cards-quota-monitor.js'
@@ -92,6 +93,7 @@ test('an older 30-day result cannot replace a subsequent 7-day selection', async
     renderRanking = render
     scheduleRankingRefresh = () => {}
     changeRankingFilters`, {
+    selectedCurves,
     ...env,
     read: (_:string, days:number)=>new Promise(resolve=>pending.set(days,resolve)),
     render: (snapshot:any)=>displayed.push(snapshot.ranking.days),
