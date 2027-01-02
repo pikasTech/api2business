@@ -1,4 +1,4 @@
-import { salesRates } from "./sales-rates";
+import { joinRateSegments, salesRates } from "./sales-rates";
 import { compareProbeCosts } from "./probe-cost-comparison";
 import { boundedErrorMessage } from "./operation-error";
 import { marginStatus } from "./upstream-margin-monitor";
@@ -383,7 +383,8 @@ export class OperationalObservability {
     const recentEvidenceStart = new Date(until - (8 + 9) * 86_400_000).toISOString();
     const recentRates = await this.store.observedCostRates(recentEvidenceStart, asOf);
     const olderRates = days > 17 ? await this.store.observedCostRates(evidenceStart, recentEvidenceStart) : [];
-    const rates = salesRates([...olderRates,...recentRates],this.config,days > 17 ? evidenceStart : recentEvidenceStart);
+    const history = joinRateSegments(olderRates,recentRates,recentEvidenceStart);
+    const rates = salesRates(history,this.config,days > 17 ? evidenceStart : recentEvidenceStart);
     const timezone = this.config.monitor.timezone;
     const rateJson = JSON.stringify(rates.map((rate:Row)=>({...rate,at:iso(rate.at)})));
     // A rate lookback is not a usage window. Keep all price evidence but only

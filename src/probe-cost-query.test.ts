@@ -1,3 +1,4 @@
+import { joinRateSegments } from "./sales-rates";
 import { expect,test } from "bun:test";
 import { SQL } from "bun";
 import { dailyCostSql } from "./observability-costs";
@@ -32,6 +33,10 @@ test.skipIf(!process.env.TEST_OPERATIONS_POOL)("daily and fixed cost reports par
       {account_id:7,at:"2026-02-02T00:00:00Z",rate_cny:1},
       {account_id:7,at:"2026-02-02T00:01:00Z",rate_cny:2},
     ]),"UTC","[99]"];
+    // A longer display can expose a former wallet without making it valid
+    // for the first usage after the new segment starts.
+    const older=[{account_id:"7",at:"2026-02-01T22:00:00Z",wallet_rate_cny:9}];
+    args[2]=JSON.stringify(joinRateSegments(older,JSON.parse(args[2]!),args[0]!));
     const daily=(await db.unsafe(probeCostSql,args))[0].facts.probeCosts;
     const direct=(await db.unsafe(dailyCostSql,args))[0].facts.costAccounts;
     const fixed=await db.unsafe(probeRequestCostSql,args);
