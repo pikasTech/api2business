@@ -1,8 +1,10 @@
 import {expect, test} from "bun:test";
 import {readMargin} from "./usage-margin";
 
+const noResets={resetRecords:0,resetUnits:0,resetCny:0,resetFallbackRecords:0};
+
 test("margin refresh returns only aggregate evidence and preserves partial results on failure", async () => {
-  const amounts = {records:2,revenueCny:5,costCny:1,probeCostCny:1,profitCny:3,salesAdjustmentCny:0};
+  const amounts = {...noResets,records:2,revenueCny:5,costCny:1,probeCostCny:1,profitCny:3,salesAdjustmentCny:0};
   const ranking = {
     queryCompletedAt:"2026-03-08T10:00:00Z", rows:[{displayName:"PRIVATE"}],
     economics:{...amounts,iqTestCostCny:0.5,missingRecords:0, walletRateCostCny:1, walletRateRecords:1},
@@ -20,7 +22,7 @@ test("margin refresh returns only aggregate evidence and preserves partial resul
 });
 
 test("window keeps sales figures separate from today and reports days without a cost basis",async()=>{
-  const points=Array.from({length:7},(_,i)=>({date:"2026-03-0"+(i+1),records:1,revenueCny:2,salesAdjustmentCny:-0.5,
+  const points=Array.from({length:7},(_,i)=>({...noResets,date:"2026-03-0"+(i+1),records:1,revenueCny:2,salesAdjustmentCny:-0.5,
     probeKnownCostCny:0.125,probeEstimatedCostCny:0.125,probePriceAdjustmentCny:0,
     probeCostCny:0.25,iqTestCostCny:0.1,costCny:0.75 as number|null,profitCny:1 as number|null,priceAdjustmentCny:0.25}));
   const ranking={queryCompletedAt:"2026-03-07T10:00:00Z",economics:points[6],trend:{points}};
@@ -33,10 +35,10 @@ test("window keeps sales figures separate from today and reports days without a 
 });
 
 test("check reconciles one live response, charges probes once and omits the detailed payload",async()=>{
-  const points=Array.from({length:7},(_,i)=>({date:"2026-03-0"+(i+1),records:1,actualCost:10,balanceUnitCny:0.25,
-    salesAdjustmentCny:-0.5,revenueCny:2,costCny:0.75,probeCostCny:0.25,profitCny:1}));
+  const points=Array.from({length:7},(_,i)=>({...noResets,date:"2026-03-0"+(i+1),records:1,actualCost:10,balanceUnitCny:0.25,
+    salesAdjustmentCny:-0.5,revenueCny:2,costCny:0.75,probeCostCny:0.25,profitCny:1,margin:0.5}));
   const routes=points.map(day=>({...day,profitCny:1.25}));
-  const ranking={queryCompletedAt:"2026-03-07T10:00:00Z",economics:points[6],trend:{points,routes}};
+  const ranking={queryCompletedAt:"2026-03-07T10:00:00Z",economics:points[6],trend:{points,resets:[],routes}};
   let calls=0;
   const client={ranking:async(days?:number,details?:boolean)=>{
     expect([days,details]).toEqual([7,true]);calls++;return {ok:true,ranking};
@@ -60,9 +62,9 @@ test("check reconciles one live response, charges probes once and omits the deta
 });
 
 test("no sales is a valid day, but missing debits or date gaps cannot reconcile",async()=>{
-  const points=Array.from({length:7},(_,i)=>({date:"2026-03-0"+(i+1),records:0,actualCost:0 as number|null,
-    balanceUnitCny:0.25,salesAdjustmentCny:0,revenueCny:0,costCny:0,probeCostCny:1,profitCny:-1}));
-  const ranking={queryCompletedAt:"2026-03-07T10:00:00Z",economics:points[6],trend:{points,routes:[]}};
+  const points=Array.from({length:7},(_,i)=>({...noResets,date:"2026-03-0"+(i+1),records:0,actualCost:0 as number|null,
+    balanceUnitCny:0.25,salesAdjustmentCny:0,revenueCny:0,costCny:0,probeCostCny:1,profitCny:-1,margin:null as number|null}));
+  const ranking={queryCompletedAt:"2026-03-07T10:00:00Z",economics:points[6],trend:{points,resets:[],routes:[]}};
   const read=()=>readMargin({ranking:async()=>({ok:true,ranking})},7,false,true);
   expect(await read()).toMatchObject({ok:true,window:{profitCny:-7,margin:null},reconciliation:{routeCount:0}});
   points[0]!.actualCost=null;
@@ -70,4 +72,35 @@ test("no sales is a valid day, but missing debits or date gaps cannot reconcile"
   points[0]!.actualCost=0;
   points[2]!.date="2026-04-04";
   expect((await read()).error).toContain("业务日期");
+});
+
+test("reset receipts reconcile separately from routes even with no sales and a negative net day",async()=>{
+  const points=Array.from({length:7},(_,i)=>({...noResets,date:"2026-03-0"+(i+1),records:0,actualCost:0,
+    balanceUnitCny:0.25,salesAdjustmentCny:0,revenueCny:0,costCny:0,probeCostCny:1,profitCny:-1,margin:null as number|null}));
+  const routes=[{...points[1]!,records:1,actualCost:20,salesAdjustmentCny:-1,revenueCny:4,costCny:1,profitCny:3}];
+  Object.assign(points[1]!,routes[0],{resetRecords:1,resetUnits:10,resetCny:2,salesAdjustmentCny:-3,revenueCny:2,profitCny:0,margin:0});
+  Object.assign(points[6]!,{resetRecords:1,resetUnits:4,resetCny:1,resetFallbackRecords:1,salesAdjustmentCny:-1,revenueCny:-1,profitCny:-2});
+  const resets=[
+    {creditId:"1",date:points[1]!.date,units:10,unitCny:0.2,fallback:false},
+    {creditId:"2",date:points[6]!.date,units:4,unitCny:0.25,fallback:true},
+  ];
+  const ranking={queryCompletedAt:"2026-03-07T10:00:00Z",economics:points[6],trend:{points,routes,resets}};
+  const read=()=>readMargin({ranking:async()=>({ok:true,ranking})},7,true);
+  expect(await read()).toMatchObject({ok:true,resetCny:1,resets,window:{resetCny:3,resetRecords:2,resetUnits:14,
+    resetFallbackRecords:1,revenueCny:1,profitCny:-7,margin:-7},reconciliation:{resetCount:2}});
+  points[1]!.margin=0.1;
+  expect((await read()).error).toContain("2026-03-02 毛利率");
+  points[1]!.margin=0;
+  points[6]!.margin=2;
+  expect((await read()).error).toContain("毛利率应为空");
+  points[6]!.margin=null;
+  resets[0]!.units++;
+  expect((await read()).error).toContain("2026-03-02 resetUnits");
+  resets[0]!.units--;
+  resets[1]!.creditId="1";
+  expect((await read()).error).toContain("重复");
+  resets.pop();
+  expect((await read()).error).toContain("2026-03-07 resetRecords");
+  Reflect.deleteProperty(points[2]!,"resetCny");
+  expect((await read()).error).toContain("2026-03-03 缺少有效指标 resetCny");
 });

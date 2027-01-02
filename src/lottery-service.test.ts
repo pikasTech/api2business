@@ -222,6 +222,11 @@ test("automatic refresh reads one local day, retains self costs and gaps, and re
   expect(starts).toHaveLength(5);
   starts.length = 0;
   trend.points[5]!.iqTestCostCny = 0;
+  Reflect.deleteProperty(trend.points[5]!, "resetCny");
+  await service.ranking(now, {trendDays:30, history:trend});
+  expect(starts).toHaveLength(5);
+  starts.length = 0;
+  trend.points[5]!.resetCny = 0;
   trend.points[5]!.date = "2026-01-01";
   await service.ranking(new Date("2026-12-18T16:00:00Z"), {trendDays:30,history:trend});
   expect(starts).toHaveLength(5);
@@ -274,4 +279,22 @@ test("draw screen counts only active candidates in one bounded read without retu
   expect(queries).toBe(1);
   expect(state.eligibleUserCount).toBe(1);
   expect(JSON.stringify(state)).not.toContain("candidate");
+});
+
+test("reset-only customers affect margin without inflating users, requests, balances or recharges",async()=>{
+  const config=loadConfig("config/api2business.example.yaml");
+  config.ranking.windowDays=1;
+  config.ranking.timezone="UTC";
+  config.ranking.balanceUnitCny=0.25;
+  config.ranking.internalIdentities=["internal"];
+  const row={date:"2026-10-18",user_id:1,username:"customer",role:"user",status:"active",balance:24,
+    recharge_cny:8,reset_records:1,reset_cny:3,reset_units:12};
+  const reads={query:async()=>({rows:[row,{...row,user_id:2,username:"internal"},{...row,user_id:3,role:"admin"},
+    {...row,user_id:4,username:"active",actual_cost:20,requests:1,usage_records:1,matched_records:1,matched_billed:20,known_cost:1}]})};
+  const service=new LotteryService(config,{} as LotteryStore,{} as Sub2ApiClient,reads as unknown as Sub2ApiReadClient);
+  const result=await service.ranking(new Date("2026-10-18T11:00Z"),{trendDays:7});
+  expect(result.activeUsers).toBe(1);
+  expect(result.totals).toMatchObject({actualCost:20,requests:1,balanceUsd:24,rechargeCny:8});
+  expect(result.rows[0]).toMatchObject({rank:1,economics:{resetCny:3,revenueCny:2,profitCny:1}});
+  expect(result.trend?.points.at(-1)).toMatchObject({resetCny:6,resetRecords:2,revenueCny:-1,profitCny:-2,margin:null});
 });

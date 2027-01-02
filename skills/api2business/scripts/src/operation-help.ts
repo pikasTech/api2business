@@ -794,9 +794,9 @@ export function observabilityActionHelp(action: string): Record<string, unknown>
   if (action === "margin") return {
     ok: true, command: "observability margin",
     usage: `${entry} observability margin [--days 7|30] [--check] --over-api <absolute-http(s)-URL> [--include-records] [--json]`,
-    options: {...common, "--days":"趋势自然日数，默认 7，可选 30", "--check":"同一快照逐日核对明细、折算和探活，默认仅返回核对结果", "--include-records":"附每日汇总及按账号、模型、售卖倍率分组的销售毛利，不输出用户明细"},
+    options: {...common, "--days":"趋势自然日数，默认 7，可选 30", "--check":"同一快照逐日核对销售、重置卡到账、探活和毛利率，默认仅返回核对结果", "--include-records":"附每日汇总、重置到账明细和按账号、模型、售卖倍率分组的销售毛利，不输出用户身份或卡号"},
     behavior: "刷新用量榜单快照和趋势，按面板口径核算销售毛利与自用成本，不修改计价配置或账本。",
-    verification: "顶层按榜单日期，window 按所选自然日合计。baseline 为基准价对照，reconciliation 显示核对差异。核对 detectedRecords、walletRateRecords 与 missingRecords，sameDayRecords 包含在缺价内。成本读取失败保留可用结果并非零退出。",
+    verification: "顶层按榜单日期，window 按所选自然日合计。resetCny 已从收入冲减。baseline 为基准价对照，reconciliation 显示核对差异。核对 detectedRecords、walletRateRecords 与 missingRecords，sameDayRecords 包含在缺价内。成本读取失败保留可用结果并非零退出。",
   };
   if (action === "costs") return {
     ok: true,

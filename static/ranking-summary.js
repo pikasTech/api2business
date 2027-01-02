@@ -21,6 +21,14 @@ export function costEvidence(e) {
   return parts.join(' · ')
 }
 
+export function resetEvidence(e) {
+  if (!Number.isFinite(e?.resetRecords)) return ''
+  if (!e.resetRecords) return '重置卡 0 笔'
+  const fallback = e.resetFallbackRecords ? `，其中 ${number(e.resetFallbackRecords)} 笔按基准价估算` : ''
+  const amount = Number.isFinite(e.resetCny) ? `收入已冲减 ${marginMoney(e.resetCny)}` : '冲减额待核'
+  return `重置卡 ${number(e.resetRecords)} 笔，返还 $${number(e.resetUnits, 3)}，${amount}${fallback}`
+}
+
 export function probeEvidence(e) {
   if (!e || e.probeRecords == null) return ''
   const wallet = e.probeWalletRateRecords ? `，钱包估值 ${number(e.probeWalletRateRecords)} 笔` : ''
@@ -42,7 +50,7 @@ function renderMargin($, e, error) {
   $('#profit-coverage').textContent = e ? `${matched} ${number(e.records - e.missingRecords)} / ${number(e.records)} 笔 · ${e.records ? coveragePercent(coverage * 100, e.missingRecords) : '暂无用量'}` : '等待成本数据'
   const note = [error, e?.balanceUnitCny ? `按用户充值金额和含赠到账额度折算，未核实部分按每美元 ¥${e.balanceUnitCny} 估算。未扣支付手续费和运维费用。` : '折算价不可用。']
   if (Number.isFinite(e?.salesAdjustmentCny)) note.unshift(`相对基准价，收入调整 ${marginMoney(e.salesAdjustmentCny)}。`)
-  note.unshift('毛利 = 折算收入 − 供应商成本 − 探活成本。个人自用单列。', costEvidence(e))
+  note.unshift('毛利 = 折算收入 − 供应商成本 − 探活成本。个人自用单列。', resetEvidence(e), costEvidence(e))
   $('#profit-note').textContent = note.filter(Boolean).join(' ')
 }
 
@@ -65,10 +73,10 @@ export function renderRankingSummary($, ranking, preparing = false, includeTrend
   // from a different cached window while the requested chart is pending.
   if (includeTrend && trend?.startDate && trend.endDate) {
     const window = usageWindow(trend.points)
-    const estimate = window.probeMissingRecords || window.probeWalletRateRecords || window.selfMissingRecords || window.missingRecords || window.walletRateRecords || window.contractRecords || window.fallbackRecords
+    const estimate = window.resetFallbackRecords || window.probeMissingRecords || window.probeWalletRateRecords || window.selfMissingRecords || window.missingRecords || window.walletRateRecords || window.contractRecords || window.fallbackRecords
     const basis = estimate && window.costCny != null ? '（含估算）' : ''
     $('#ranking-window-totals').textContent = `${trend.days} 天合计${basis} · 折算收入 ${marginMoney(window.revenueCny)} · 供应商成本 ${marginMoney(window.costCny)} · 探活成本 ${marginMoney(window.probeCostCny)} · 毛利 ${marginMoney(window.profitCny)} · 毛利率 ${marginPercent(window.margin)} · 个人自用 ${marginMoney(window.selfCostCny)}`
-    $('#ranking-window-evidence').textContent = [Number.isFinite(window.salesAdjustmentCny) ? `充值折算调整 ${marginMoney(window.salesAdjustmentCny)}` : null, probeEvidence(window), costEvidence(window)].filter(Boolean).join(' · ')
+    $('#ranking-window-evidence').textContent = [resetEvidence(window), Number.isFinite(window.salesAdjustmentCny) ? `较基准价净调整 ${marginMoney(window.salesAdjustmentCny)}` : null, probeEvidence(window), costEvidence(window)].filter(Boolean).join(' · ')
     $('#ranking-trend-state').textContent = `最近 ${trend.days} 天 · ${trend.startDate} 至 ${trend.endDate} · ${trend.timezone} · 今日尚未结束 · 毛利已扣供应商成本和探活成本，个人自用单列 · 列表${ranking.excludeInternal ? '已排除内部测试账号' : '包含内部测试账号'}`
   }
   markSummary()
@@ -78,4 +86,5 @@ export const rankingToday = trend => new Intl.DateTimeFormat('sv-SE', { timeZone
 export const validRanking = (value, count) => typeof value?.ranking?.activeUsers === 'number'
     && Array.isArray(value.ranking.rows) && Array.isArray(value.ranking.trend?.points)
     && value.ranking.trend.days === count && value.ranking.trend.points.length === count
-    && value.ranking.trend.points.every(point => point?.profitCny !== undefined && point.selfCostCny !== undefined && point.probeCostCny !== undefined && point.iqTestCostCny !== undefined)
+    && value.ranking.trend.points.every(point => point?.profitCny !== undefined && point.selfCostCny !== undefined && point.probeCostCny !== undefined && point.iqTestCostCny !== undefined
+      && point.resetCny !== undefined && point.resetRecords !== undefined && point.resetUnits !== undefined && point.resetFallbackRecords !== undefined)

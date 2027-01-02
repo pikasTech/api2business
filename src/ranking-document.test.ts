@@ -14,7 +14,7 @@ function payload(date = today, days = 7) {
     economics:{records:30,missingRecords:1,revenueCny:28,profitCny:22,margin:22/28,costCny:3,probeCostCny:3,probeRecords:5,iqTestRecords:4,iqTestCostCny:2},
     startDate:date, endDate:date, excludeInternal:true, costError:injection,
     rows:[{displayName:injection}], queryCompletedAt:new Date().toISOString(),
-    trend:{timezone:zone,days,startDate:"2026-11-20",endDate:date,points:Array.from({length:days},()=>({probeCostCny:0, iqTestCostCny:0, iqTestRecords:0, probeRecords:0, selfCostCny:0,profitCny:1}))},
+    trend:{timezone:zone,days,startDate:"2026-11-20",endDate:date,points:Array.from({length:days},()=>({probeCostCny:0, resetRecords:0,resetCny:0,resetUnits:0,resetFallbackRecords:0, iqTestCostCny:0, iqTestRecords:0, probeRecords:0, selfCostCny:0,profitCny:1}))},
   }};
 }
 

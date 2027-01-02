@@ -1,5 +1,5 @@
 import { probeUserSql } from "./probe-identity";
-import { fundingParameter, type WechatPricing } from "./wechat-revenue";
+import { usageWithResets, fundingParameter, type WechatPricing } from "./wechat-revenue";
 import { detailGroup, detailSelect, pricedUsage, rankingAggregatesSql } from "./user-ranking-database";
 import { usageAmounts, usageMargin, reportMargin } from "./usage-margin";
 import { DateTime } from "luxon";
@@ -26,12 +26,14 @@ export async function collectUserUsageTrend(
   const result = sharedDayRows ?? await reads.query<Record<string, unknown>>({
     key: JSON.stringify(["users.usage-trend", since, until, timezone]),
     kind: "users.usage-trend",
-    sql: `${pricedUsage(rates.some(r=>r.review),details,"trend")}
-      SELECT to_char((l.created_at AT TIME ZONE $4)::date, 'YYYY-MM-DD') AS date,
-      u.id, u.username, u.email, u.role, u.status, ${probeUserSql} AS is_probe, l.is_iq, ${details ? detailSelect : ""} ${rankingAggregatesSql}
-      FROM priced l JOIN users u ON u.id = l.user_id
-      WHERE u.deleted_at IS NULL
-      GROUP BY (l.created_at AT TIME ZONE $4)::date, u.id, l.is_iq${details ? detailGroup : ""}`,
+    sql: `${pricedUsage(rates.some(r=>r.review),details,"trend")}, grouped_usage AS (
+        SELECT (l.created_at AT TIME ZONE $4)::date AS local_day, l.user_id, l.is_iq,
+          ${details ? detailSelect : ""} ${rankingAggregatesSql}
+        FROM priced l GROUP BY local_day, l.user_id, l.is_iq${details ? detailGroup : ""}
+      ), ${usageWithResets("$4",details)}
+      SELECT to_char(usage.local_day, 'YYYY-MM-DD') AS date, usage.*,
+        u.username, u.email, u.role, u.status, ${probeUserSql} AS is_probe
+      FROM usage JOIN users u ON u.id=usage.user_id WHERE u.deleted_at IS NULL`,
     parameters: [since, until, JSON.stringify(rates), timezone, JSON.stringify(relayIds), fundingParameter(pricing,unit)],
     setupStatements: ["SET LOCAL jit = off", "SET LOCAL random_page_cost = 1"],
     priority: "manual",
@@ -45,6 +47,8 @@ export async function collectUserUsageTrend(
   const probes = new Map(points.map(point => [point.date, [] as Record<string, unknown>[]]));
   const byDate = new Map(points.map((point) => [point.date, point]));
   type Amounts = ReturnType<typeof usageAmounts>;
+  type Receipt = {creditId:string;units:number;unitCny:number|null;fallback:boolean};
+  const resets: (Receipt & {date:string})[] = [];
   const byUser = new Map<string,Amounts>();
   const routes = new Map<string,{date:string;accountId:number|null;model:string;rate:number|null;amounts:Amounts[];users:string[]}>();
   for (const row of result.rows) {
@@ -76,14 +80,17 @@ export async function collectUserUsageTrend(
     if (!point) continue;
     const amounts = usageAmounts(row);
     daily.get(point.date)!.push(amounts);
-    if (details) byUser.set(point.date+"/"+user.id, amounts);
+    if (details) {
+      byUser.set(point.date+"/"+user.id, amounts);
+      for (const receipt of (row.reset_details ?? []) as Receipt[]) resets.push({...receipt,date:point.date});
+    }
     point.actualCost += Number(row.actual_cost ?? 0);
     point.requests += Number(row.requests ?? 0);
     point.tokens += Number(row.tokens ?? 0);
   }
   const sales = new Map([...daily].map(([date,amounts]) => [date,usageMargin(amounts,unit)]));
   return { days, timezone, reviewVersion:undefined as string|undefined, startDate: points[0]!.date, endDate: points.at(-1)!.date,
-    ...(details ? {routes:[...routes.values()].map(({amounts,users,...scope})=>{
+    ...(details ? {resets,routes:[...routes.values()].map(({amounts,users,...scope})=>{
       const e=usageMargin(amounts,unit,sales.get(scope.date)!.matchedRate,users.map(id=>byUser.get(id)!));
       return {...scope,...e};
     })} : {}),
@@ -108,6 +115,7 @@ export function closedUsageDays(prior: UsageTrend | undefined, local: DateTime, 
   if (overlap.at(-1)?.date !== prior.endDate || !overlap.every((point, index) =>
     point?.date === start.plus({days:index}).toISODate()
     && point.profitCny !== undefined && point.selfCostCny !== undefined && point.probeCostCny !== undefined
-    && point.iqTestCostCny !== undefined)) return [];
+    && point.iqTestCostCny !== undefined && point.resetCny !== undefined
+    && point.resetRecords !== undefined && point.resetUnits !== undefined && point.resetFallbackRecords !== undefined)) return [];
   return overlap.slice(0, -1);
 }
