@@ -1408,7 +1408,7 @@ body[data-page="upstream-scheduling-v2"] .score-head-actions .icon-command { min
   .ranking-trend-toolbar, .ranking-trend-controls { gap:8px; }
   .ranking-trend-ranges { gap:6px; }
   .ranking-trend-ranges button { min-height:36px; }
-  .ranking-trend-figure { margin-top:0; }
+  .ranking-trend-figure { margin-top:10px; }
   .ranking-trend-figure .chart-axis { font-size:11px; }
   .trend-values button { padding:8px 5px; font-size:12px; }
   .trend-values button span { gap:4px; }
