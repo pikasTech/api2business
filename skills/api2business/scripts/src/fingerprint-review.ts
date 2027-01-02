@@ -19,6 +19,7 @@ export class FingerprintReview {
   private missing = 0;
   private scheduled = 0;
   private skipped = 0;
+  private readonly idle = {scheduled:0, skipped:0};
   private readonly samplingReasons = new Map<string, number>();
 
   constructor(private readonly threshold?: number) {}
@@ -33,11 +34,15 @@ export class FingerprintReview {
       if (row(plan) && typeof plan.reason === "string") {
         this.samplingReasons.set(plan.reason, (this.samplingReasons.get(plan.reason) ?? 0) + 1);
         if (plan.scheduled === false && x.fingerprint == null && x.qualityOk === true && x.ordinaryLogRecorded === true) {
+          if (plan.reason === "idle_previous_low") this.idle.skipped++;
           this.skipped++;
           continue;
         }
         if (plan.scheduled !== true) this.invalid.add(id);
-        else this.scheduled++;
+        else {
+          if (plan.reason === "idle_previous_low") this.idle.scheduled++;
+          this.scheduled++;
+        }
       }
       candy = true;
       if (x.fingerprint == null) { this.missing++; continue; }
@@ -75,7 +80,7 @@ export class FingerprintReview {
   }
 
   summary() {
-    return {sampling:{scheduled:this.scheduled, skipped:this.skipped, reasons:Object.fromEntries(this.samplingReasons)},
+    return {sampling:{scheduled:this.scheduled, skipped:this.skipped, idle:this.idle, reasons:Object.fromEntries(this.samplingReasons)},
       groups:this.groups, withoutFingerprint:this.missing, attempted:this.sent, unsent:this.groups-this.sent,
       attemptedAccounts:this.attempted.size, scored:this.valid, scoredAccounts:this.scored.size,
       threshold:this.threshold ?? null, low:this.threshold == null ? null : this.low,

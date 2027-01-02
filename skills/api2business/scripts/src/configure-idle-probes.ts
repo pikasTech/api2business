@@ -10,10 +10,11 @@ export function configureIdleProbes(path: string, changesFile: string, confirm: 
   if (!changes || typeof changes !== 'object' || Array.isArray(changes) || !Object.keys(changes).length) throw new Error('expected scope-to-policy map');
   const edits: { start: number; end: number; text: string }[] = [];
   for (const [scope, value] of Object.entries(changes)) {
-    const policy = value as {mode?: string; models?: string[]; enabled?: boolean; intervalSeconds?: number; candyMinimumPasses?: number; fingerprintBatchSize?: number; fingerprintHotEvery?: number; fingerprintStableEvery?: number; fingerprintThresholdPercent?: number; hotAccountWindowSeconds?: number; hotAccountMinimumRequests?: number; hotAccountProbeSlots?: number; hotAccountRecoverySlots?: number; hotAccountRecoveryPasses?: number};
+    const policy = value as {mode?: string; models?: string[]; enabled?: boolean; intervalSeconds?: number; candyMinimumPasses?: number; fingerprintBatchSize?: number; fingerprintHotEvery?: number; fingerprintStableEvery?: number; fingerprintIdleWindowSeconds?: number; fingerprintIdleIntervalSeconds?: number; fingerprintThresholdPercent?: number; hotAccountWindowSeconds?: number; hotAccountMinimumRequests?: number; hotAccountProbeSlots?: number; hotAccountRecoverySlots?: number; hotAccountRecoveryPasses?: number};
     if (!policy || typeof policy !== 'object' || Array.isArray(policy) || !Object.keys(policy).length
-      || Object.keys(policy).some(key => !['mode','models','enabled','intervalSeconds','candyMinimumPasses','fingerprintBatchSize','fingerprintHotEvery','fingerprintStableEvery','fingerprintThresholdPercent','hotAccountWindowSeconds','hotAccountMinimumRequests','hotAccountProbeSlots','hotAccountRecoverySlots','hotAccountRecoveryPasses'].includes(key))
-      || [policy.fingerprintBatchSize,policy.fingerprintHotEvery,policy.fingerprintStableEvery,policy.fingerprintThresholdPercent,policy.hotAccountWindowSeconds,
+      || Object.keys(policy).some(key => !['mode','models','enabled','intervalSeconds','candyMinimumPasses','fingerprintBatchSize','fingerprintHotEvery','fingerprintStableEvery','fingerprintIdleWindowSeconds','fingerprintIdleIntervalSeconds','fingerprintThresholdPercent','hotAccountWindowSeconds','hotAccountMinimumRequests','hotAccountProbeSlots','hotAccountRecoverySlots','hotAccountRecoveryPasses'].includes(key))
+      || [policy.fingerprintBatchSize,policy.fingerprintHotEvery,policy.fingerprintStableEvery,
+          policy.fingerprintIdleWindowSeconds,policy.fingerprintIdleIntervalSeconds,policy.fingerprintThresholdPercent,policy.hotAccountWindowSeconds,
           policy.hotAccountMinimumRequests,policy.hotAccountProbeSlots,policy.hotAccountRecoverySlots,policy.hotAccountRecoveryPasses].some(n => n !== undefined && !Number.isInteger(n))
       || (policy.candyMinimumPasses !== undefined && !Number.isInteger(policy.candyMinimumPasses))
       || (policy.mode !== undefined && !['math','codex-custom','codex-candy','submit_sum'].includes(policy.mode))
@@ -25,6 +26,8 @@ export function configureIdleProbes(path: string, changesFile: string, confirm: 
     if (!isMap(node) || !node.range) throw new Error(`unknown scope ${scope}`);
     const missing: string[] = [];
     for (const [key, next] of [['idleProbeMode', policy.mode], ['idleProbeIntervalSeconds', policy.intervalSeconds],
+      ['fingerprintIdleWindowSeconds',policy.fingerprintIdleWindowSeconds],
+      ['fingerprintIdleIntervalSeconds',policy.fingerprintIdleIntervalSeconds],
       ['fingerprintHotEvery',policy.fingerprintHotEvery], ['fingerprintStableEvery',policy.fingerprintStableEvery],
       ['fingerprintBatchSize',policy.fingerprintBatchSize], ['fingerprintThresholdPercent',policy.fingerprintThresholdPercent],
       ['candyMinimumPasses', policy.candyMinimumPasses], ['hotAccountWindowSeconds', policy.hotAccountWindowSeconds],

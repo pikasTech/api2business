@@ -1,4 +1,4 @@
-import { fingerprintSampler } from "./fingerprint-sampling";
+import { fingerprintSampler, idleFingerprintWindow } from "./fingerprint-sampling";
 import { boundedErrorMessage } from "./operation-error";
 import type { AppConfig, UpstreamSchedulingV2Scope } from "./config";
 import type { Sub2ApiReadClient, Sub2ApiReadPriority } from "./sub2api-read-executor";
@@ -87,10 +87,11 @@ WITH target_accounts AS MATERIALIZED (
     COALESCE(SUM(cache_hit_samples), 0)::int AS platform_cache_hit_samples
   FROM cache_evidence
 ), business_activity AS (
-  SELECT ta.account_id, COUNT(DISTINCT COALESCE(NULLIF(u.request_id,''), 'row:' || u.id::text))::int AS request_count
+  SELECT ta.account_id, COUNT(DISTINCT COALESCE(NULLIF(u.request_id,''), 'row:' || u.id::text))
+    FILTER (WHERE u.created_at >= NOW() - ($11::int * INTERVAL '1 second'))::int AS request_count
   FROM target_accounts ta
   JOIN usage_logs u ON u.account_id = ta.account_id
-    AND u.created_at >= NOW() - ($11::int * INTERVAL '1 second')
+    AND u.created_at >= NOW() - (GREATEST($11::int, $13::int) * INTERVAL '1 second')
   LEFT JOIN api_keys k ON k.id = u.api_key_id
   LEFT JOIN users owner ON owner.id = COALESCE(u.user_id,k.user_id)
   LEFT JOIN groups g ON g.id = u.group_id
@@ -163,6 +164,7 @@ SELECT ta.account_id, ta.account_name, ta.platform, ta.priority,
   COALESCE(cb.cache_known_samples, 0)::int AS cache_known_samples,
   COALESCE(cb.cache_hit_samples, 0)::int AS cache_hit_samples,
   pc.platform_cache_known_samples, pc.platform_cache_hit_samples,
+  CASE WHEN $13::int > 0 THEN ba.account_id IS NULL END AS business_idle,
   COALESCE(ba.request_count, 0)::int AS hot_account_request_count
 FROM target_accounts ta
 LEFT JOIN sample_counts sc ON sc.account_id = ta.account_id
@@ -210,6 +212,7 @@ export interface IdleProbeCandidate {
   probeCachePlatformHitSamples?: number;
   selection?: "hot" | "recovery" | "rotation";
   hotAccountRequestCount?: number;
+  businessIdle?: boolean;
   recovering?: boolean;
 }
 
@@ -432,8 +435,9 @@ export class IdleAccountProbeService {
       }
     }
     const candidateLimit = scope?.idleProbeCandidateLimit ?? policy.candidateLimit;
+    const idleWindow = idleFingerprintWindow(hot);
     const result = await this.reads.query<Record<string, unknown>>({
-      key: JSON.stringify(["accounts.idle-probe.plan", scopeName ?? null, explicit, policy.idleSeconds, candidateLimit, preferredModels]),
+      key: JSON.stringify(["accounts.idle-probe.plan", scopeName ?? null, explicit, policy.idleSeconds, candidateLimit, preferredModels, idleWindow]),
       kind: "accounts.idle-probe.plan",
       sql: idleProbeCandidatesSql,
       parameters: [
@@ -446,7 +450,7 @@ export class IdleAccountProbeService {
         explicit.length > 0 && !scopeName,
         JSON.stringify(preferredModels.map((model) => model.toLowerCase())),
         scope?.idleProbeMode === "codex-candy", JSON.stringify(order),
-        hot?.hotAccountWindowSeconds ?? 0, (this.config.ranking?.relayApiKeyIds ?? []).join(","),
+        hot?.hotAccountWindowSeconds ?? 0, (this.config.ranking?.relayApiKeyIds ?? []).join(","), idleWindow,
       ],
       priority,
       cacheMode: "bypass-cache",
@@ -478,6 +482,7 @@ export class IdleAccountProbeService {
           probeCacheKnownSamples: Number(row.cache_known_samples ?? 0),
           probeCacheHitSamples: Number(row.cache_hit_samples ?? 0),
           probeCachePlatformHitSamples: Number(row.platform_cache_hit_samples ?? 0),
+          ...(typeof row.business_idle === "boolean" ? {businessIdle:row.business_idle} : {}),
           ...(hot ? {hotAccountRequestCount: Number(row.hot_account_request_count ?? 0)} : {}),
           probeCacheMode: scope?.idleProbeMode && scope.idleProbeMode !== 'math' ? 'full' : scope?.idleProbeCacheMode ?? selectProbeCacheMode(
             Number(row.cache_known_samples ?? 0),
@@ -836,7 +841,7 @@ export class IdleAccountProbeService {
               accountName: candidate.accountName,
               model,
               modelAttempts,
-              ...(automatic && candidate.selection ? {selection:candidate.selection, hotAccountRequestCount:candidate.hotAccountRequestCount} : {}),
+              ...(automatic && candidate.selection ? {selection:candidate.selection, hotAccountRequestCount:candidate.hotAccountRequestCount, businessIdle:candidate.businessIdle} : {}),
               recoveredBeforeProbe: true,
               jitterMs,
               previousRuntimeState: {

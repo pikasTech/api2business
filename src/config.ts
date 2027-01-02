@@ -197,6 +197,8 @@ export interface UpstreamSchedulingV2Scope {
   fingerprintBatchSize?: number;
   fingerprintHotEvery?: number;
   fingerprintStableEvery?: number;
+  fingerprintIdleWindowSeconds?: number;
+  fingerprintIdleIntervalSeconds?: number;
   fingerprintThresholdPercent?: number;
   hotAccountWindowSeconds?: number;
   hotAccountMinimumRequests?: number;
@@ -793,6 +795,13 @@ function readUpstreamSchedulingV2(value: unknown, path: string): UpstreamSchedul
       : integerValue(scope, "fingerprintHotEvery", scopePath, 1, 1000);
     const fingerprintStableEvery = scope.fingerprintStableEvery === undefined ? undefined
       : integerValue(scope, "fingerprintStableEvery", scopePath, 1, 1000);
+    const fingerprintIdleWindowSeconds = scope.fingerprintIdleWindowSeconds === undefined ? undefined
+      : integerValue(scope, "fingerprintIdleWindowSeconds", scopePath, 60, 86400);
+    const fingerprintIdleIntervalSeconds = scope.fingerprintIdleIntervalSeconds === undefined ? undefined
+      : integerValue(scope, "fingerprintIdleIntervalSeconds", scopePath, 0, 86400);
+    if (fingerprintIdleIntervalSeconds && (!fingerprintIdleWindowSeconds || idleProbeMode !== "codex-candy")) {
+      throw new Error(`${scopePath}.fingerprintIdleIntervalSeconds requires codex-candy and fingerprintIdleWindowSeconds`);
+    }
     if ((fingerprintHotEvery !== undefined || fingerprintStableEvery !== undefined) &&
         (!fingerprintHotEvery || !fingerprintStableEvery || fingerprintStableEvery < fingerprintHotEvery)) {
       throw new Error(`${scopePath} requires fingerprintStableEvery >= fingerprintHotEvery and both intervals`);
@@ -819,6 +828,8 @@ function readUpstreamSchedulingV2(value: unknown, path: string): UpstreamSchedul
     scopes[name] = {
       ...(scope.ultraFastGroupIds === undefined ? {} : { ultraFastGroupIds: integers(scope,"ultraFastGroupIds",scopePath,1,Number.MAX_SAFE_INTEGER) }),
       idleProbeMode,
+      ...(fingerprintIdleWindowSeconds === undefined ? {} : {fingerprintIdleWindowSeconds}),
+      ...(fingerprintIdleIntervalSeconds === undefined ? {} : {fingerprintIdleIntervalSeconds}),
       ...(fingerprintHotEvery === undefined ? {} : {fingerprintHotEvery, fingerprintStableEvery}),
       ...(fingerprintBatchSize === undefined ? {} : {fingerprintBatchSize}),
       ...(fingerprintThresholdPercent === undefined ? {} : {fingerprintThresholdPercent}),
