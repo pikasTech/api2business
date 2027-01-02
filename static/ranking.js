@@ -194,6 +194,7 @@ function renderRankingTrend(ranking) {
     const p = points[i]
     const note = costEvidence(p)
     $('#trend-date').textContent = p.date.slice(5)
+    $('#trend-detail-date').textContent = p.date.slice(5)
     const share = p.revenueCny > 0 && Number.isFinite(p.probeCostCny) ? p.probeCostCny / p.revenueCny : null
     $('#trend-share').textContent = share == null ? '—' : number(share * 100, 2) + '%'
     $('#trend-revenue').textContent = marginMoney(p.revenueCny)
@@ -202,9 +203,12 @@ function renderRankingTrend(ranking) {
     $('#trend-probe').textContent = marginMoney(p.probeCostCny)
     $('#trend-self').textContent = marginMoney(p.selfCostCny)
     const selfNote = p.selfMissingRecords ? (p.selfCostCny == null ? ' · 自用成本依据不足' : ` · 自用估算 ${number(p.selfMissingRecords)} 笔`) : ''
-    const probe = [resetEvidence(p), probeEvidence(p)].filter(Boolean).join(' · ')
+    const probe = [resetEvidence(p), probeEvidence(p)].filter(Boolean).join('\n')
     $('#trend-rate').textContent = marginPercent(p.margin)
-    $('#trend-detail').textContent = `${probe} · 扣费 $${number(p.actualCost, 3)} · ${compact(p.requests)} 请求 · ${compact(p.tokens)} Token · 个人自用 ${number(p.selfRecords ?? 0)} 笔${selfNote}${note ? ` · ${note}` : ''}`
+    $('#trend-detail').textContent = [
+      `扣费 $${number(p.actualCost, 3)} · ${compact(p.requests)} 请求 · ${compact(p.tokens)} Token`,
+      probe, `个人自用 ${number(p.selfRecords ?? 0)} 笔${selfNote}`, note,
+    ].filter(Boolean).join('\n')
     chart.setAttribute('aria-valuenow', String(i))
     chart.setAttribute('aria-valuetext', `${p.date} 收入 ${marginMoney(p.revenueCny)} 毛利 ${marginMoney(p.profitCny)} 供应商成本 ${marginMoney(p.costCny)} 探活成本 ${marginMoney(p.probeCostCny)} 毛利率 ${marginPercent(p.margin)} 探活占收入 ${marginPercent(share)} 个人自用 ${marginMoney(p.selfCostCny)}，${probe}`)
   }

@@ -42,6 +42,16 @@ test("summary is scoped to an authorized session and an exact, current cache hit
   expect(a?.html).toContain('id="profit-value" class="profit-positive">¥22.00</strong>');
   expect(a?.html).toContain('id="profit-probe">¥3.00</strong>');
   expect(a?.html).toContain('IQ Test（鹈鹕绘图与指纹）¥2.00，4 笔');
+  if (!a?.html) throw new Error("Missing rendered ranking page");
+  const notes = [...a.html.matchAll(/<details class="usage-notes">\s*<summary>(.*?)<\/summary>([\s\S]*?)<\/details>/gu)];
+  expect(notes.map(match => match[1])).toEqual(["毛利计算说明", "区间对账明细", '<span id="trend-detail-date"></span> 用量明细']);
+  expect(notes[0]?.[2]).toContain("IQ Test");
+  expect(notes[1]?.[2]).toContain("重置卡 0 笔");
+  expect(notes[2]?.[2]).toContain('id="trend-detail"');
+  const visible = a.html.replace(/<details[\s\S]*?<\/details>/gu, "");
+  expect(visible).toContain('id="profit-warning" role="status">&lt;/script&gt;');
+  expect(visible).toContain('id="profit-rate"');
+  expect(visible).toContain('id="ranking-window-totals"');
   expect(a?.html).toContain('data-filled="1"');
   expect(a?.html).toContain('最近 30 天 · 2026-11-20 至 ' + today);
   expect(a?.html).toContain('id="ranking-window-totals">30 天合计');
