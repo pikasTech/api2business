@@ -1,6 +1,7 @@
 import { directUsageSql, galleryKeyName, probeOwnerIdsSql } from "./probe-identity";
 import type { AppConfig } from "./config";
-import { observedRateEventsSql } from "./observability-sql";
+import { requestCostsSql, priceColumns } from "./wallet-review";
+import { rateEventsSql } from "./observability-sql";
 import { configuredWalletKey } from "./upstream-wallet";
 
 type Row = Record<string, any>;
@@ -26,51 +27,46 @@ export const PROBE_COST_DAY_TOP_N = 3;
 // needs request keys and per-debit pricing for attribution.
 function costQuery(byRequest: boolean) {
   const keys = byRequest ? "id,request_id,created_at,is_iq,cache_read_tokens," : "";
-  return `WITH ${observedRateEventsSql}, usage AS (
-  SELECT ${byRequest ? `u.id,u.request_id,u.cache_read_tokens,
+  return `WITH ${rateEventsSql(true)}, usage AS (
+  SELECT ${byRequest ? `u.id,u.request_id,
     COALESCE(k.name='${galleryKeyName}',false) AS is_iq,` : ""}
-    u.account_id,u.group_id,u.created_at,u.actual_cost,u.rate_multiplier,
+    u.account_id,u.group_id,u.created_at,u.actual_cost,u.rate_multiplier,u.model,
+    u.cache_read_tokens,u.cache_creation_tokens,u.total_cost,u.output_cost,
     COALESCE(u.input_tokens,0)::bigint AS input_tokens,
     COALESCE(u.output_tokens,0)::bigint AS output_tokens,
     (u.created_at AT TIME ZONE $4)::date AS day,
-    COALESCE(NULLIF(TRIM(u.requested_model),''),NULLIF(TRIM(u.model),''),'unknown') AS model
+    COALESCE(NULLIF(TRIM(u.requested_model),''),NULLIF(TRIM(u.model),''),'unknown') AS requested_model
   FROM usage_logs u
   ${byRequest ? "LEFT JOIN api_keys k ON k.id=u.api_key_id" : ""}
   WHERE u.created_at >= $1::timestamptz AND u.created_at < $2::timestamptz
     AND u.user_id = ANY(ARRAY(${probeOwnerIdsSql}))
     AND ${directUsageSql}
 ), rate_intervals AS MATERIALIZED (
-  SELECT account_id,at,rate_cny,wallet_rate_cny,
+  SELECT account_id,at,rate_cny,wallet_rate_cny,p.*,
     LEAD(at) OVER (PARTITION BY account_id ORDER BY at,rate_cny) AS next_at
   FROM rate_events
+  CROSS JOIN LATERAL jsonb_to_record(review) AS p(${priceColumns.slice(2)})
 ), cost_usage AS (
-  SELECT u.*,rate.rate_cny AS provider_rate_cny,
-    COALESCE(rate.rate_cny,u.rate_multiplier*rate.wallet_rate_cny) AS rate_cny,rate.at AS rate_at FROM usage u
-  LEFT JOIN rate_intervals rate ON rate.account_id=u.account_id
-    AND rate.at<=u.created_at
-    AND (rate.next_at IS NULL OR u.created_at<rate.next_at)
+  SELECT u.*,k.rate_cny AS provider_rate_cny,k.at AS rate_at,
+    ${requestCostsSql(true)}
+  FROM usage u
+  LEFT JOIN rate_intervals k ON k.account_id=u.account_id
+    AND k.at<=u.created_at
+    AND (k.next_at IS NULL OR u.created_at<k.next_at)
 ), probe_costs AS (
-  SELECT ${keys}to_char(day,'YYYY-MM-DD') AS day,account_id,group_id,model,COUNT(*)::int AS records,
+  SELECT ${keys}to_char(day,'YYYY-MM-DD') AS day,account_id,group_id,requested_model AS model,COUNT(*)::int AS records,
     SUM(input_tokens)::bigint AS input_tokens,SUM(output_tokens)::bigint AS output_tokens,
-    COUNT(*) FILTER (WHERE actual_cost IS NOT NULL AND actual_cost>=0
-      AND rate_multiplier IS NOT NULL AND rate_multiplier>0)::int AS rate_eligible_records,
-    COUNT(*) FILTER (WHERE actual_cost IS NOT NULL AND actual_cost>=0
-      AND rate_multiplier IS NOT NULL AND rate_multiplier>0 AND rate_cny IS NULL)::int AS rate_fallback_records,
-    COUNT(*) FILTER (WHERE actual_cost IS NOT NULL AND actual_cost>=0
-      AND rate_multiplier IS NOT NULL AND rate_multiplier>0 AND rate_cny>0)::int AS historical_records,
-    COUNT(*) FILTER (WHERE actual_cost IS NOT NULL AND actual_cost>=0
-      AND rate_multiplier IS NOT NULL AND rate_multiplier>0 AND rate_cny>0
-      AND provider_rate_cny IS NULL)::int AS wallet_rate_records,
-    SUM(actual_cost / NULLIF(rate_multiplier,0) * rate_cny)
-      FILTER (WHERE actual_cost IS NOT NULL AND actual_cost>=0
-        AND rate_multiplier IS NOT NULL AND rate_multiplier>0 AND rate_cny>0)::float8 AS historical_cost_cny,
+    COUNT(*) FILTER (WHERE actual_cost>=0 AND rate_multiplier>0 AND cost_cny IS NULL)::int AS rate_fallback_records,
+    COUNT(cost_cny)::int AS historical_records,
+    COUNT(cost_cny) FILTER (WHERE provider_rate_cny IS NULL)::int AS wallet_rate_records,
+    (SUM(cost_cny) + COALESCE(SUM(review_delta),0))::float8 AS historical_cost_cny,
     SUM(actual_cost / NULLIF(rate_multiplier,0))
       FILTER (WHERE actual_cost IS NOT NULL AND actual_cost>=0
-        AND rate_multiplier IS NOT NULL AND rate_multiplier>0 AND rate_cny IS NULL)::float8 AS fallback_cost_usd,
+        AND rate_multiplier IS NOT NULL AND rate_multiplier>0 AND cost_cny IS NULL)::float8 AS fallback_cost_usd,
     COUNT(*) FILTER (WHERE actual_cost IS NULL OR actual_cost<0
       OR rate_multiplier IS NULL OR rate_multiplier<=0)::int AS billing_fields_missing_records,
     MIN(created_at) AS first_at,MIN(rate_at) AS first_rate_at,MAX(rate_at) AS last_rate_at
-  FROM cost_usage GROUP BY ${keys}day,account_id,group_id,model
+  FROM cost_usage GROUP BY ${keys}day,account_id,group_id,requested_model
 )`;
 }
 

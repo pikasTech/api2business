@@ -17,7 +17,8 @@ test.skipIf(!process.env.TEST_OPERATIONS_POOL)("daily and fixed cost reports par
         deleted_at timestamptz,status text,schedulable boolean,priority integer);
       CREATE TEMP TABLE usage_logs(id serial,account_id bigint,user_id bigint,api_key_id bigint,group_id bigint,
         created_at timestamptz,request_id text,actual_cost numeric,rate_multiplier numeric,model text,
-        requested_model text,input_tokens int,output_tokens int,cache_read_tokens int);
+        requested_model text,input_tokens int,output_tokens int,cache_read_tokens int,
+        cache_creation_tokens int,total_cost numeric,output_cost numeric);
       INSERT INTO accounts VALUES (7,'main','openai','apikey','{}',null,'active',true,1);
       INSERT INTO users VALUES (1,'customer@example.org'),(2,'${MONITOR_EMAIL}'),
         (3,'API2BUSINESS-probe-old@sub2api.platform-infra.local');

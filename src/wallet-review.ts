@@ -128,3 +128,14 @@ export function reviewedRates<T extends Record<string,unknown>>(rates:T[],rules:
     return {...rate,review:priceFields(rule)};
   });
 }
+
+// Both margin and probe reports value the same usage row u at its rate interval k.
+// Keep adjustments separate so a caller can show the original and the delta.
+export function requestCostsSql(review: boolean) {
+  return `${review ? `CASE WHEN u.actual_cost>=0 AND u.rate_multiplier>0 THEN (${requestPriceDeltaSql})*k.rate_cny END` : "0::float8"} AS review_delta,
+    CASE WHEN k.rate_cny=0 THEN 0
+      WHEN u.actual_cost>=0 AND u.rate_multiplier>0
+      AND COALESCE(k.rate_cny,u.rate_multiplier*k.wallet_rate_cny)>0
+      THEN u.actual_cost / NULLIF(u.rate_multiplier,0)*COALESCE(k.rate_cny,u.rate_multiplier*k.wallet_rate_cny)
+    END AS cost_cny`;
+}

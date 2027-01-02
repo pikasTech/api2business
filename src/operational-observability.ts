@@ -1,3 +1,4 @@
+import { salesRates } from "./sales-rates";
 import { compareProbeCosts } from "./probe-cost-comparison";
 import { boundedErrorMessage } from "./operation-error";
 import { marginStatus } from "./upstream-margin-monitor";
@@ -328,7 +329,7 @@ export class OperationalObservability {
         if (!rates) return null;
         return read("usage",()=>this.reads.query<Row>({
           key:`observability.probe-requests:${since}:${window.end}`,kind:"observability.probe-costs",
-          sql:probeRequestCostSql,parameters:[since,window.end,JSON.stringify(rates),timezone,this.relayIds()],
+          sql:probeRequestCostSql,parameters:[since,window.end,JSON.stringify(salesRates(rates,this.config,since)),timezone,this.relayIds()],
           setupStatements:["SET LOCAL jit = off"],priority:"manual",cacheMode:"bypass-cache",
         }));
       })(),
@@ -382,7 +383,7 @@ export class OperationalObservability {
     const recentEvidenceStart = new Date(until - (8 + 9) * 86_400_000).toISOString();
     const recentRates = await this.store.observedCostRates(recentEvidenceStart, asOf);
     const olderRates = days > 17 ? await this.store.observedCostRates(evidenceStart, recentEvidenceStart) : [];
-    const rates = [...olderRates,...recentRates];
+    const rates = salesRates([...olderRates,...recentRates],this.config,days > 17 ? evidenceStart : recentEvidenceStart);
     const timezone = this.config.monitor.timezone;
     const rateJson = JSON.stringify(rates.map((rate:Row)=>({...rate,at:iso(rate.at)})));
     // A rate lookback is not a usage window. Keep all price evidence but only
