@@ -229,6 +229,8 @@ button:disabled { cursor: wait; opacity: .48; }
 
 @media (max-width: 900px) {
   :root { scroll-padding-top: 106px; }
+  :root:has(body[data-page="ranking"]) { scroll-padding-top: 12px; }
+  body[data-page="ranking"] [data-shell] { position: static; }
   .topbar { height: auto; grid-template-columns: 1fr auto; padding: 6px 14px 10px; }
   .primary-nav { width: calc(100% + 28px); margin: 10px -14px -10px; grid-column: 1 / -1; order: 3; border-top: 1px solid var(--line); scroll-snap-type: x mandatory; -webkit-overflow-scrolling: touch; }
   .topbar .primary-nav { --visible-tabs: 4; }
@@ -1400,6 +1402,8 @@ body[data-page="upstream-scheduling-v2"] .score-head-actions .icon-command { min
 .ranking-trend-figure .chart-hover-column.selected line { opacity:.6; }
 .ranking-trend-figure foreignObject, .ranking-trend-figure .chart-cap-label { display:none; }
 /* Reserve the final plot geometry even before the chart module arrives. */
+#ranking-trend-chart:focus:not(:focus-visible) { outline: none; }
+#ranking-trend-chart:focus-visible { outline-offset: -2px; }
 #ranking-trend-chart { height:244px; touch-action:pan-y pinch-zoom; cursor:crosshair; }
 @container trend (width < 540px) { #ranking-trend-chart { height:196px; } }
 .trend-values b { min-height: 1.3em; }
